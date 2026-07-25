@@ -1,5 +1,5 @@
 /**
- * Ported verbatim from the dock's StreamingReplyExtractorTest.kt — these
+ * Ported verbatim from the bot's StreamingReplyExtractorTest.kt — these
  * vectors are the segmentation spec; the Kotlin file is deleted at cutover.
  */
 import { test } from 'node:test';

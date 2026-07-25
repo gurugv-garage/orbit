@@ -1,7 +1,7 @@
 /**
  * Task capabilities — the station-side surface a task PROCESS can invoke over the
  * wire (docs/tasks.md §"capability layer"). A task runs as its own process; when
- * it needs something only the station can do (grab the dock's current camera frame,
+ * it needs something only the station can do (grab the bot's current camera frame,
  * ask a vision model, drive the body), it sends a `request` frame and the station
  * runs a REGISTERED handler and replies. This is the inverse of RpcBroker (which
  * RPCs OUT to the phone) — here a task RPCs IN to the station.
@@ -9,12 +9,12 @@
  * Design (kept small on purpose):
  *   - A capability is a NAMED, registered handler — never arbitrary code. A task can
  *     only invoke what the station chose to expose.
- *   - Each registration declares `requires?` (a dock capability tag like 'camera' or
- *     'servo'); the registry advertises + gates per-dock, so a bodyless dock never
- *     sees (or can run) `move`. Tenancy is the task's verified dock (from its hello),
+ *   - Each registration declares `requires?` (a bot capability tag like 'camera' or
+ *     'servo'); the registry advertises + gates per-bot, so a bodyless bot never
+ *     sees (or can run) `move`. Tenancy is the task's verified bot (from its hello),
  *     never an argument.
  *   - `describe` + `when` feed the task-authoring prompt so the author knows what
- *     exists and when to use it — built per-dock (see buildTaskTools / authoring).
+ *     exists and when to use it — built per-bot (see buildTaskTools / authoring).
  *
  * The task side correlates request↔response by `reqId` (see _harness/task.ts); the
  * broker here just invokes the handler and ships the result back via sendToTask.
@@ -22,7 +22,7 @@
 
 /** Context every handler gets — the task's verified identity. Never from args. */
 export interface CapabilityCtx {
-  dock: string;
+  bot: string;
   instanceId: string;
 }
 
@@ -30,7 +30,7 @@ export interface CapabilityCtx {
 export interface Capability {
   /** the `op` a task names in this.request(op, …). kebab/snake, stable. */
   op: string;
-  /** a dock capability tag this needs (e.g. 'camera', 'servo'); omit = always available. */
+  /** a bot capability tag this needs (e.g. 'camera', 'servo'); omit = always available. */
   requires?: string;
   /** one line for the author: the call signature + what it returns. */
   describe: string;
@@ -41,14 +41,14 @@ export interface Capability {
   handler: (ctx: CapabilityCtx, args: Record<string, unknown>) => Promise<unknown> | unknown;
 }
 
-/** Does a dock currently serve a capability tag? (camera/servo/…) Injected so the
+/** Does a bot currently serve a capability tag? (camera/servo/…) Injected so the
  *  registry stays decoupled from the docs Directory. */
-export type HasDockCap = (dock: string, cap: string) => boolean;
+export type HasBotCap = (bot: string, cap: string) => boolean;
 
 export class CapabilityRegistry {
   #byOp = new Map<string, Capability>();
 
-  constructor(private readonly hasDockCap: HasDockCap) {}
+  constructor(private readonly hasBotCap: HasBotCap) {}
 
   register(cap: Capability): this {
     if (this.#byOp.has(cap.op)) throw new Error(`capability "${cap.op}" already registered`);
@@ -56,38 +56,38 @@ export class CapabilityRegistry {
     return this;
   }
 
-  /** The capabilities a given dock can use right now (requirements satisfied). */
-  forDock(dock: string): Capability[] {
-    return [...this.#byOp.values()].filter((c) => !c.requires || this.hasDockCap(dock, c.requires));
+  /** The capabilities a given bot can use right now (requirements satisfied). */
+  forBot(bot: string): Capability[] {
+    return [...this.#byOp.values()].filter((c) => !c.requires || this.hasBotCap(bot, c.requires));
   }
 
-  /** A per-dock advertisement block for the task-authoring prompt: each available
-   *  capability as `• <describe> — <when>`. Empty string when the dock has none
+  /** A per-bot advertisement block for the task-authoring prompt: each available
+   *  capability as `• <describe> — <when>`. Empty string when the bot has none
    *  beyond the base primitives. */
-  advertiseFor(dock: string): string {
-    const caps = this.forDock(dock);
+  advertiseFor(bot: string): string {
+    const caps = this.forBot(bot);
     if (caps.length === 0) return '';
     const lines = caps.map((c) => `• ${c.describe} — ${c.when}`).join('\n');
     return 'STATION CAPABILITIES (await this.request, or the typed helpers below) — '
-      + 'this dock can also:\n' + lines;
+      + 'this bot can also:\n' + lines;
   }
 
-  /** Invoke an op for a dock. Refuses an unknown op or one whose requirement the
-   *  dock doesn't meet. Returns a discriminated result (never throws). */
+  /** Invoke an op for a bot. Refuses an unknown op or one whose requirement the
+   *  bot doesn't meet. Returns a discriminated result (never throws). */
   async invoke(ctx: CapabilityCtx, op: string, args: Record<string, unknown>):
     Promise<{ ok: true; result: unknown } | { ok: false; error: string }> {
     const cap = this.#byOp.get(op);
     if (!cap) return { ok: false, error: `unknown capability "${op}"` };
-    if (cap.requires && !this.hasDockCap(ctx.dock, cap.requires)) {
-      // The dock declares this capability (the op was advertised at authoring time
-      // because the dock serves it) but the component serving it is OFFLINE right
+    if (cap.requires && !this.hasBotCap(ctx.bot, cap.requires)) {
+      // The bot declares this capability (the op was advertised at authoring time
+      // because the bot serves it) but the component serving it is OFFLINE right
       // now — e.g. the phone dropped its WS for a moment. This is TRANSIENT, never a
-      // statement that the dock lacks the hardware. Say so explicitly: an author LLM
-      // that reads "has no camera" concludes the dock is camera-less forever and
+      // statement that the bot lacks the hardware. Say so explicitly: an author LLM
+      // that reads "has no camera" concludes the bot is camera-less forever and
       // gives up; it must instead keep retrying until the component reconnects.
       return {
         ok: false,
-        error: `"${cap.requires}" momentarily unavailable on dock "${ctx.dock}" — the component `
+        error: `"${cap.requires}" momentarily unavailable on bot "${ctx.bot}" — the component `
           + `serving it (e.g. the phone for "camera") is offline RIGHT NOW, not absent. This is `
           + `transient: retry "${op}" after a short wait; it recovers when the component reconnects.`,
       };
@@ -102,7 +102,7 @@ export class CapabilityRegistry {
 
 /** Push a directed `response` frame back to a task peer. (The same shape the
  *  supervisor's sendToTask uses for init/input.) */
-export type SendToTask = (dock: string, instanceId: string, kind: string, payload: Record<string, unknown>) => void;
+export type SendToTask = (bot: string, instanceId: string, kind: string, payload: Record<string, unknown>) => void;
 
 /**
  * CapabilityBroker — handles `request` frames from task peers: dispatch to the
@@ -115,14 +115,14 @@ export class CapabilityBroker {
     private readonly sendToTask: SendToTask,
   ) {}
 
-  /** Handle one inbound `request` frame. `dock` is the SENDER's verified dock. */
-  async handle(dock: string, instanceId: string, payload: Record<string, unknown>): Promise<void> {
+  /** Handle one inbound `request` frame. `bot` is the SENDER's verified bot. */
+  async handle(bot: string, instanceId: string, payload: Record<string, unknown>): Promise<void> {
     const reqId = typeof payload.reqId === 'string' ? payload.reqId : '';
     const op = typeof payload.op === 'string' ? payload.op : '';
     const args = (payload.args ?? {}) as Record<string, unknown>;
     if (!reqId) return; // can't reply without a correlation id; drop
-    const r = await this.registry.invoke({ dock, instanceId }, op, args);
-    this.sendToTask(dock, instanceId, 'response', r.ok
+    const r = await this.registry.invoke({ bot, instanceId }, op, args);
+    this.sendToTask(bot, instanceId, 'response', r.ok
       ? { reqId, ok: true, result: r.result }
       : { reqId, ok: false, error: r.error });
   }

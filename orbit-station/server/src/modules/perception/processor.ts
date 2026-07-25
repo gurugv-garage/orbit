@@ -1,5 +1,5 @@
 /**
- * StreamProcessor — a stage that consumes a dock's streams (media + WS facts,
+ * StreamProcessor — a stage that consumes a bot's streams (media + WS facts,
  * source-filtered) and emits PerceptionResults. The PerceptionProcessingHub ([hub.ts]) owns
  * the one MediaTap and the bus subscription, and fans both to processors here.
  *
@@ -8,8 +8,8 @@
  * MediaTap stays a narrow RTP observer; the HUB fuses media + WS and delivers them
  * through this interface, pre-filtered by `sources`/`mediaKinds`/`channels`.
  *
- * The source contract: every item carries `{ source, dockId }`. The unifying key
- * is the dock's producer peer id — the SFU keys media by it (`streamId`) and the
+ * The source contract: every item carries `{ source, botId }`. The unifying key
+ * is the bot's producer peer id — the SFU keys media by it (`streamId`) and the
  * bus stamps WS messages with it (`source`) — so one subscription correlates both.
  *
  * Windowing is NOT here: the substrate ships items; a processor that needs "the
@@ -30,8 +30,8 @@ export interface ChannelItem {
   channel: string;
   /** producer peer id this item is about (the source filter key). */
   source: string;
-  /** the dock this item is about. */
-  dockId: string;
+  /** the bot this item is about. */
+  botId: string;
   /** station receive time (ms epoch). */
   ts: number;
   payload: unknown;
@@ -39,12 +39,12 @@ export interface ChannelItem {
 
 /** Per-stream context handed to a processor at onStreamStart. */
 export interface StreamContext {
-  /** the producer peer id (= the dock's appId). */
+  /** the producer peer id (= the bot's appId). */
   streamId: string;
-  /** the resolved dock name. */
-  dockId: string;
-  /** emit a typed result → hub → perception topic → dock + console. */
-  emit(result: Omit<PerceptionResult, 'ts' | 'streamId' | 'dockId'> & { ts?: number }): void;
+  /** the resolved bot name. */
+  botId: string;
+  /** emit a typed result → hub → perception topic → bot + console. */
+  emit(result: Omit<PerceptionResult, 'ts' | 'streamId' | 'botId'> & { ts?: number }): void;
   /** publish a fact onto a channel for OTHER processors to consume (chaining). */
   publish(channel: string, payload: unknown): void;
 }
@@ -53,7 +53,7 @@ export interface StreamProcessor {
   /** stable id, e.g. 'face-recognition'. */
   readonly id: string;
   /**
-   * which sources (dock/component ids) this processor wants, or '*' for all.
+   * which sources (bot/component ids) this processor wants, or '*' for all.
    * The hub delivers only media + channel items whose source matches.
    */
   readonly sources: readonly string[] | '*';

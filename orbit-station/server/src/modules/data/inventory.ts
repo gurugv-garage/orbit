@@ -56,7 +56,7 @@ export const INVENTORY: StorageEntry[] = [
     label: 'Captures (A/V replay)',
     area: 'media',
     path: 'orbit-station/server/data/captures',
-    note: 'Recorded dock A/V + snapshots for the capture-judging harness.',
+    note: 'Recorded bot A/V + snapshots for the capture-judging harness.',
     disposable: true,
   },
   {
@@ -87,21 +87,21 @@ export const INVENTORY: StorageEntry[] = [
     label: 'Brain sessions',
     area: 'runtime',
     path: 'orbit-station/.data/brain',
-    note: 'Persisted bounded pi sessions per dock, plus per-dock skills.',
+    note: 'Persisted bounded pi sessions per bot, plus per-bot skills.',
   },
   {
     id: 'perception',
     label: 'Perception snapshots',
     area: 'runtime',
     path: 'orbit-station/.data/perception',
-    note: 'The durable perception record (day-bucketed JSONL + span-summaries) — the dock\'s memory of what it saw and heard.',
+    note: 'The durable perception record (day-bucketed JSONL + span-summaries) — the bot\'s memory of what it saw and heard.',
   },
   {
     id: 'ego',
     label: 'Ego documents',
     area: 'runtime',
     path: 'orbit-station/.data/ego',
-    note: 'Per-dock ego document + introspection trace.',
+    note: 'Per-bot ego document + introspection trace.',
   },
   {
     id: 'feedback',
@@ -146,7 +146,7 @@ export const INVENTORY: StorageEntry[] = [
     label: 'orbit.db (SQLite)',
     area: 'runtime',
     path: 'orbit-station/.data/orbit.db',
-    note: 'THE shared store — obs traces, config, conv-events, dock bindings. Live; never delete.',
+    note: 'THE shared store — obs traces, config, conv-events, bot bindings. Live; never delete.',
   },
   {
     id: 'orbit-db-wal',
@@ -171,11 +171,11 @@ export const INVENTORY: StorageEntry[] = [
     disposable: true,
   },
   {
-    id: 'docks-registry',
-    label: 'Dock registry',
+    id: 'bots-registry',
+    label: 'Bot registry',
     area: 'runtime',
-    path: 'orbit-station/.data/docks.json',
-    note: 'The known docks and their components — the registry the console lists.',
+    path: 'orbit-station/.data/bots.json',
+    note: 'The known bots and their components — the registry the console lists.',
   },
   {
     id: 'data-archives',

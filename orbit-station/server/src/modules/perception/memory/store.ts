@@ -1,5 +1,5 @@
 /**
- * The dock MEMORY store — the unified, per-dock, evolving memory sub-system
+ * The bot MEMORY store — the unified, per-bot, evolving memory sub-system
  * (docs/perception-to-brain.md Decision 4). One sqlite-backed store of MEMORIES,
  * each described by three axes + confidence, every derived one carrying LINEAGE,
  * and everything mutable: revise (supersede, history kept) and forget (purge),
@@ -7,7 +7,7 @@
  * semantic (in-process cosine over per-memory embeddings, from v1).
  *
  * We GENERALIZE the face gallery's proven pattern (evolving, provenance-carrying,
- * per-dock) rather than invent a new one; the gallery folds in as `type:'person'`
+ * per-bot) rather than invent a new one; the gallery folds in as `type:'person'`
  * later (4.5) behind the same surface.
  *
  * Design choices realized here:
@@ -16,7 +16,7 @@
  *  • SUPERSEDE, not delete: a revision inserts a new row + marks the old `revised`,
  *    linked by `supersedes`, so "what did you believe last week?" stays answerable;
  *  • embeddings BLOB on every memory; recall does a brute-force cosine scan over the
- *    dock's bounded set (hundreds–low-thousands of rows) — sub-ms, no vector DB;
+ *    bot's bounded set (hundreds–low-thousands of rows) — sub-ms, no vector DB;
  *  • the db handle + the embedder are INJECTED, so tests run against `:memory:` with
  *    a deterministic fake embedder (no file, no network).
  */
@@ -42,7 +42,7 @@ export interface LineageEdge { sourceKind: string; sourceId: string }
 
 export interface MemoryRow {
   id: string;
-  dockId: string;
+  botId: string;
   type: MemoryType;
   subject: string;          // normalized entity tag ('guru', 'kitchen'); '' if none
   claim: string;            // the human-readable belief ("prefers tea")
@@ -57,7 +57,7 @@ export interface MemoryRow {
 }
 
 export interface NewMemory {
-  dockId: string;
+  botId: string;
   type: MemoryType;
   subject?: string;
   claim: string;
@@ -69,7 +69,7 @@ export interface NewMemory {
 }
 
 export interface RecallFilter {
-  dockId: string;
+  botId: string;
   type?: MemoryType;
   subject?: string;
   /** [fromMs, toMs] overlap on a memory's valid interval. */
@@ -121,10 +121,15 @@ export class MemoryStore {
   }
 
   #initSchema(): void {
+    // One-time migration (single-brain refactor): the tenant column was dock_id.
+    const cols = this.#db.prepare(`SELECT name FROM pragma_table_info('memory')`).all() as Array<{ name: string }>;
+    if (cols.some((c) => c.name === 'dock_id')) {
+      this.#db.exec(`ALTER TABLE memory RENAME COLUMN dock_id TO bot_id;`);
+    }
     this.#db.exec(`
       CREATE TABLE IF NOT EXISTS memory (
         id TEXT PRIMARY KEY,
-        dock_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL,
         type TEXT NOT NULL,
         subject TEXT NOT NULL DEFAULT '',
         claim TEXT NOT NULL,
@@ -138,9 +143,9 @@ export class MemoryStore {
         supersedes TEXT,
         embedding BLOB
       );
-      CREATE INDEX IF NOT EXISTS memory_dock_status ON memory (dock_id, status);
-      CREATE INDEX IF NOT EXISTS memory_dock_subject ON memory (dock_id, subject);
-      CREATE INDEX IF NOT EXISTS memory_dock_type ON memory (dock_id, type);
+      CREATE INDEX IF NOT EXISTS memory_bot_status ON memory (bot_id, status);
+      CREATE INDEX IF NOT EXISTS memory_bot_subject ON memory (bot_id, subject);
+      CREATE INDEX IF NOT EXISTS memory_bot_type ON memory (bot_id, type);
       CREATE TABLE IF NOT EXISTS memory_lineage (
         memory_id TEXT NOT NULL,
         source_kind TEXT NOT NULL,
@@ -156,12 +161,12 @@ export class MemoryStore {
     const now = Date.now();
     const emb = await this.#embed(`${m.subject ? m.subject + ': ' : ''}${m.claim}`).catch(() => null);
     this.#db.prepare(`
-      INSERT INTO memory (id, dock_id, type, subject, claim, value_json, confidence,
+      INSERT INTO memory (id, bot_id, type, subject, claim, value_json, confidence,
         derivation, status, created_at, valid_from, valid_to, supersedes, embedding)
-      VALUES (@id, @dock, @type, @subject, @claim, @value, @confidence,
+      VALUES (@id, @bot, @type, @subject, @claim, @value, @confidence,
         @derivation, 'active', @now, @validFrom, NULL, NULL, @embedding)
     `).run({
-      id, dock: m.dockId, type: m.type, subject: normSubject(m.subject),
+      id, bot: m.botId, type: m.type, subject: normSubject(m.subject),
       claim: m.claim, value: m.value != null ? JSON.stringify(m.value) : null,
       confidence: m.confidence ?? 0.6, derivation: m.derivation ?? 'observed',
       now, validFrom: m.validFrom ?? now,
@@ -191,19 +196,19 @@ export class MemoryStore {
   }
 
   /**
-   * The newest `source_id` this dock has ALREADY consolidated from, among lineage edges
+   * The newest `source_id` this bot has ALREADY consolidated from, among lineage edges
    * of `sourceKind` (e.g. 'snapshot'). Source ids are `<kind>@<iso>` event-times that
    * sort lexicographically by time, so MAX gives the latest. This is the curator's
    * RESTART-SAFE watermark: the durable beliefs ARE the checkpoint — derive "where I'm
    * at" from what's actually in long-term memory, never a separate (drift-prone) record.
-   * Returns undefined if the dock has consolidated nothing of that kind yet.
+   * Returns undefined if the bot has consolidated nothing of that kind yet.
    */
-  latestConsolidatedSource(dockId: string, sourceKind = 'snapshot'): string | undefined {
+  latestConsolidatedSource(botId: string, sourceKind = 'snapshot'): string | undefined {
     const r = this.#db.prepare(
       `SELECT MAX(l.source_id) AS m FROM memory_lineage l
          JOIN memory m ON m.id = l.memory_id
-        WHERE m.dock_id = ? AND l.source_kind = ?`)
-      .get(dockId, sourceKind) as { m: string | null };
+        WHERE m.bot_id = ? AND l.source_kind = ?`)
+      .get(botId, sourceKind) as { m: string | null };
     return r.m ?? undefined;
   }
 
@@ -223,12 +228,12 @@ export class MemoryStore {
     const tx = this.#db.transaction(() => {
       this.#db.prepare(`UPDATE memory SET status='revised', valid_to=@now WHERE id=@id`).run({ now, id });
       this.#db.prepare(`
-        INSERT INTO memory (id, dock_id, type, subject, claim, value_json, confidence,
+        INSERT INTO memory (id, bot_id, type, subject, claim, value_json, confidence,
           derivation, status, created_at, valid_from, valid_to, supersedes, embedding)
-        VALUES (@id, @dock, @type, @subject, @claim, @value, @confidence,
+        VALUES (@id, @bot, @type, @subject, @claim, @value, @confidence,
           @derivation, 'active', @now, @now, NULL, @supersedes, @embedding)
       `).run({
-        id: newId, dock: old.dockId, type: old.type, subject: normSubject(subject),
+        id: newId, bot: old.botId, type: old.type, subject: normSubject(subject),
         claim, value: patch.value !== undefined ? (patch.value != null ? JSON.stringify(patch.value) : null) : (old.valueJson != null ? JSON.stringify(old.valueJson) : null),
         confidence: patch.confidence ?? old.confidence, derivation: old.derivation,
         now, supersedes: id, embedding: emb ? f32ToBlob(emb) : null,
@@ -254,8 +259,8 @@ export class MemoryStore {
    * are most-recent-first.
    */
   async recall(f: RecallFilter): Promise<MemoryRow[]> {
-    const where: string[] = ['dock_id = @dock'];
-    const params: Record<string, unknown> = { dock: f.dockId };
+    const where: string[] = ['bot_id = @bot'];
+    const params: Record<string, unknown> = { bot: f.botId };
     if (!f.includeInactive) where.push(`status = 'active'`);
     if (f.type) { where.push('type = @type'); params.type = f.type; }
     if (f.subject) { where.push('subject = @subject'); params.subject = normSubject(f.subject); }
@@ -284,34 +289,34 @@ export class MemoryStore {
     return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((s) => s.m);
   }
 
-  /** Distinct subjects this dock has active memories about (orientation tool). */
-  subjects(dockId: string): string[] {
+  /** Distinct subjects this bot has active memories about (orientation tool). */
+  subjects(botId: string): string[] {
     const rows = this.#db.prepare(
-      `SELECT DISTINCT subject FROM memory WHERE dock_id = ? AND status='active' AND subject != '' ORDER BY subject`)
-      .all(dockId) as Array<{ subject: string }>;
+      `SELECT DISTINCT subject FROM memory WHERE bot_id = ? AND status='active' AND subject != '' ORDER BY subject`)
+      .all(botId) as Array<{ subject: string }>;
     return rows.map((r) => r.subject);
   }
 
-  /** Distinct docks that have any active memory (drives the curator's per-dock loop). */
-  docks(): string[] {
+  /** Distinct bots that have any active memory (drives the curator's per-bot loop). */
+  bots(): string[] {
     const rows = this.#db.prepare(
-      `SELECT DISTINCT dock_id FROM memory WHERE status='active' ORDER BY dock_id`)
-      .all() as Array<{ dock_id: string }>;
-    return rows.map((r) => r.dock_id);
+      `SELECT DISTINCT bot_id FROM memory WHERE status='active' ORDER BY bot_id`)
+      .all() as Array<{ bot_id: string }>;
+    return rows.map((r) => r.bot_id);
   }
 
   /** The most recent active memories (orientation tool). */
-  recent(dockId: string, limit = 10): MemoryRow[] {
+  recent(botId: string, limit = 10): MemoryRow[] {
     const rows = this.#db.prepare(
-      `SELECT * FROM memory WHERE dock_id = ? AND status='active' ORDER BY valid_from DESC, rowid DESC LIMIT ?`)
-      .all(dockId, limit) as Array<Record<string, unknown>>;
+      `SELECT * FROM memory WHERE bot_id = ? AND status='active' ORDER BY valid_from DESC, rowid DESC LIMIT ?`)
+      .all(botId, limit) as Array<Record<string, unknown>>;
     return rows.map(rowToMemory);
   }
 
-  /** Count of active memories for a dock (cheap health/console stat). */
-  count(dockId: string): number {
+  /** Count of active memories for a bot (cheap health/console stat). */
+  count(botId: string): number {
     const r = this.#db.prepare(
-      `SELECT COUNT(*) AS n FROM memory WHERE dock_id = ? AND status='active'`).get(dockId) as { n: number };
+      `SELECT COUNT(*) AS n FROM memory WHERE bot_id = ? AND status='active'`).get(botId) as { n: number };
     return r.n;
   }
 }
@@ -319,7 +324,7 @@ export class MemoryStore {
 function rowToMemory(r: Record<string, unknown>): MemoryRow {
   return {
     id: r.id as string,
-    dockId: r.dock_id as string,
+    botId: r.bot_id as string,
     type: r.type as MemoryType,
     subject: r.subject as string,
     claim: r.claim as string,

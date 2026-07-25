@@ -1,6 +1,6 @@
 /**
  * OTA / Updates console — trigger builds + watch self-update status for both
- * targets (the dock body ESP32 and the dock app). See docs/ota.md §7.
+ * targets (the bot body ESP32 and the bot app). See docs/ota.md §7.
  *
  * Reads the snapshot over REST (GET /api/ota), then stays live off the `ota`
  * bus topic: `state` (artifact + per-device build/status + build session),
@@ -23,7 +23,7 @@ const TARGET_SUB: Record<Target, string> = {
 };
 
 interface ArtifactMeta { build: number; version: string; notes?: string; sha256: string; size: number; builtAt: string; }
-interface DevicePeer { id: string; dock?: string; label?: string; build?: number; status?: string; }
+interface DevicePeer { id: string; bot?: string; label?: string; build?: number; status?: string; }
 interface BuildStatus { state: 'idle' | 'running' | 'done' | 'failed'; session: string; attach: string; logTail?: string; exitCode?: number; }
 interface TargetState { artifact: ArtifactMeta | null; peers: DevicePeer[]; build: BuildStatus; }
 
@@ -157,7 +157,7 @@ function OtaCard({ target, st, live, onChange }: { target: Target; st: TargetSta
           ? <div className="ota-val dim">No {target === 'app' ? 'app' : 'firmware'} connected.</div>
           : st.peers.map((d) => (
             <div className="ota-row ota-device" key={d.id}>
-              <span className="ota-val">{d.dock ?? d.label ?? d.id} · build {d.build ?? '?'}</span>
+              <span className="ota-val">{d.bot ?? d.label ?? d.id} · build {d.build ?? '?'}</span>
               <DeviceBadge artifact={artifact} dev={d} />
               {artifact && d.build != null && d.build < artifact.build && (
                 <button className="mini" disabled={!!busy} onClick={() => post(`announce?to=${encodeURIComponent(d.id)}`, undefined, 'announce' + d.id)}>update</button>

@@ -3,12 +3,12 @@
  * (docs/perception-to-brain.md, "A1 — the always-on-mic shift").
  *
  * With an always-on mic the station hears EVERY utterance; only some are meant
- * for the agent. A **tap** on the dock marks intent ("I'm talking TO you"). This
+ * for the agent. A **tap** on the bot marks intent ("I'm talking TO you"). This
  * pure module decides, for a stream of transcribed utterances + tap times, which
  * utterances become agent turns.
  *
  * The model (decided): **latch until sentence-end.**
- *   - a tap sets the dock `addressed`;
+ *   - a tap sets the bot `addressed`;
  *   - every FINAL utterance whose window qualifies while addressed → a turn;
  *   - `addressed` auto-clears at that utterance's VAD endpoint (sentence-end).
  *
@@ -55,7 +55,7 @@ export function newLatch(): AddressedLatch {
  */
 export const TAP_GRACE_MS = 2_500;
 
-/** Record a tap at `at` (ms) — the dock is now addressed until the next endpoint. */
+/** Record a tap at `at` (ms) — the bot is now addressed until the next endpoint. */
 export function tap(latch: AddressedLatch, at: number): AddressedLatch {
   // Keep the LATER tap if two arrive before an utterance consumes them.
   return { tapAt: latch.tapAt == null ? at : Math.max(latch.tapAt, at) };

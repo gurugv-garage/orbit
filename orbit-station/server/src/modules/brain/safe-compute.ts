@@ -1,12 +1,12 @@
 /**
- * A SAFE evaluator for the `compute` tool — the dock's bounded stand-in for
+ * A SAFE evaluator for the `compute` tool — the bot's bounded stand-in for
  * "run code". Handles exactly what a model needs to "pick a number and
  * branch": numbers, `+ - * / %`, parentheses, comparisons
  * (`> < >= <= == !=`), and `random(a,b)` (inclusive int). NOT a general
  * interpreter — no variables, calls, names, or statements; anything else is
  * rejected. Pure + deterministic given the `rng`, so it's unit-testable.
  *
- * TS port of the dock's `SafeCompute.kt` (test vectors ported in
+ * TS port of the bot's `SafeCompute.kt` (test vectors ported in
  * safe-compute.test.ts). Returns a short result string the model reads back:
  * a number, "true"/"false", or "error: …".
  */

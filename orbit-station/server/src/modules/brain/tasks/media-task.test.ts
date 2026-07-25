@@ -25,7 +25,7 @@ import { Gallery } from '../../perception/face/gallery.js';
 import { defaultTasksRoot } from './manager.js';
 import { ivfToRtp } from '../../../dev/ivf-producer.js';
 
-const DOCK = 'media-bot';
+const BOT = 'media-bot';
 const STREAM = 'media-bot-stream';
 const FIXTURE = join(fileURLToPath(new URL('./__fixtures__/testclip.ivf', import.meta.url)));
 const tick = () => new Promise((r) => setTimeout(r, 25));
@@ -34,7 +34,7 @@ test('a task pulls a REAL decoded camera frame (committed VP8 file → grabber �
   // ── real perception: feed the committed .ivf into the REAL FrameGrabber ──────
   const gallery = new Gallery(join(mkdtempSync(join(tmpdir(), 'gal-')), 'gallery.json'));
   const face = faceRecognitionProcessor(gallery);
-  face.onStreamStart({ streamId: STREAM, dockId: DOCK, emit: () => {} } as never);
+  face.onStreamStart({ streamId: STREAM, botId: BOT, emit: () => {} } as never);
   // pump the file's frames as VP8 RTP (the grabber decodes ~real fps); re-pump on a
   // timer so a fresh frame stays within the grabber's freshness window.
   const packets = ivfToRtp(FIXTURE);
@@ -48,18 +48,18 @@ test('a task pulls a REAL decoded camera frame (committed VP8 file → grabber �
   const bus = new Bus();
   const hub = new WebSocketGateway(http, bus);
   const signals: Array<{ kind: SignalKind; text: string }> = [];
-  const sendToTask = (dock: string, instanceId: string, kind: string, payload: Record<string, unknown>) =>
-    bus.publish({ topic: 'tasks', kind, payload: { instanceId, ...payload }, source: 'station', toAddr: { dock, component: `task:${instanceId}` } });
+  const sendToTask = (bot: string, instanceId: string, kind: string, payload: Record<string, unknown>) =>
+    bus.publish({ topic: 'tasks', kind, payload: { instanceId, ...payload }, source: 'station', toAddr: { bot, component: `task:${instanceId}` } });
   const supervisor = new TaskSupervisor({
     root: mkdtempSync(join(tmpdir(), 'media-')), stationWsUrl: `ws://127.0.0.1:${port}/ws`,
     onSignal: (_d, _i, kind, ev) => signals.push({ kind, text: ev.text }), sendToTask,
   });
 
-  // REAL capability registry: dock has 'camera' resolving to our STREAM id, and the
+  // REAL capability registry: bot has 'camera' resolving to our STREAM id, and the
   // real FaceTools.frame(streamId) reads the grabber's latest decoded JPEG.
   const directory = {
-    resolveCap: (dock: string, cap: string) =>
-      dock === DOCK && cap === 'camera' ? { id: STREAM } : undefined,
+    resolveCap: (bot: string, cap: string) =>
+      bot === BOT && cap === 'camera' ? { id: STREAM } : undefined,
   } as never;
   const getFaces = () => ({ frame: (id: string) => face.currentFrame(id)?.toString('base64') } as never);
   const registry = buildCapabilityRegistry({
@@ -71,13 +71,13 @@ test('a task pulls a REAL decoded camera frame (committed VP8 file → grabber �
 
   bus.on('tasks', (msg) => {
     if (msg.source === 'station') return;
-    const dock = hub.roster().find((p) => p.id === msg.source)?.dock;
-    if (!dock) return;
+    const bot = hub.roster().find((p) => p.id === msg.source)?.bot;
+    if (!bot) return;
     const p = (msg.payload ?? {}) as Record<string, unknown>;
     const instanceId = typeof p.instanceId === 'string' ? p.instanceId : '';
     if (!instanceId) return;
-    if (msg.kind === 'request') { void broker.handle(dock, instanceId, p); return; }
-    supervisor.onFrame(dock, { instanceId, kind: msg.kind, payload: p });
+    if (msg.kind === 'request') { void broker.handle(bot, instanceId, p); return; }
+    supervisor.onFrame(bot, { instanceId, kind: msg.kind, payload: p });
   });
 
   // ── a REAL task process pulls the frame + reports what it got ────────────────
@@ -97,7 +97,7 @@ class M extends Task {
   getStatus(): string { return 'grabbing'; }
 }
 runTask(M);`);
-  const id = supervisor.start({ dock: DOCK, name: 'm', filePath: join(dir, 'task.ts'), params: {}, parentSessionId: 'sess-m' });
+  const id = supervisor.start({ bot: BOT, name: 'm', filePath: join(dir, 'task.ts'), params: {}, parentSessionId: 'sess-m' });
 
   // wait for the task to report (real process boot + real decode)
   for (let i = 0; i < 800 && !signals.some((s) => s.kind === 'finish'); i++) await tick();

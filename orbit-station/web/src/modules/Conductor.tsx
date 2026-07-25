@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/station';
-import { fmtDuration, relTime, useDocks, useNow } from '../lib/useDocks';
+import { fmtDuration, relTime, useBots, useNow } from '../lib/useBots';
 
 /**
- * Conductor tab — the per-dock conductor's governable surface
- * (docs/decision-traces/conductor-v1-design.md). One CONDUCTOR per dock governs a set of
+ * Conductor tab — the per-bot conductor's governable surface
+ * (docs/decision-traces/conductor-v1-design.md). One CONDUCTOR per bot governs a set of
  * CONDUCTED things, each either a TASK (a generic spawnable process, e.g. faceFollow) or a
  * BEHAVIOUR (a reaction hardcoded in-place at design time, e.g. wakeUp — woven into the brain).
- * Per dock: each conducted thing's LIVE state (off / running), its KIND, where a behaviour is
+ * Per bot: each conducted thing's LIVE state (off / running), its KIND, where a behaviour is
  * INSTRUMENTED in the code, and its TUNING variables — editable in real time. Reads
- * GET /api/conductor/:dock for the live state; writes the per-dock tunings back through the
+ * GET /api/conductor/:bot for the live state; writes the per-bot tunings back through the
  * config key `conductor` (POST /api/config), which the conductor reads on its next ~1Hz tick.
  *
  * (Distinct from the Tasks tab — that's the low-level running-process view; this is the
@@ -41,13 +41,13 @@ interface ConductedView {
  *  name — knob names are unique across the conducted things today. */
 const KNOB_HELP: Record<string, string> = {
   // shared / faceFollow
-  activateAfterMs: 'start only after the dock has been conversation-idle this long',
+  activateAfterMs: 'start only after the bot has been conversation-idle this long',
   runForMs: 'faceFollow: how long a tracking window may run before it rests',
   idleNoFaceMs: 'faceFollow: nobody visible for this long → stop scanning and go still (a face reopens it instantly)',
   rescanCooldownMs: 'faceFollow: while the room stays empty, do a brief look-around this often',
   // wakeUp
   phrase: 'the wake phrase matched in speech (e.g. "hey orbit")',
-  prompt: 'what the dock says when the wake phrase is heard',
+  prompt: 'what the bot says when the wake phrase is heard',
   aliases: 'extra names it also wakes on, comma-separated',
   // moods
   bitMinMs: 'shortest pause between idle bits (actual gap is random between min and max; 3× longer in quiet hours)',
@@ -65,32 +65,32 @@ const KNOB_HELP: Record<string, string> = {
 };
 
 export function Conductor() {
-  const docks = useDocks();
-  const [dock, setDock] = useState<string>('');
+  const bots = useBots();
+  const [bot, setBot] = useState<string>('');
   const [views, setViews] = useState<ConductedView[]>([]);
-  // the full `conductor` config json { dock: { name: {tunings} } } — we edit + POST it.
+  // the full `conductor` config json { bot: { name: {tunings} } } — we edit + POST it.
   const [cfg, setCfg] = useState<Record<string, Record<string, Record<string, unknown>>>>({});
   const [flash, setFlash] = useState<string | null>(null);
 
-  // pick the first dock once the roster loads.
-  useEffect(() => { if (!dock && docks.length) setDock(docks[0]!.name); }, [docks, dock]);
+  // pick the first bot once the roster loads.
+  useEffect(() => { if (!bot && bots.length) setBot(bots[0]!.name); }, [bots, bot]);
 
   const refresh = useCallback(() => {
-    if (!dock) return;
-    api.get<{ conducted: ConductedView[] }>(`/conductor/${encodeURIComponent(dock)}`)
+    if (!bot) return;
+    api.get<{ conducted: ConductedView[] }>(`/conductor/${encodeURIComponent(bot)}`)
       .then((r) => setViews(r.conducted ?? [])).catch(() => setViews([]));
     api.get<{ entries: Array<{ key: string; value: unknown }> }>('/config')
       .then((r) => {
         const o = r.entries.find((e) => e.key === 'conductor')?.value;
         setCfg((o && typeof o === 'object' ? o : {}) as typeof cfg);
       }).catch(() => {});
-  }, [dock]);
+  }, [bot]);
 
   useEffect(() => { refresh(); const t = setInterval(refresh, 2000); return () => clearInterval(t); }, [refresh]);
 
-  // write a single tuning for (dock, name) → merge into the conductor config + POST.
+  // write a single tuning for (bot, name) → merge into the conductor config + POST.
   const setTuning = async (name: string, key: string, value: unknown) => {
-    const next = { ...cfg, [dock]: { ...(cfg[dock] ?? {}), [name]: { ...((cfg[dock] ?? {})[name] ?? {}), [key]: value } } };
+    const next = { ...cfg, [bot]: { ...(cfg[bot] ?? {}), [name]: { ...((cfg[bot] ?? {})[name] ?? {}), [key]: value } } };
     setCfg(next);
     try {
       await api.post('/config', { conductor: next });
@@ -103,23 +103,23 @@ export function Conductor() {
     <div className="view">
       <h2 className="title">Conductor</h2>
       <p className="subtitle">
-        The per-dock <b>conductor</b> governs a set of conducted things — <b>tasks</b> (spawned
+        The per-bot <b>conductor</b> governs a set of conducted things — <b>tasks</b> (spawned
         processes) and <b>behaviours</b> (reactions hardcoded in-place) — by tunable rules
         (<code>docs/decision-traces/conductor-v1-design.md</code>). Edits apply live (next ~1 s tick).
       </p>
 
       <div className="row" style={{ gap: 12, alignItems: 'center', marginBottom: 12 }}>
-        <label className="muted">Dock</label>
-        <select value={dock} onChange={(e) => setDock(e.target.value)}>
-          {docks.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+        <label className="muted">Bot</label>
+        <select value={bot} onChange={(e) => setBot(e.target.value)}>
+          {bots.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
         </select>
         {flash && <span className="muted" style={{ fontSize: 12 }}>{flash}</span>}
       </div>
 
-      {views.length === 0 && <p className="muted">Nothing conducted (dock offline, or the conductor hasn't ticked yet).</p>}
+      {views.length === 0 && <p className="muted">Nothing conducted (bot offline, or the conductor hasn't ticked yet).</p>}
 
       <div className="cards">
-        {views.map((c) => <ConductedCard key={c.name} dock={dock} c={c} onTune={setTuning} onChanged={refresh} />)}
+        {views.map((c) => <ConductedCard key={c.name} bot={bot} c={c} onTune={setTuning} onChanged={refresh} />)}
       </div>
     </div>
   );
@@ -146,13 +146,13 @@ function KindTag({ c }: { c: ConductedView }) {
     style={{ background: bg, color: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 10, fontWeight: 700 }}>{label}</span>;
 }
 
-function ConductedCard({ dock, c, onTune, onChanged }: {
-  dock: string; c: ConductedView; onTune: (name: string, key: string, value: unknown) => void; onChanged: () => void;
+function ConductedCard({ bot, c, onTune, onChanged }: {
+  bot: string; c: ConductedView; onTune: (name: string, key: string, value: unknown) => void; onChanged: () => void;
 }) {
   const now = useNow(); // live tick so the time-log's relative labels don't go stale
   const enabled = c.tunings.enabled !== false;
   const act = async (action: 'run' | 'stop' | 'auto') => {
-    try { await api.post(`/conductor/${encodeURIComponent(dock)}/${encodeURIComponent(c.name)}/${action}`, {}); onChanged(); } catch { /* */ }
+    try { await api.post(`/conductor/${encodeURIComponent(bot)}/${encodeURIComponent(c.name)}/${action}`, {}); onChanged(); } catch { /* */ }
   };
   return (
     <div className="card" style={{ minWidth: 300 }}>

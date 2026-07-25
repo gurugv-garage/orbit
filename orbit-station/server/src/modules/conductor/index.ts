@@ -1,7 +1,7 @@
 /**
- * Conductor module — one cheap per-dock CONDUCTOR (docs/decision-traces/conductor-v1-design.md).
+ * Conductor module — one cheap per-bot CONDUCTOR (docs/decision-traces/conductor-v1-design.md).
  *
- * Ticks ~1 Hz per dock: assemble the cheap `world`, run `reconcile` over the registered
+ * Ticks ~1 Hz per bot: assemble the cheap `world`, run `reconcile` over the registered
  * CONDUCTED things (the pure core in conducted.ts/reconcile.ts), enacting via the supervisor
  * (a TASK, kind:'task' → faceFollow) and the brain's WakeApi (a BEHAVIOUR, kind:'behaviour' →
  * wakeUp's hardcoded wake-phrase check). No always-on LLM. Body contention is the lease's job;
@@ -17,7 +17,7 @@ import { CONDUCTED, type ConductedState, type World, type Tunings } from './cond
 import { reconcile, type Effects } from './reconcile.js';
 
 const TICK_MS = 1000;
-/** IDLE INTROSPECTION cadence (ego.md §3.2). The dock introspects when it's been idle at least
+/** IDLE INTROSPECTION cadence (ego.md §3.2). The bot introspects when it's been idle at least
  *  INTROSPECT_IDLE_MS, and at most once every INTROSPECT_MIN_GAP_MS. Coarse by design — the ego
  *  evolves on the SAME ~hourly rhythm as the perception self-compression (span-summaries), so it
  *  reflects when a fresh hour of memory has consolidated, not every few minutes (avoids a "moody",
@@ -34,38 +34,38 @@ const EVENT_INTROSPECT_FLOOR_MS = Number(process.env.EGO_INTROSPECT_EVENT_FLOOR_
 const INTROSPECT_ENABLED = process.env.EGO_INTROSPECT !== '0';
 
 export interface ConductorWiring {
-  /** docks to conduct (live roster). */
-  docks: () => string[];
-  /** the `conductor` config json: { dock: { name: {tunings} } }. */
+  /** bots to conduct (live roster). */
+  bots: () => string[];
+  /** the `conductor` config json: { bot: { name: {tunings} } }. */
   config: () => Record<string, Record<string, Tunings>> | undefined;
-  /** conversation mode for a dock ('idle'|'listening'|'thinking'|'speaking'|'followup') or null. */
-  convMode: (dock: string) => string | null;
-  /** running task instances on a dock (for world.tasks + the task-kind effects).
+  /** conversation mode for a bot ('idle'|'listening'|'thinking'|'speaking'|'followup') or null. */
+  convMode: (bot: string) => string | null;
+  /** running task instances on a bot (for world.tasks + the task-kind effects).
    *  `status` = the instance's live status line (surfaced per conducted thing in REST/console). */
-  tasks: (dock: string) => Array<{ name: string; instanceId: string; parentSessionId?: string; startedAt: number; state: string; status?: string }>;
+  tasks: (bot: string) => Array<{ name: string; instanceId: string; parentSessionId?: string; startedAt: number; state: string; status?: string }>;
   /** start/stop a task by NAME (the conductor owns one instance per conducted task).
    *  `params` = the conducted thing's tunings, handed to the task (snapshot at start). */
-  startTask: (dock: string, taskName: string, params: Record<string, unknown>) => void;
-  stopTask: (dock: string, instanceId: string) => void;
-  /** lease holder of a dock's body (the bodylink motion executor). */
-  bodyHolder: (dock: string) => { holder: string; priority: number } | null;
-  /** is the dock's servo component online right now? (gates body-driving tasks). */
-  bodyOnline?: (dock: string) => boolean;
-  /** is the dock's PHONE (face) component WS-online right now? Its absence stands the dock
+  startTask: (bot: string, taskName: string, params: Record<string, unknown>) => void;
+  stopTask: (bot: string, instanceId: string) => void;
+  /** lease holder of a bot's body (the bodylink motion executor). */
+  bodyHolder: (bot: string) => { holder: string; priority: number } | null;
+  /** is the bot's servo component online right now? (gates body-driving tasks). */
+  bodyOnline?: (bot: string) => boolean;
+  /** is the bot's PHONE (face) component WS-online right now? Its absence stands the bot
    *  down (non-bgTask conducted things forced off + their tasks killed). Unset → treated as
-   *  present, so a dock with no phone concept isn't perpetually gated off. */
-  phoneOnline?: (dock: string) => boolean;
-  /** set/clear a dock's wakeUp config (the brain's WakeApi) — enacting the wakeUp BEHAVIOUR. */
-  setWake: (dock: string, cfg: { enabled: boolean; phrase: string; prompt: string; aliases?: string[] } | null) => void;
+   *  present, so a bot with no phone concept isn't perpetually gated off. */
+  phoneOnline?: (bot: string) => boolean;
+  /** set/clear a bot's wakeUp config (the brain's WakeApi) — enacting the wakeUp BEHAVIOUR. */
+  setWake: (bot: string, cfg: { enabled: boolean; phrase: string; prompt: string; aliases?: string[] } | null) => void;
   /** best-effort presence (someone in view) — optional; v1 conducted things don't require it. */
-  present?: (dock: string) => boolean;
-  /** IDLE INTROSPECTION (ego.md §3.2): fire one introspection for the dock. Called by the
-   *  tick when the dock has been idle a while, at most every INTROSPECT_MIN_GAP_MS. Async +
+  present?: (bot: string) => boolean;
+  /** IDLE INTROSPECTION (ego.md §3.2): fire one introspection for the bot. Called by the
+   *  tick when the bot has been idle a while, at most every INTROSPECT_MIN_GAP_MS. Async +
    *  fire-and-forget; the ego module owns the work + its own trace cooldown. Unset → disabled. */
-  introspect?: (dock: string, trigger: string) => Promise<unknown>;
+  introspect?: (bot: string, trigger: string) => Promise<unknown>;
 }
 
-interface DockState {
+interface BotState {
   conducted: Map<string, ConductedState>;
   /** epoch of the last NON-idle conversation mode (drives faceFollow's idle clock). */
   lastConversationMs: number;
@@ -78,7 +78,7 @@ interface DockState {
    *  changes ("last bit: bored.sigh", "tracking guru", "yielded …") — the console's time-log.
    *  In-memory only; bounded. `norm` is the precomputed coalesce key (digits stripped). */
   history: Map<string, Array<{ ts: number; text: string; norm: string }>>;
-  /** epoch of the last INTROSPECTION the conductor fired for this dock (0 = never). Gates the
+  /** epoch of the last INTROSPECTION the conductor fired for this bot (0 = never). Gates the
    *  idle introspection heartbeat so it fires at most every INTROSPECT_MIN_GAP_MS. */
   lastIntrospectMs: number;
   /** true while an async introspection is in flight (don't overlap — it's an LLM call). */
@@ -100,7 +100,7 @@ const HISTORY_MAX = 30;
  *  per-tick angle change UPDATES the latest entry instead of flooding the log. */
 const normEvent = (s: string) => s.replace(/-?\d+(\.\d+)?/g, '#');
 
-function pushEvent(st: DockState, name: string, ts: number, text: string): void {
+function pushEvent(st: BotState, name: string, ts: number, text: string): void {
   if (!text) return;
   let log = st.history.get(name);
   if (!log) { log = []; st.history.set(name, log); }
@@ -112,12 +112,12 @@ function pushEvent(st: DockState, name: string, ts: number, text: string): void 
 }
 
 export function conductorModule(w: ConductorWiring): StationModule {
-  const docks = new Map<string, DockState>();
+  const bots = new Map<string, BotState>();
   let timer: NodeJS.Timeout | undefined;
 
-  const dockState = (dock: string): DockState => {
-    let s = docks.get(dock);
-    if (!s) { s = { conducted: new Map(), lastConversationMs: 0, lastPresenceMs: 0, override: new Map(), history: new Map(), lastIntrospectMs: 0, introspecting: false }; docks.set(dock, s); }
+  const botState = (bot: string): BotState => {
+    let s = bots.get(bot);
+    if (!s) { s = { conducted: new Map(), lastConversationMs: 0, lastPresenceMs: 0, override: new Map(), history: new Map(), lastIntrospectMs: 0, introspecting: false }; bots.set(bot, s); }
     return s;
   };
 
@@ -126,43 +126,43 @@ export function conductorModule(w: ConductorWiring): StationModule {
   const initiatorOf = (taskName: string): 'user' | 'brain' | 'self' =>
     CONDUCTED.some((c) => c.kind === 'task' && c.taskName === taskName) ? 'self' : 'brain';
 
-  const assembleWorld = (dock: string, st: DockState, now: number, taskList: ReturnType<ConductorWiring['tasks']>): World => {
-    const mode = w.convMode(dock) ?? 'idle';
+  const assembleWorld = (bot: string, st: BotState, now: number, taskList: ReturnType<ConductorWiring['tasks']>): World => {
+    const mode = w.convMode(bot) ?? 'idle';
     const listening = mode === 'listening' || mode === 'followup';
     const turnActive = mode === 'thinking' || mode === 'speaking' || listening;
     if (turnActive) st.lastConversationMs = now; // stamp activity → resets faceFollow's idle clock
     const tasks = taskList.filter((t) => t.state === 'running').map((t) => ({
       name: t.name, instanceId: t.instanceId, initiator: initiatorOf(t.name), ageMs: now - t.startedAt,
     }));
-    const present = w.present?.(dock) ?? false;
+    const present = w.present?.(bot) ?? false;
     if (present) st.lastPresenceMs = now; // stamp sightings → drives faceFollow's presence gate
     return {
       now, present, lastPresenceMs: st.lastPresenceMs, identity: null,
       listening, turnActive, lastConversationMs: st.lastConversationMs,
-      bodyHolder: w.bodyHolder(dock), bodyOnline: w.bodyOnline?.(dock) ?? true,
-      phonePresent: w.phoneOnline?.(dock) ?? true, tasks,
+      bodyHolder: w.bodyHolder(bot), bodyOnline: w.bodyOnline?.(bot) ?? true,
+      phonePresent: w.phoneOnline?.(bot) ?? true, tasks,
     };
   };
 
-  const tunFor = (dock: string) => (name: string): Tunings => {
+  const tunFor = (bot: string) => (name: string): Tunings => {
     const cfg = w.config() ?? {};
-    return cfg[dock]?.[name] ?? {};
+    return cfg[bot]?.[name] ?? {};
   };
 
-  // `taskList` is the tick's ONE read of w.tasks(dock) — threaded through so world
+  // `taskList` is the tick's ONE read of w.tasks(bot) — threaded through so world
   // assembly, the effects, and the history fold don't each rebuild the same array
   // (it was read 4× per tick; review 2026-07-05).
-  const fx = (dock: string, taskList: ReturnType<ConductorWiring['tasks']>): Effects => ({
+  const fx = (bot: string, taskList: ReturnType<ConductorWiring['tasks']>): Effects => ({
     isTaskRunning: (_d, taskName) => taskList.some((t) => t.name === taskName && t.state === 'running'),
-    startTask: (_d, taskName, _priority, tunings) => w.startTask(dock, taskName, tunings),
+    startTask: (_d, taskName, _priority, tunings) => w.startTask(bot, taskName, tunings),
     stopTask: (_d, taskName) => {
-      for (const t of taskList) if (t.name === taskName && t.state === 'running') w.stopTask(dock, t.instanceId);
+      for (const t of taskList) if (t.name === taskName && t.state === 'running') w.stopTask(bot, t.instanceId);
     },
     setBehaviour: (_d, name, on, tunings) => {
       if (name === 'wakeUp') {
         // tunings arrive PREPARED by the descriptor's prepareTunings (wakeTunings shape).
         const t = tunings as { phrase?: string; prompt?: string; aliases?: string[] };
-        w.setWake(dock, on ? {
+        w.setWake(bot, on ? {
           enabled: true, phrase: String(t.phrase ?? 'hey orbit'),
           prompt: String(t.prompt ?? 'did you call me?'),
           aliases: Array.isArray(t.aliases) ? t.aliases : [],
@@ -170,35 +170,35 @@ export function conductorModule(w: ConductorWiring): StationModule {
       }
     },
     onTransition: (_d, name, from, to, why) => {
-      console.log(`[cond] ${dock} ${name}: ${from}→${to} (${why})`);
-      pushEvent(dockState(dock), name, Date.now(), `${from} → ${to} (${why})`);
+      console.log(`[cond] ${bot} ${name}: ${from}→${to} (${why})`);
+      pushEvent(botState(bot), name, Date.now(), `${from} → ${to} (${why})`);
     },
   });
 
   /** IDLE INTROSPECTION heartbeat (ego.md §3.2). Independent of the conducted-things
    *  reconcile: introspection is background cognition, not a start/stop lifecycle thing. Fire
-   *  one when the dock has been idle ≥ INTROSPECT_IDLE_MS and it's been ≥ INTROSPECT_MIN_GAP_MS
+   *  one when the bot has been idle ≥ INTROSPECT_IDLE_MS and it's been ≥ INTROSPECT_MIN_GAP_MS
    *  since the last one. Fire-and-forget (async LLM); `introspecting` guards against overlap. */
   /** Fire an introspection now (shared by the idle heartbeat and the event-trigger). Respects the
    *  hard guards — never mid-conversation, never overlapping — but the CALLER decides the cadence
    *  gate (`idle` obeys the hourly gap; a strong `trigger` bypasses it). */
-  const runIntrospect = (dock: string, st: DockState, now: number, trigger: string) => {
+  const runIntrospect = (bot: string, st: BotState, now: number, trigger: string) => {
     st.introspecting = true; st.lastIntrospectMs = now;
     pushEvent(st, 'introspect', now, `introspecting (${trigger})…`);
-    void Promise.resolve(w.introspect!(dock, trigger))
-      .then((r) => pushEvent(dockState(dock), 'introspect', Date.now(),
+    void Promise.resolve(w.introspect!(bot, trigger))
+      .then((r) => pushEvent(botState(bot), 'introspect', Date.now(),
         (r as { skipped?: boolean } | undefined)?.skipped ? 'introspection skipped — nothing new since last' : 'introspected'))
-      .catch((e) => pushEvent(dockState(dock), 'introspect', Date.now(), `introspect failed: ${String(e).slice(0, 80)}`))
-      .finally(() => { dockState(dock).introspecting = false; });
+      .catch((e) => pushEvent(botState(bot), 'introspect', Date.now(), `introspect failed: ${String(e).slice(0, 80)}`))
+      .finally(() => { botState(bot).introspecting = false; });
   };
 
-  const maybeIntrospect = (dock: string, st: DockState, now: number, world: World) => {
+  const maybeIntrospect = (bot: string, st: BotState, now: number, world: World) => {
     if (!INTROSPECT_ENABLED || !w.introspect || st.introspecting) return;
     if (world.turnActive || world.listening) return;                 // never mid-conversation
     const idleFor = st.lastConversationMs === 0 ? Infinity : now - st.lastConversationMs;
     if (idleFor < INTROSPECT_IDLE_MS) return;                         // not idle long enough
     if (now - st.lastIntrospectMs < INTROSPECT_MIN_GAP_MS) return;    // too soon since last (hourly)
-    runIntrospect(dock, st, now, 'idle');
+    runIntrospect(bot, st, now, 'idle');
   };
 
   /** EVENT-TRIGGERED introspection (ego.md §3.2): a strong event (a departure after real presence,
@@ -208,27 +208,27 @@ export function conductorModule(w: ConductorWiring): StationModule {
    *  all retained (ego-store), so an event introspection is visible to the next as churn. Returns
    *  whether it fired. (The classifier that DECIDES an event is strong enough is a caller concern —
    *  this is the seam it calls.) */
-  const triggerIntrospect = (dock: string, trigger: string): boolean => {
+  const triggerIntrospect = (bot: string, trigger: string): boolean => {
     if (!INTROSPECT_ENABLED || !w.introspect) return false;
-    const st = dockState(dock);
+    const st = botState(bot);
     const now = Date.now();
     if (st.introspecting) return false;
-    const world = assembleWorld(dock, st, now, w.tasks(dock));
+    const world = assembleWorld(bot, st, now, w.tasks(bot));
     if (world.turnActive || world.listening) return false;           // never mid-conversation
     if (now - st.lastIntrospectMs < EVENT_INTROSPECT_FLOOR_MS) return false; // anti-spam floor
-    runIntrospect(dock, st, now, trigger);
+    runIntrospect(bot, st, now, trigger);
     return true;
   };
 
   const tick = () => {
     const now = Date.now();
-    for (const dock of w.docks()) {
-      const st = dockState(dock);
+    for (const bot of w.bots()) {
+      const st = botState(bot);
       try {
-        const taskList = w.tasks(dock);
-        const world = assembleWorld(dock, st, now, taskList);
-        reconcile(dock, CONDUCTED, world, st.conducted, tunFor(dock),
-          fx(dock, taskList), (name) => st.override.get(name));
+        const taskList = w.tasks(bot);
+        const world = assembleWorld(bot, st, now, taskList);
+        reconcile(bot, CONDUCTED, world, st.conducted, tunFor(bot),
+          fx(bot, taskList), (name) => st.override.get(name));
         // EVENT: a departure (present→absent after SUSTAINED presence) is a strong event →
         // introspect early (bypasses the hourly idle gap; still floor-limited + not mid-
         // conversation). Track a continuous-presence clock so a flicker doesn't count.
@@ -236,11 +236,11 @@ export function conductorModule(w: ConductorWiring): StationModule {
           if (!st.wasPresent) st.presentSinceMs = now;        // presence began
         } else if (st.wasPresent) {                            // departure edge
           const spell = now - (st.presentSinceMs ?? now);
-          if (spell >= DEPARTURE_MIN_PRESENCE_MS) triggerIntrospect(dock, 'departure');
+          if (spell >= DEPARTURE_MIN_PRESENCE_MS) triggerIntrospect(bot, 'departure');
           st.presentSinceMs = undefined;
         }
         st.wasPresent = world.present;
-        maybeIntrospect(dock, st, now, world);
+        maybeIntrospect(bot, st, now, world);
         // ACTIVITY LOG: fold each running conducted task's status line into its history
         // (digit-coalesced, so a per-tick angle refresh updates in place, not floods).
         for (const c of CONDUCTED) {
@@ -249,20 +249,20 @@ export function conductorModule(w: ConductorWiring): StationModule {
           if (inst?.status) pushEvent(st, c.name, now, inst.status);
         }
       } catch (err) {
-        console.error(`[cond] ${dock}: reconcile failed`, err);
+        console.error(`[cond] ${bot}: reconcile failed`, err);
       }
     }
   };
 
-  /** A read-only snapshot of a dock's conducted things for the REST/console surface. */
-  const snapshot = (dock: string) => {
-    const st = docks.get(dock);
-    const cfg = (w.config() ?? {})[dock] ?? {};
+  /** A read-only snapshot of a bot's conducted things for the REST/console surface. */
+  const snapshot = (bot: string) => {
+    const st = bots.get(bot);
+    const cfg = (w.config() ?? {})[bot] ?? {};
     return CONDUCTED.map((c) => {
       const tunings = { ...c.defaults, ...(cfg[c.name] ?? {}) };
       const self = st?.conducted.get(c.name);
       const inst = c.kind === 'task'
-        ? w.tasks(dock).find((t) => t.name === c.taskName && t.state === 'running')
+        ? w.tasks(bot).find((t) => t.name === c.taskName && t.state === 'running')
         : undefined;
       const running = c.kind === 'task' ? inst != null : self?.desired === 'running';
       return { name: c.name, kind: c.kind, desired: self?.desired ?? 'off', running, tunings,
@@ -283,32 +283,32 @@ export function conductorModule(w: ConductorWiring): StationModule {
   return {
     name: 'conductor',
     topic: 'conductor',
-    description: 'per-dock conductor: governs lifecycle + config of behaviours (wakeUp) + tasks (faceFollow) by tunable rules',
+    description: 'per-bot conductor: governs lifecycle + config of behaviours (wakeUp) + tasks (faceFollow) by tunable rules',
     async init() {
       timer = setInterval(tick, TICK_MS);
       timer.unref?.(); // never block process exit; no explicit shutdown hook in StationModule
     },
     route(ctx: RouteContext): boolean {
       const { req, res, subPath } = ctx;
-      // GET /api/conductor/:dock — each conducted thing's live state + tunings + any override.
+      // GET /api/conductor/:bot — each conducted thing's live state + tunings + any override.
       const g = subPath.match(/^\/([^/]+)$/);
       if (g && req.method === 'GET') {
-        json(res, 200, { dock: decodeURIComponent(g[1]!), conducted: snapshot(decodeURIComponent(g[1]!)) });
+        json(res, 200, { bot: decodeURIComponent(g[1]!), conducted: snapshot(decodeURIComponent(g[1]!)) });
         return true;
       }
-      // POST /api/conductor/:dock/:name/(run|stop|auto) — manual override (the "Run now" /
+      // POST /api/conductor/:bot/:name/(run|stop|auto) — manual override (the "Run now" /
       // "Stop" / "Auto" buttons). run = force on; stop = force off; auto = clear the override
       // (back to the rule). Applied immediately.
       const a = subPath.match(/^\/([^/]+)\/([^/]+)\/(run|stop|auto)$/);
       if (a && req.method === 'POST') {
-        const dock = decodeURIComponent(a[1]!); const name = decodeURIComponent(a[2]!); const action = a[3]!;
+        const bot = decodeURIComponent(a[1]!); const name = decodeURIComponent(a[2]!); const action = a[3]!;
         if (!CONDUCTED.some((c) => c.name === name)) { json(res, 404, { error: 'unknown conducted thing' }); return true; }
-        const st = dockState(dock);
+        const st = botState(bot);
         if (action === 'auto') st.override.delete(name);
         else st.override.set(name, action === 'run' ? 'run' : 'off');
-        console.log(`[cond] ${dock} ${name}: override → ${action}`);
+        console.log(`[cond] ${bot} ${name}: override → ${action}`);
         tick(); // apply immediately, don't wait for the next cadence tick
-        json(res, 200, { dock, name, override: st.override.get(name) ?? null });
+        json(res, 200, { bot, name, override: st.override.get(name) ?? null });
         return true;
       }
       return false;

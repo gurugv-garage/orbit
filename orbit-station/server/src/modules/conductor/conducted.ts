@@ -1,10 +1,10 @@
 /**
- * The CONDUCTED things + the pure decision logic for the per-dock CONDUCTOR
+ * The CONDUCTED things + the pure decision logic for the per-bot CONDUCTOR
  * (docs/decision-traces/conductor-v1-design.md). PURE + time-injectable so the whole
  * conducting policy is unit-testable without a station, supervisor, or clock.
  *
  * The vocabulary (locked):
- *   • CONDUCTOR — one per dock. The cheap rules+tunings loop that GOVERNS lifecycle + config
+ *   • CONDUCTOR — one per bot. The cheap rules+tunings loop that GOVERNS lifecycle + config
  *     of the things below. It is NOT itself a "behaviour".
  *   • BEHAVIOUR (kind:'behaviour') — reaction logic HARDCODED into the right code path at
  *     design time; the conductor only enables/disables/tunes it (wakeUp → the wake-phrase
@@ -36,7 +36,7 @@ export interface World {
    *  (starting one anyway = a silent crash-restart churn loop, one spawn per tick). */
   bodyOnline: boolean;
   /** the PHONE (face/perception/voice) component is WS-online right now. When it's gone the
-   *  dock has no one to perform for and no perception source, so every conducted thing stands
+   *  bot has no one to perform for and no perception source, so every conducted thing stands
    *  down and its task is killed — UNLESS the thing is flagged `bgTask` (runs regardless of a
    *  present phone, re-attaching to whatever session is active later). Reconcile enforces this
    *  gate uniformly; individual `decide`s don't need to re-check it. */
@@ -113,7 +113,7 @@ export function wakeTunings(t: Tunings): { enabled: boolean; phrase: string; pro
   return { enabled: bool(t.enabled, true), phrase: str(t.phrase, 'hey orbit'), prompt: str(t.prompt, 'did you call me?'), aliases };
 }
 
-// ── moods — a TASK: the dock's idle personality (bored/curious/attention/sleepy/flavor bits) ─
+// ── moods — a TASK: the bot's idle personality (bored/curious/attention/sleepy/flavor bits) ─
 // The conductor only decides WHEN it may run: conversation idle ≥ activateAfterMs, never
 // during a conversation. WHICH mood plays (presence, quiet hours, speak gate, weights) is the
 // idle-moods task's own pure picker — capability work stays in the task (vision doc §4). The

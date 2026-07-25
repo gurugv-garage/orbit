@@ -1,5 +1,5 @@
 /**
- * TaskSupervisor — owns running task instances per dock, each a SEPARATE OS
+ * TaskSupervisor — owns running task instances per bot, each a SEPARATE OS
  * PROCESS running `task.ts` via tsx: a detached child process by default, or a
  * tmux window when `brainTaskRunner: 'tmux'` is chosen (see TASK_RUNNER_DEFAULT). It:
  *   - mints instanceIds and spawns the process with identity in env,
@@ -27,7 +27,7 @@ const TERMINAL: ReadonlySet<InstanceState> = new Set(['done', 'errored', 'stoppe
 
 export interface InstanceInfo {
   instanceId: string;
-  dock: string;
+  bot: string;
   name: string;                 // definition name
   params: Record<string, unknown>;
   parentSessionId: string;
@@ -42,7 +42,7 @@ export interface InstanceInfo {
   /** absolute path to this instance's task.ts source — so the brain can read_file/
    *  edit_file the actual code when the user asks how the task works. */
   filePath: string;
-  /** BACKGROUND task (manifest.bgTask): survives phone-offline — not killed when the dock's
+  /** BACKGROUND task (manifest.bgTask): survives phone-offline — not killed when the bot's
    *  phone goes away (a reminder still fires after you walk off). Default false = phone-gated. */
   bgTask?: boolean;
 }
@@ -58,14 +58,14 @@ export function describeInstance(info: InstanceInfo): string {
 }
 
 export interface StartArgs {
-  dock: string;
+  bot: string;
   name: string;
   /** absolute path to the definition's task.ts. */
   filePath: string;
   params: Record<string, unknown>;
   parentSessionId: string;
   /** the model this task chose (manifest.model), injected as TASK_MODEL so the
-   *  harness's this.ask / this.agent / vision run on it. Omit = dock default. */
+   *  harness's this.ask / this.agent / vision run on it. Omit = bot default. */
   model?: string;
   /** manifest.bgTask — survives phone-offline (see InstanceInfo.bgTask). Default false. */
   bgTask?: boolean;
@@ -79,14 +79,14 @@ export interface TaskFrame {
 }
 
 export interface SupervisorDeps {
-  /** data root, e.g. .data/brain. Instance dirs are <root>/<dock>/tasks/<id>/. */
+  /** data root, e.g. .data/brain. Instance dirs are <root>/<bot>/tasks/<id>/. */
   root: string;
   /** ws url the spawned process connects back to. */
   stationWsUrl: string;
   /** push a directed frame DOWN to a task peer (init/input/stop), via the hub. */
-  sendToTask: (dock: string, instanceId: string, kind: string, payload: Record<string, unknown>) => void;
+  sendToTask: (bot: string, instanceId: string, kind: string, payload: Record<string, unknown>) => void;
   /** a task parent signal → the brain (lands as an autonomous turn). */
-  onSignal: (dock: string, info: InstanceInfo, kind: SignalKind, ev: { text: string; image?: string }) => void;
+  onSignal: (bot: string, info: InstanceInfo, kind: SignalKind, ev: { text: string; image?: string }) => void;
   /** how to run a task process: 'child' (default — dies with the station) or
    *  'tmux' (attachable window; falls back to 'child' when tmux isn't installed).
    *  Unset → TASK_RUNNER_DEFAULT ('child'). */
@@ -105,7 +105,7 @@ interface Entry {
   info: InstanceInfo;
   filePath: string;
   /** the task's chosen model (manifest.model), injected as TASK_MODEL on spawn so
-   *  this.ask/this.agent/vision use it. undefined = dock default (BRAIN_MODEL). */
+   *  this.ask/this.agent/vision use it. undefined = bot default (BRAIN_MODEL). */
   model?: string;
   /** the child process (child runner). undefined for tmux or after a kill. */
   child?: ChildProcess;
@@ -144,11 +144,11 @@ export class TaskSupervisor {
 
   constructor(private readonly d: SupervisorDeps) {}
 
-  #dir(dock: string, instanceId: string): string {
-    return join(this.d.root, sanitize(dock), 'tasks', instanceId);
+  #dir(bot: string, instanceId: string): string {
+    return join(this.d.root, sanitize(bot), 'tasks', instanceId);
   }
-  #checkpointPath(dock: string, instanceId: string): string {
-    return join(this.#dir(dock, instanceId), 'checkpoint.json');
+  #checkpointPath(bot: string, instanceId: string): string {
+    return join(this.#dir(bot, instanceId), 'checkpoint.json');
   }
 
   /** Mint a fresh, currently-unused instanceId (`t-` + 4 hex). */
@@ -162,12 +162,12 @@ export class TaskSupervisor {
   start(args: StartArgs): string {
     const instanceId = this.#newId();
     const info: InstanceInfo = {
-      instanceId, dock: args.dock, name: args.name, params: args.params,
+      instanceId, bot: args.bot, name: args.name, params: args.params,
       parentSessionId: args.parentSessionId, state: 'running',
       startedAt: Date.now(), runCount: 0, spawnedAt: Date.now(),
       filePath: args.filePath, bgTask: args.bgTask,
     };
-    const dir = this.#dir(args.dock, instanceId);
+    const dir = this.#dir(args.bot, instanceId);
     mkdirSync(dir, { recursive: true });
     // seed the checkpoint with the params (the process reads it via our init frame).
     this.#byId.set(instanceId, { info, filePath: args.filePath, model: args.model, status: '', log: [] });
@@ -181,20 +181,20 @@ export class TaskSupervisor {
     if (!e) return;
     e.info.runCount += 1;            // 1 on first run, 2+ after a resume/restart
     e.info.spawnedAt = Date.now();   // THIS process's spawn (startedAt stays the first)
-    const { dock, name, parentSessionId } = e.info;
+    const { bot, name, parentSessionId } = e.info;
     const env = {
       ...process.env,
-      ...(this.d.extraEnv?.() ?? {}), // e.g. BRAIN_MODEL (the dock default) for the harness
+      ...(this.d.extraEnv?.() ?? {}), // e.g. BRAIN_MODEL (the bot default) for the harness
       STATION_WS: this.d.stationWsUrl,
-      TASK_DOCK: dock,
+      TASK_BOT: bot,
       TASK_INSTANCE_ID: instanceId,
       TASK_NAME: name,
       TASK_SESSION_ID: parentSessionId,
-      // the task's OWN model choice (manifest.model) wins over the dock default;
+      // the task's OWN model choice (manifest.model) wins over the bot default;
       // only set when chosen, so LLM-free tasks just inherit BRAIN_MODEL harmlessly.
       ...(e.model ? { TASK_MODEL: e.model } : {}),
     };
-    const logFile = join(this.#dir(dock, instanceId), 'task.log');
+    const logFile = join(this.#dir(bot, instanceId), 'task.log');
     const note = (line: string) => {
       e.log.push(line); if (e.log.length > 400) e.log.shift();
       try { appendFileSync(logFile, line + '\n'); } catch { /* best effort */ }
@@ -220,7 +220,7 @@ export class TaskSupervisor {
       // (tmux output is otherwise invisible). The inner env is exported in the
       // command line so it survives tmux's login shell.
       const envPrefix = Object.entries(taskEnvOnly(env)).map(([k, v]) => `${k}=${shq(v)}`).join(' ');
-      const cmd = `${envPrefix} npx tsx ${shq(e.filePath)} > ${shq(this.#dir(dock, instanceId) + '/proc.log')} 2>&1`;
+      const cmd = `${envPrefix} npx tsx ${shq(e.filePath)} > ${shq(this.#dir(bot, instanceId) + '/proc.log')} 2>&1`;
       const r = spawnSync('tmux', ['new-session', '-d', '-s', tmuxName, '-c', cwd, cmd],
         { env, stdio: 'ignore' });
       note(`[spawn] tmux ${tmuxName} (cwd ${cwd}) → npx tsx ${e.filePath}${r.status === 0 ? '' : ` [tmux failed: ${r.status}]`}`);
@@ -259,9 +259,9 @@ export class TaskSupervisor {
     const e = this.#byId.get(instanceId);
     if (!e) return;
     let state: Record<string, unknown> = {};
-    try { state = JSON.parse(readFileSync(this.#checkpointPath(e.info.dock, instanceId), 'utf8')); }
+    try { state = JSON.parse(readFileSync(this.#checkpointPath(e.info.bot, instanceId), 'utf8')); }
     catch { /* fresh start, no checkpoint */ }
-    this.d.sendToTask(e.info.dock, instanceId, 'init', {
+    this.d.sendToTask(e.info.bot, instanceId, 'init', {
       params: e.info.params, state,
       startedAt: e.info.startedAt, runCount: e.info.runCount, spawnedAt: e.info.spawnedAt,
       about: describeInstance(e.info),
@@ -270,11 +270,11 @@ export class TaskSupervisor {
 
   /** Route an inbound frame from a task process. The brain calls this for every
    *  `tasks`-topic publish from a task peer. Frames from an unknown instance, the
-   *  wrong dock, or an ALREADY-TERMINAL instance are dropped (a finish/notify
+   *  wrong bot, or an ALREADY-TERMINAL instance are dropped (a finish/notify
    *  racing a stop must not resurrect or re-signal it — terminal is sticky). */
-  onFrame(dock: string, f: TaskFrame): void {
+  onFrame(bot: string, f: TaskFrame): void {
     const e = this.#byId.get(f.instanceId);
-    if (!e || e.info.dock !== dock) return;
+    if (!e || e.info.bot !== bot) return;
     // a late frame from a dying/killed process is ignored once terminal — except
     // `checkpoint`, which is just a disk write and is always safe (and harmless).
     if (TERMINAL.has(e.info.state) && f.kind !== 'checkpoint') return;
@@ -289,27 +289,27 @@ export class TaskSupervisor {
         break;
       case 'checkpoint':
         try {
-          writeFileSync(this.#checkpointPath(dock, f.instanceId), JSON.stringify(p.state ?? {}, null, 2));
+          writeFileSync(this.#checkpointPath(bot, f.instanceId), JSON.stringify(p.state ?? {}, null, 2));
         } catch { /* best effort */ }
         break;
       case 'notify':
         e.info.lastSignal = `notify: ${p.text}`;
-        this.d.onSignal(dock, e.info, 'notify', { text: String(p.text ?? ''), image: p.image as string | undefined });
+        this.d.onSignal(bot, e.info, 'notify', { text: String(p.text ?? ''), image: p.image as string | undefined });
         break;
       case 'ask':
         e.info.state = 'stuck';
         e.info.lastSignal = `stuck: ${p.prompt}`;
-        this.d.onSignal(dock, e.info, 'stuck', { text: String(p.prompt ?? '') });
+        this.d.onSignal(bot, e.info, 'stuck', { text: String(p.prompt ?? '') });
         break;
       case 'finish':
         e.info.state = 'done';
         e.info.lastSignal = `finish: ${p.summary ?? ''}`;
-        this.d.onSignal(dock, e.info, 'finish', { text: String(p.summary ?? 'done') });
+        this.d.onSignal(bot, e.info, 'finish', { text: String(p.summary ?? 'done') });
         break;
       case 'errored':
         e.info.state = 'errored';
         e.info.lastSignal = `errored: ${p.why}`;
-        this.d.onSignal(dock, e.info, 'errored', { text: String(p.why ?? 'failed') });
+        this.d.onSignal(bot, e.info, 'errored', { text: String(p.why ?? 'failed') });
         break;
     }
   }
@@ -372,7 +372,7 @@ export class TaskSupervisor {
   provideInput(instanceId: string, answer: string): boolean {
     const e = this.#byId.get(instanceId);
     if (!e || e.info.state !== 'stuck') return false;
-    this.d.sendToTask(e.info.dock, instanceId, 'input', { answer });
+    this.d.sendToTask(e.info.bot, instanceId, 'input', { answer });
     e.info.state = 'running';
     return true;
   }
@@ -380,10 +380,10 @@ export class TaskSupervisor {
   /** Stop every STILL-RUNNING instance under a parent session (the session-end
    *  cascade). Already-terminal instances are left as-is (a `done` task must not
    *  be relabeled `stopped`). Returns the ids it actually stopped. */
-  stopForParent(dock: string, parentSessionId: string): string[] {
+  stopForParent(bot: string, parentSessionId: string): string[] {
     const ids: string[] = [];
     for (const e of this.#byId.values()) {
-      if (e.info.dock === dock && e.info.parentSessionId === parentSessionId
+      if (e.info.bot === bot && e.info.parentSessionId === parentSessionId
           && !TERMINAL.has(e.info.state)) {
         this.stop(e.info.instanceId); ids.push(e.info.instanceId);
       }
@@ -391,14 +391,14 @@ export class TaskSupervisor {
     return ids;
   }
 
-  /** Stop every STILL-RUNNING instance on a dock — the phone-offline stand-down. By default
+  /** Stop every STILL-RUNNING instance on a bot — the phone-offline stand-down. By default
    *  `bgTask` instances are EXEMPT (a reminder must still fire after you walk away); pass
    *  `{ includeBg: true }` to stop those too. Already-terminal instances are left as-is.
    *  Returns the ids it actually stopped. */
-  stopAllForDock(dock: string, opts: { includeBg?: boolean } = {}): string[] {
+  stopAllForBot(bot: string, opts: { includeBg?: boolean } = {}): string[] {
     const ids: string[] = [];
     for (const e of this.#byId.values()) {
-      if (e.info.dock !== dock || TERMINAL.has(e.info.state)) continue;
+      if (e.info.bot !== bot || TERMINAL.has(e.info.state)) continue;
       if (e.info.bgTask && !opts.includeBg) continue;
       this.stop(e.info.instanceId); ids.push(e.info.instanceId);
     }
@@ -411,19 +411,19 @@ export class TaskSupervisor {
     const log = this.#byId.get(instanceId)?.log ?? [];
     return log.slice(-n).join('\n');
   }
-  list(dock?: string): InstanceInfo[] {
-    return [...this.#byId.values()].map((e) => e.info).filter((i) => !dock || i.dock === dock);
+  list(bot?: string): InstanceInfo[] {
+    return [...this.#byId.values()].map((e) => e.info).filter((i) => !bot || i.bot === bot);
   }
-  countRunning(dock: string): number {
-    return this.list(dock).filter((i) => i.state === 'running' || i.state === 'stuck').length;
+  countRunning(bot: string): number {
+    return this.list(bot).filter((i) => i.state === 'running' || i.state === 'stuck').length;
   }
-  hasRunningUnder(dock: string, parentSessionId: string): boolean {
-    return this.list(dock).some((i) =>
+  hasRunningUnder(bot: string, parentSessionId: string): boolean {
+    return this.list(bot).some((i) =>
       i.parentSessionId === parentSessionId && (i.state === 'running' || i.state === 'stuck'));
   }
 }
 
-function sanitize(dock: string): string { return dock.replace(/[^a-zA-Z0-9._-]/g, '_'); }
+function sanitize(bot: string): string { return bot.replace(/[^a-zA-Z0-9._-]/g, '_'); }
 
 /** The server package dir — cwd for the spawned process (workspace tsx + node_modules). */
 function serverCwd(): string {
@@ -439,7 +439,7 @@ function tsxBin(): string {
 /** Just the task identity keys (what tmux's command line needs to re-export). */
 function taskEnvOnly(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const k of ['STATION_WS', 'TASK_DOCK', 'TASK_INSTANCE_ID', 'TASK_NAME', 'TASK_SESSION_ID']) {
+  for (const k of ['STATION_WS', 'TASK_BOT', 'TASK_INSTANCE_ID', 'TASK_NAME', 'TASK_SESSION_ID']) {
     if (env[k]) out[k] = env[k]!;
   }
   return out;

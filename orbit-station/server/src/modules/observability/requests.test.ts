@@ -16,7 +16,7 @@ function freshStore(): ObsStore {
 
 test('request ring: put → get roundtrips the exact JSON', () => {
   const store = freshStore();
-  const req = JSON.stringify({ systemPrompt: 'be a dock', tools: ['move'], messages: [{ role: 'user', content: 'hi' }] });
+  const req = JSON.stringify({ systemPrompt: 'be a bot', tools: ['move'], messages: [{ role: 'user', content: 'hi' }] });
   store.putRequest('s-1', 'turn-a', 0, req);
   assert.equal(store.getRequest('s-1', 'turn-a', 0), req);
   assert.equal(store.getRequest('s-1', 'turn-a', 1), undefined);

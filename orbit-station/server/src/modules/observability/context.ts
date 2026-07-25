@@ -20,27 +20,27 @@ import type { SessionEnrichment, SessionRecord } from './types.js';
 /** Accessors the composer reads. Wired in main.ts from the live modules. */
 export interface ContextSources {
   /** build/version provenance (station git/version/node; merged app/firmware). */
-  provenance?: (dock: string) => unknown;
-  /** the dock's effective brain config snapshot. */
-  config?: (dock: string) => Record<string, unknown> | undefined;
+  provenance?: (bot: string) => unknown;
+  /** the bot's effective brain config snapshot. */
+  config?: (bot: string) => Record<string, unknown> | undefined;
   /** active models: brain model + thinking + perception sidecar models. */
-  models?: (dock: string) => SessionEnrichment['models'];
-  /** the dock's live profile (system prompt / composition). */
-  profile?: (dock: string) => Promise<unknown>;
-  /** perception snapshots overlapping [fromIso,toIso] for the dock. */
-  snapshots?: (fromIso: string, toIso: string, dock: string) => unknown[];
+  models?: (bot: string) => SessionEnrichment['models'];
+  /** the bot's live profile (system prompt / composition). */
+  profile?: (bot: string) => Promise<unknown>;
+  /** perception snapshots overlapping [fromIso,toIso] for the bot. */
+  snapshots?: (fromIso: string, toIso: string, bot: string) => unknown[];
   /** recent attention-gate decisions. */
   gateDecisions?: (limit?: number) => unknown[];
-  /** recent addressed-decisions for the dock. */
-  addressed?: (dock: string) => unknown[];
+  /** recent addressed-decisions for the bot. */
+  addressed?: (bot: string) => unknown[];
   /** world-state / grounding text. */
-  grounding?: (dock: string) => string | null | undefined;
+  grounding?: (bot: string) => string | null | undefined;
 }
 
-/** Compose the full per-session enrichment snapshot for a dock. `span` bounds
+/** Compose the full per-session enrichment snapshot for a bot. `span` bounds
  *  the perception window (epoch ms); defaults to the last 5 minutes. */
 export async function composeEnrichment(
-  dock: string,
+  bot: string,
   sources: ContextSources,
   span?: { from: number; to: number },
 ): Promise<Partial<SessionEnrichment>> {
@@ -48,21 +48,21 @@ export async function composeEnrichment(
   const to = span?.to ?? Date.now();
   let profile: unknown;
   if (sources.profile) {
-    try { profile = await sources.profile(dock); } catch { /* profile optional */ }
+    try { profile = await sources.profile(bot); } catch { /* profile optional */ }
   }
   let perception: unknown[] | undefined;
   if (sources.snapshots) {
-    try { perception = sources.snapshots(isoIst(from - 5_000), isoIst(to + 5_000), dock); } catch { /* none */ }
+    try { perception = sources.snapshots(isoIst(from - 5_000), isoIst(to + 5_000), bot); } catch { /* none */ }
   }
   return {
-    provenance: sources.provenance?.(dock),
-    config: sources.config?.(dock),
-    models: sources.models?.(dock),
+    provenance: sources.provenance?.(bot),
+    config: sources.config?.(bot),
+    models: sources.models?.(bot),
     profile,
     perception,
     gateDecisions: sources.gateDecisions?.(50),
-    addressed: sources.addressed?.(dock),
-    grounding: sources.grounding?.(dock) ?? null,
+    addressed: sources.addressed?.(bot),
+    grounding: sources.grounding?.(bot) ?? null,
   };
 }
 

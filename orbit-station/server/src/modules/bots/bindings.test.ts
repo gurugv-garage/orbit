@@ -1,7 +1,7 @@
 /**
- * BindingStore — the station-owned deviceId→dock mapping that makes a device's
- * dock name survive app uninstall / firmware reflash
- * (docs/modules/runtime-dock-binding.md). Seeded into an isolated
+ * BindingStore — the station-owned deviceId→bot mapping that makes a device's
+ * bot name survive app uninstall / firmware reflash
+ * (docs/modules/runtime-bot-binding.md). Seeded into an isolated
  * in-memory db, same pattern as the observability cost tests.
  *
  *   npm test --workspace server
@@ -40,7 +40,7 @@ test('unbind re-parks the device as unclaimed', () => {
   assert.equal(s.unbind('body-aabbccddeeff'), false, 'second unbind is a no-op');
 });
 
-test('two devices bind to the same dock independently', () => {
+test('two devices bind to the same bot independently', () => {
   const s = fresh();
   s.bind('android-abc', 'anne-bot');     // phone slot
   s.bind('body-aabbccddeeff', 'anne-bot'); // body slot

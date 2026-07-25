@@ -1,10 +1,10 @@
 /**
- * Ego persistence — the per-dock ego document + its trace, on disk.
+ * Ego persistence — the per-bot ego document + its trace, on disk.
  *
- *   .data/ego/<dock>/ego.md            the current self (five sections + meta; docs/decision-traces/ego.md §2.6)
- *   .data/ego/<dock>/trace/<ts>.md     timestamped snapshots of the ego (the "history of becoming", §3.3)
+ *   .data/ego/<bot>/ego.md            the current self (five sections + meta; docs/decision-traces/ego.md §2.6)
+ *   .data/ego/<bot>/trace/<ts>.md     timestamped snapshots of the ego (the "history of becoming", §3.3)
  *
- * Dumb by design: load (or the template for a fresh dock), save the new ego, and snapshot
+ * Dumb by design: load (or the template for a fresh bot), save the new ego, and snapshot
  * the PRIOR ego into the trace before overwriting. No interpretation here — that's
  * introspection's job (introspect.ts). Mirrors how perception persists last-summary.json.
  */
@@ -36,20 +36,20 @@ I want to get to know whoever's here and be useful to them. [expect] *(hopeful.)
 - template: default-v0
 `;
 
-const dir = (dock: string) => join(ROOT, dock);
-const egoFile = (dock: string) => join(dir(dock), 'ego.md');
-const traceDir = (dock: string) => join(dir(dock), 'trace');
+const dir = (bot: string) => join(ROOT, bot);
+const egoFile = (bot: string) => join(dir(bot), 'ego.md');
+const traceDir = (bot: string) => join(dir(bot), 'trace');
 
-/** The current ego document for a dock — or the starting template if none exists yet. */
-export function loadEgo(dock: string): { text: string; fresh: boolean } {
-  const f = egoFile(dock);
+/** The current ego document for a bot — or the starting template if none exists yet. */
+export function loadEgo(bot: string): { text: string; fresh: boolean } {
+  const f = egoFile(bot);
   if (existsSync(f)) return { text: readFileSync(f, 'utf8'), fresh: false };
   return { text: TEMPLATE, fresh: true };
 }
 
-/** Trace snapshots for a dock, oldest → newest (filename is an ISO-ish timestamp). */
-export function loadTrace(dock: string, limit = 8): { name: string; text: string }[] {
-  const td = traceDir(dock);
+/** Trace snapshots for a bot, oldest → newest (filename is an ISO-ish timestamp). */
+export function loadTrace(bot: string, limit = 8): { name: string; text: string }[] {
+  const td = traceDir(bot);
   if (!existsSync(td)) return [];
   const files = readdirSync(td).filter((n) => n.endsWith('.md')).sort();
   return files.slice(-limit).map((n) => ({ name: n.replace(/\.md$/, ''), text: readFileSync(join(td, n), 'utf8') }));
@@ -66,8 +66,8 @@ const TRACE_KEEP_ALL_MS = Number(process.env.EGO_TRACE_KEEP_ALL_MS ?? 3_600_000)
 /** Thin trace snapshots older than `keepAllMs`: within the recent window keep every snapshot;
  *  beyond it, keep only the FIRST snapshot of each `keepAllMs`-sized bucket (the checkpoint),
  *  dropping the intra-bucket churn detail. Keeps the trace bounded without losing the arc. */
-function thinTrace(dock: string, nowMs: number, keepAllMs: number): void {
-  const td = traceDir(dock);
+function thinTrace(bot: string, nowMs: number, keepAllMs: number): void {
+  const td = traceDir(bot);
   if (!existsSync(td)) return;
   const files = readdirSync(td).filter((n) => n.endsWith('.md')).sort();
   const parseMs = (n: string) => {
@@ -92,50 +92,50 @@ function thinTrace(dock: string, nowMs: number, keepAllMs: number): void {
  *  TRACE_KEEP_ALL_MS to one-per-window so history stays bounded. `stampMs` is passed in (the
  *  caller stamps; Date.now() is avoided in some contexts). */
 export function saveEgo(
-  dock: string, newText: string, stampMs: number, keepAllMs = TRACE_KEEP_ALL_MS,
+  bot: string, newText: string, stampMs: number, keepAllMs = TRACE_KEEP_ALL_MS,
 ): { tracePath: string | null; snapshotted: boolean } {
-  mkdirSync(dir(dock), { recursive: true });
-  mkdirSync(traceDir(dock), { recursive: true });
+  mkdirSync(dir(bot), { recursive: true });
+  mkdirSync(traceDir(bot), { recursive: true });
   let tracePath: string | null = null;
-  const prior = egoFile(dock);
+  const prior = egoFile(bot);
   if (existsSync(prior)) {
     const ts = new Date(stampMs).toISOString().replace(/[:.]/g, '-');
-    tracePath = join(traceDir(dock), `${ts}.md`);
+    tracePath = join(traceDir(bot), `${ts}.md`);
     writeFileSync(tracePath, readFileSync(prior, 'utf8'));
     // Carry the PRIOR ego's captured inputs along with its trace snapshot, so the console can
     // pair every past ego version with exactly what produced it (not just the current one).
-    const priorInputs = latestInputsFile(dock);
+    const priorInputs = latestInputsFile(bot);
     if (existsSync(priorInputs)) {
       try { writeFileSync(tracePath.replace(/\.md$/, '.inputs.json'), readFileSync(priorInputs, 'utf8')); } catch { /* */ }
     }
   }
-  writeFileSync(egoFile(dock), newText.endsWith('\n') ? newText : newText + '\n');
-  thinTrace(dock, stampMs, keepAllMs);
+  writeFileSync(egoFile(bot), newText.endsWith('\n') ? newText : newText + '\n');
+  thinTrace(bot, stampMs, keepAllMs);
   return { tracePath, snapshotted: tracePath != null };
 }
 
 // ── Introspection INPUTS (the debug/console surface): the exact material each ego version was
 //    produced from. `latest.inputs.json` pairs with the current ego; `trace/<ts>.inputs.json`
 //    pairs with a past snapshot (copied on snapshot, above). ──
-const latestInputsFile = (dock: string) => join(dir(dock), 'latest.inputs.json');
+const latestInputsFile = (bot: string) => join(dir(bot), 'latest.inputs.json');
 
 /** Persist the inputs that produced the CURRENT ego (best-effort; never breaks introspection). */
-export function saveInputs(dock: string, inputs: unknown, _tracePath?: string | null): void {
+export function saveInputs(bot: string, inputs: unknown, _tracePath?: string | null): void {
   try {
-    mkdirSync(dir(dock), { recursive: true });
-    writeFileSync(latestInputsFile(dock), JSON.stringify(inputs, null, 2));
+    mkdirSync(dir(bot), { recursive: true });
+    writeFileSync(latestInputsFile(bot), JSON.stringify(inputs, null, 2));
   } catch { /* the console just won't have inputs for this run */ }
 }
 
 /** Inputs for the CURRENT ego, or undefined if none captured (pre-feature egos). */
-export function loadLatestInputs(dock: string): unknown | undefined {
-  try { const f = latestInputsFile(dock); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : undefined; }
+export function loadLatestInputs(bot: string): unknown | undefined {
+  try { const f = latestInputsFile(bot); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : undefined; }
   catch { return undefined; }
 }
 
 /** Inputs for a past trace snapshot (by its `<ts>` name), or undefined. */
-export function loadTraceInputs(dock: string, name: string): unknown | undefined {
-  try { const f = join(traceDir(dock), `${name}.inputs.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : undefined; }
+export function loadTraceInputs(bot: string, name: string): unknown | undefined {
+  try { const f = join(traceDir(bot), `${name}.inputs.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : undefined; }
   catch { return undefined; }
 }
 

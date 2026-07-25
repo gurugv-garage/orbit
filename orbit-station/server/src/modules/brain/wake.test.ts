@@ -59,7 +59,7 @@ test('name as a substring of another word does NOT wake', () => {
 test('two non-filler words before a LEADING name is not a start-anchored wake', () => {
   // rule (2) allows only ONE short filler before the bare name, so "i said orbit later" (name
   // mid-sentence) does not wake. But when the name is the LAST word, the trailing-address rule
-  // (3) DOES wake ("i said orbit" reads as addressing the dock) — that's the intended tradeoff.
+  // (3) DOES wake ("i said orbit" reads as addressing the bot) — that's the intended tradeoff.
   assert.equal(matchesWake('i said orbit later', P), false); // name buried mid-sentence
   assert.equal(matchesWake('i said orbit', P), true);        // name trailing → term of address
 });
@@ -143,7 +143,7 @@ test('name buried in the MIDDLE still does NOT wake (a mention, not an address)'
   assert.equal(matchesWake('the orbit of the moon is elliptical', P), false);
 });
 
-test('per-dock aliases extend the accepted names', () => {
+test('per-bot aliases extend the accepted names', () => {
   assert.equal(matchesWake('hey orbita do this', P), true); // orbita is built-in
   assert.equal(matchesWake('hey zorb do this', P), false);  // not built-in
   assert.equal(matchesWake('hey zorb do this', P, ['zorb']), true); // added via config

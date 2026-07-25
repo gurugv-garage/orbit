@@ -1,10 +1,10 @@
 /**
  * PresenceProcessor — the trivial first processor (no ML, no decode). It emits
- * `presence: true` when a dock's video stream starts and `presence: false` when it
+ * `presence: true` when a bot's video stream starts and `presence: false` when it
  * ends. Its only job is to prove the whole loop end-to-end — processor → result →
- * perception state → dock agent + console — before any model is involved.
+ * perception state → bot agent + console — before any model is involved.
  *
- * "Presence" here = "the dock is streaming video", a coarse proxy. A real presence
+ * "Presence" here = "the bot is streaming video", a coarse proxy. A real presence
  * signal (a face is actually visible) comes from the face processor in Phase 2;
  * this one is the smoke test for the pipeline.
  */

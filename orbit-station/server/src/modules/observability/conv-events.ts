@@ -8,10 +8,10 @@
  *   brain       addressed/barge/stop/queue decisions (the old in-memory addrTrace)
  *   conv        ConversationState transitions (window open/expire/consume, modes)
  *
- * This is the answer to "what happened on dock X between t1 and t2?" — the
+ * This is the answer to "what happened on bot X between t1 and t2?" — the
  * addrTrace ring was in-memory (cap 50, lost on restart) and the acoustic
  * front-end wrote nowhere at all; everything now lands here, keyed where
- * possible by utteranceId (minted at segmentation: `<dockId>:<audioStartMs>`)
+ * possible by utteranceId (minted at segmentation: `<botId>:<audioStartMs>`)
  * so an audio segment can be followed snapshot → admit → turn.
  *
  * Timestamps: `ts` is always the station clock at record time. Utterance events
@@ -32,7 +32,7 @@ import { orbitDb } from '../../core/db.js';
 export interface ConvEvent {
   /** station clock, ms epoch (stamped at record time when omitted). */
   ts?: number;
-  dockId: string;
+  botId: string;
   /** which component produced it — the timeline swimlane. */
   lane: 'phone' | 'perception' | 'brain' | 'conv';
   /** event type, namespaced: 'stt:final' | 'stt:drop' | 'addr' | 'conv:listening' | 'phone:tts-pause' … */
@@ -41,7 +41,7 @@ export interface ConvEvent {
   verdict?: string;
   /** transcript text when the event concerns an utterance. */
   text?: string;
-  /** segmentation-minted correlation id: `<dockId>:<audioStartMs>`. */
+  /** segmentation-minted correlation id: `<botId>:<audioStartMs>`. */
   utteranceId?: string;
   turnId?: string;
   /** audio-truth window: when the SOUND actually happened (ms epoch). */
@@ -68,26 +68,31 @@ export class ConvEventLog {
 
   constructor(db?: Database.Database) {
     this.#db = db ?? orbitDb();
+    // One-time migration (single-brain refactor): the tenant column was dock.
+    const cols = this.#db.prepare(`SELECT name FROM pragma_table_info('conv_events')`).all() as Array<{ name: string }>;
+    if (cols.some((c) => c.name === 'dock')) {
+      this.#db.exec(`ALTER TABLE conv_events RENAME COLUMN dock TO bot;`);
+    }
     this.#db.exec(`
       CREATE TABLE IF NOT EXISTS conv_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        ts INTEGER NOT NULL, dock TEXT NOT NULL,
+        ts INTEGER NOT NULL, bot TEXT NOT NULL,
         lane TEXT NOT NULL, type TEXT NOT NULL,
         verdict TEXT, text TEXT, utterance_id TEXT, turn_id TEXT,
         audio_start INTEGER, audio_end INTEGER, stt_final_at INTEGER, device_ts INTEGER,
         detail TEXT
       );
-      CREATE INDEX IF NOT EXISTS conv_events_dock_ts ON conv_events(dock, ts);
+      CREATE INDEX IF NOT EXISTS conv_events_bot_ts ON conv_events(bot, ts);
     `);
   }
 
   add(ev: ConvEvent): StoredConvEvent {
     const ts = ev.ts ?? Date.now();
     const info = this.#db.prepare(
-      `INSERT INTO conv_events(ts,dock,lane,type,verdict,text,utterance_id,turn_id,audio_start,audio_end,stt_final_at,device_ts,detail)
-       VALUES(@ts,@dock,@lane,@type,@verdict,@text,@uid,@tid,@as,@ae,@sf,@dt,@detail)`,
+      `INSERT INTO conv_events(ts,bot,lane,type,verdict,text,utterance_id,turn_id,audio_start,audio_end,stt_final_at,device_ts,detail)
+       VALUES(@ts,@bot,@lane,@type,@verdict,@text,@uid,@tid,@as,@ae,@sf,@dt,@detail)`,
     ).run({
-      ts, dock: ev.dockId, lane: ev.lane, type: ev.type,
+      ts, bot: ev.botId, lane: ev.lane, type: ev.type,
       verdict: ev.verdict ?? null, text: ev.text ?? null,
       uid: ev.utteranceId ?? null, tid: ev.turnId ?? null,
       as: ev.audioStartAt ?? null, ae: ev.audioEndAt ?? null,
@@ -101,17 +106,17 @@ export class ConvEventLog {
     return { ...ev, ts, id: Number(info.lastInsertRowid) };
   }
 
-  query(opts: { dock?: string; from?: number; to?: number; limit?: number; lanes?: string[] }): StoredConvEvent[] {
+  query(opts: { bot?: string; from?: number; to?: number; limit?: number; lanes?: string[] }): StoredConvEvent[] {
     const to = opts.to ?? Date.now();
     const from = opts.from ?? to - 3_600_000;
     const limit = Math.min(opts.limit ?? 2000, 20_000);
     const laneFilter = opts.lanes?.length ? ` AND lane IN (${opts.lanes.map(() => '?').join(',')})` : '';
     const rows = this.#db.prepare(
-      `SELECT * FROM conv_events WHERE ts BETWEEN ? AND ?${opts.dock ? ' AND dock=?' : ''}${laneFilter}
+      `SELECT * FROM conv_events WHERE ts BETWEEN ? AND ?${opts.bot ? ' AND bot=?' : ''}${laneFilter}
        ORDER BY ts DESC LIMIT ?`,
-    ).all(...[from, to, ...(opts.dock ? [opts.dock] : []), ...(opts.lanes ?? []), limit]) as Array<Record<string, unknown>>;
+    ).all(...[from, to, ...(opts.bot ? [opts.bot] : []), ...(opts.lanes ?? []), limit]) as Array<Record<string, unknown>>;
     return rows.reverse().map((r) => ({
-      id: r.id as number, ts: r.ts as number, dockId: r.dock as string,
+      id: r.id as number, ts: r.ts as number, botId: r.bot as string,
       lane: r.lane as ConvEvent['lane'], type: r.type as string,
       ...(r.verdict != null ? { verdict: r.verdict as string } : {}),
       ...(r.text != null ? { text: r.text as string } : {}),
@@ -146,7 +151,7 @@ export function setConvEventPublisher(fn: (ev: StoredConvEvent) => void): void {
 /** Append one event to the durable conversation timeline (+ live fan-out).
  *  Fire-and-forget: a storage error must never break the hot path it traces.
  *  NO-OP under the node test runner (NODE_TEST_CONTEXT) or OBS_CONV_EVENTS=0 —
- *  unit tests exercise sessions with fake docks (test-bot/desk-1/…) and the
+ *  unit tests exercise sessions with fake bots (test-bot/desk-1/…) and the
  *  singleton writes to the REAL orbit.db; without this gate every `npm test`
  *  floods the live timeline with phantom turn-starts (seen live 2026-07-23). */
 export function recordConvEvent(ev: ConvEvent): void {

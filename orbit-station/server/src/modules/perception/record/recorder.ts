@@ -1,5 +1,5 @@
 /**
- * VideoRecorderApi — record a dock's LIVE camera stream to a WebM clip for N
+ * VideoRecorderApi — record a bot's LIVE camera stream to a WebM clip for N
  * seconds. The `record_video` brain tool kicks this off and returns immediately;
  * a watcher (the caller) awaits the returned promise and, when the clip lands,
  * uploads it / notifies (so the turn never blocks for the whole recording).
@@ -11,7 +11,7 @@
  * into ffmpeg, which STREAM-COPIES VP8 into a WebM container (no re-encode →
  * cheap, fast). After `seconds` we stop, unregister, and resolve the file path.
  *
- * Audio is intentionally NOT muxed in v1: the dock's audio is a separate Opus
+ * Audio is intentionally NOT muxed in v1: the bot's audio is a separate Opus
  * track and aligning it adds complexity; a video-only clip is the useful case
  * ("show me what you saw"). Adding audio later = a second ffmpeg input.
  */
@@ -27,14 +27,14 @@ import { ivfFrameHeader, ivfHeader, vp8KeyframeSize } from '../face/frame-grabbe
 
 /** Hard ceiling so a bad `seconds` can never tie up a stream/ffmpeg forever. */
 export const MAX_RECORD_SECONDS = 30;
-/** If the stream never goes live (dock not actually streaming), give up. */
+/** If the stream never goes live (bot not actually streaming), give up. */
 const STREAM_WAIT_MS = 5_000;
 
 export interface RecordResult {
   /** absolute path to the written .webm. */
   path: string;
-  /** the dock the clip is for. */
-  dockId: string;
+  /** the bot the clip is for. */
+  botId: string;
 }
 
 export interface VideoRecorderApi {
@@ -69,7 +69,7 @@ export function buildVideoRecorder(hub: PerceptionProcessingHub, recordingsDir: 
           unregister?.();
           if (err) { clip.abort(); reject(err); return; }
           clip.finalize()
-            .then((dockId) => resolve({ path: outPath, dockId }))
+            .then((botId) => resolve({ path: outPath, botId }))
             .catch(reject);
         };
 
@@ -79,7 +79,7 @@ export function buildVideoRecorder(hub: PerceptionProcessingHub, recordingsDir: 
           mediaKinds: ['video'] as readonly MediaKind[],
           channels: [],
           onStreamStart(ctx: StreamContext) {
-            clip.bindDock(ctx.dockId);
+            clip.bindBot(ctx.botId);
             if (startTimer) { clearTimeout(startTimer); startTimer = undefined; }
             clip.start();
             // record for `secs` from the moment media actually starts flowing.
@@ -96,9 +96,9 @@ export function buildVideoRecorder(hub: PerceptionProcessingHub, recordingsDir: 
 
         unregister = hub.register(proc);
         // If the hub didn't immediately start us on an already-live stream, the
-        // dock isn't streaming video — fail rather than hang.
+        // bot isn't streaming video — fail rather than hang.
         startTimer = setTimeout(
-          () => finish(new Error(`dock stream "${streamId}" is not producing video`)),
+          () => finish(new Error(`bot stream "${streamId}" is not producing video`)),
           STREAM_WAIT_MS,
         );
       });
@@ -118,7 +118,7 @@ function sanitize(s: string): string {
  */
 class ClipWriter {
   #ff?: ChildProcess;
-  #dockId = 'unknown';
+  #botId = 'unknown';
   #started = false;
   #ffExit?: Promise<void>;
 
@@ -131,7 +131,7 @@ class ClipWriter {
 
   constructor(private readonly outPath: string) {}
 
-  bindDock(dockId: string): void { this.#dockId = dockId; }
+  bindBot(botId: string): void { this.#botId = botId; }
 
   start(): void {
     if (this.#started) return;
@@ -179,13 +179,13 @@ class ClipWriter {
     try { this.#ff?.stdin?.write(b); } catch { /* */ }
   }
 
-  /** Close ffmpeg's stdin and wait for it to flush the WebM; returns the dockId. */
+  /** Close ffmpeg's stdin and wait for it to flush the WebM; returns the botId. */
   async finalize(): Promise<string> {
     if (this.#pktBuf.length) this.#emitFrame(this.#pktBuf);
     this.#pktBuf = [];
     try { this.#ff?.stdin?.end(); } catch { /* */ }
     await this.#ffExit; // ffmpeg writes the WebM index on clean stdin close
-    return this.#dockId;
+    return this.#botId;
   }
 
   /** Kill ffmpeg without waiting (error path). */

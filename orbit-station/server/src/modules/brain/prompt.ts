@@ -1,5 +1,5 @@
 /**
- * The dock's system prompt — ported from the app's `DockPrompt.kt`, which is
+ * The bot's system prompt — ported from the app's `BotPrompt.kt`, which is
  * deleted at cutover; THIS is now the single copy of the model-facing prompt
  * (the schemas half lives in schemas.ts).
  *
@@ -100,7 +100,7 @@ export const SYSTEM_TOOL_MOOD = SYSTEM_TEMPLATE(FACE_TOOL);
  * The "it is now …" anchor injected into every turn. Without this the model is
  * time-blind: it cannot tell whether "remind me at 7:20" is in the past, and it
  * guesses the timezone — the root of the absolute-time reminder failures. Uses
- * the station host's local timezone (the dock is assumed co-located). The IANA
+ * the station host's local timezone (the bot is assumed co-located). The IANA
  * zone id is included verbatim so a task the model authors can pass it straight
  * to `toLocaleString(..., { timeZone })`.
  */
@@ -114,8 +114,8 @@ export function nowLine(now: Date = new Date()): string {
 }
 
 /**
- * Per-turn assembly — mirrors DockAgent.runTurn: stock prompt (+ optional
- * persona from the dock profile) + the live perception grounding line.
+ * Per-turn assembly — mirrors BotAgent.runTurn: stock prompt (+ optional
+ * persona from the bot profile) + the live perception grounding line.
  */
 /**
  * The framing for a SELF-THOUGHT turn (trigger.kind:'self') — the robot's own
@@ -143,7 +143,7 @@ than to say something that feels unnatural.`.trim();
 
 /**
  * Framing for a turn born from the FOLLOWUP window or the busy-queue drain —
- * speech that was HEARD near the dock's reply, not deliberately addressed to it
+ * speech that was HEARD near the bot's reply, not deliberately addressed to it
  * (no tap/wake). It might be a follow-up; it might be people talking to each
  * other (the followup chain consumed a whole meeting this way — 82 turns of
  * room chatter). Silence is mechanical disengagement: no reply → no new
@@ -201,16 +201,16 @@ export function buildSystemPrompt(opts: { persona?: string; self?: string; conte
   let p = opts.inlineMood === false ? SYSTEM_TOOL_MOOD : SYSTEM;
   if (opts.persona && opts.persona.trim().length > 0) p += `\n\n${opts.persona.trim()}`;
   // skills = pi progressive disclosure (names+descriptions only; full body via
-  // the invoke_skill tool). Per-dock, loaded from the dock's own folder.
+  // the invoke_skill tool). Per-bot, loaded from the bot's own folder.
   if (opts.skills && opts.skills.trim().length > 0) p += `\n\n${opts.skills.trim()}`;
   // memory = the previous session's compacted summary (session seeding): the
-  // dock remembers ACROSS engagements, not just within one.
+  // bot remembers ACROSS engagements, not just within one.
   if (opts.memory && opts.memory.trim().length > 0) {
     p += `\n\nMemory from your earlier conversations today (background — use it, don't recite it): ${opts.memory.trim()}`;
   }
-  // self = the dock's EGO (docs/decision-traces/ego.md): its current, evolving inner self —
+  // self = the bot's EGO (docs/decision-traces/ego.md): its current, evolving inner self —
   // who it is, how it feels, what it's wrestling with right now. This is WHO IS SPEAKING, so
-  // it colours every reply and, crucially, lets the dock actually answer "how do you feel?"
+  // it colours every reply and, crucially, lets the bot actually answer "how do you feel?"
   // from a real inner life instead of deflecting. The persona is the baked disposition; the
   // ego is the lived, changing self on top of it. (Slow-changing → last of the stable block.)
   if (opts.self && opts.self.trim().length > 0) {
@@ -229,9 +229,9 @@ export function buildSystemPrompt(opts: { persona?: string; self?: string; conte
 }
 
 /**
- * True when the utterance is about what the dock can SEE — the gate for
+ * True when the utterance is about what the bot can SEE — the gate for
  * attaching the camera frame (vision models fixate on an always-present
- * image and ignore movement commands). Ported from DockAgent.VISION_INTENT;
+ * image and ignore movement commands). Ported from BotAgent.VISION_INTENT;
  * applied brain-side now (the phone attaches the frame to turn-request, the
  * brain decides whether the model sees it).
  */

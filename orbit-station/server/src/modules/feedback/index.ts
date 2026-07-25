@@ -1,5 +1,5 @@
 /**
- * Feedback module — captures a full debugging dump of a dock session as a
+ * Feedback module — captures a full debugging dump of a bot session as a
  * markdown file under `.data/feedback/`, for offline review.
  *
  * Triggers (all funnel into one captureFeedback path):
@@ -9,7 +9,7 @@
  *
  *   GET    /api/feedback/         list (frontmatter projection, newest first)
  *   GET    /api/feedback/:id      full markdown (+ parsed meta)
- *   POST   /api/feedback/         capture now { dock, sessionId?, reason?, detail? }
+ *   POST   /api/feedback/         capture now { bot, sessionId?, reason?, detail? }
  *   DELETE /api/feedback/:id      remove one
  */
 
@@ -22,9 +22,9 @@ import { FeedbackStore } from './store.js';
 import type { FeedbackRequest, FeedbackSource } from './types.js';
 
 export interface FeedbackModuleWiring extends FeedbackWiring {
-  /** resolve the sender peer id → its dock (the brain's tenancy rule: dock
+  /** resolve the sender peer id → its bot (the brain's tenancy rule: bot
    *  comes from the sender's hello, never the payload). */
-  dockOf: (peerId: string) => string | undefined;
+  botOf: (peerId: string) => string | undefined;
 }
 
 /** The capture entry point other modules call (the brain's record_feedback tool
@@ -44,7 +44,7 @@ export function feedbackModule(w: FeedbackModuleWiring): StationModule {
   async function capture(req: FeedbackRequest): Promise<{ id: string; file: string }> {
     const { id, key, markdown } = await buildFeedback(req, w);
     const file = store.write(key, markdown);
-    console.log(`[feedback] captured ${id} (${req.source}) dock=${req.dock} session=${req.sessionId ?? 'open'} → ${file}`);
+    console.log(`[feedback] captured ${id} (${req.source}) bot=${req.bot} session=${req.sessionId ?? 'open'} → ${file}`);
     return { id, file };
   }
   captureRef.current = { capture };
@@ -56,20 +56,20 @@ export function feedbackModule(w: FeedbackModuleWiring): StationModule {
 
     init(bus: Bus) {
       // App-button path: the phone publishes a feedback frame on the `agent`
-      // topic. Resolve the dock from the SENDER (never the payload), then bundle.
+      // topic. Resolve the bot from the SENDER (never the payload), then bundle.
       bus.on('agent', (msg) => {
         if (msg.source === 'station' || msg.kind !== 'feedback') return;
-        const dock = w.dockOf(msg.source);
-        if (!dock) return;
+        const bot = w.botOf(msg.source);
+        if (!bot) return;
         const p = (msg.payload ?? {}) as Record<string, unknown>;
         void capture({
-          dock,
+          bot,
           source: 'app-button',
           reason: typeof p.reason === 'string' ? p.reason : undefined,
           detail: typeof p.detail === 'string' ? p.detail : undefined,
           turnId: typeof p.turnId === 'string' ? p.turnId : undefined,
           clientContext: p.clientContext,
-        }).catch((err) => console.error(`[feedback] ${dock}: capture crashed`, err));
+        }).catch((err) => console.error(`[feedback] ${bot}: capture crashed`, err));
       });
     },
 
@@ -83,13 +83,13 @@ export function feedbackModule(w: FeedbackModuleWiring): StationModule {
 
       if (subPath === '/' && req.method === 'POST') {
         const body = JSON.parse((await readBody(req)) || '{}') as Partial<FeedbackRequest>;
-        if (!body.dock) {
-          json(res, 400, { error: 'dock is required' });
+        if (!body.bot) {
+          json(res, 400, { error: 'bot is required' });
           return true;
         }
         const source: FeedbackSource = body.source === 'brain-tool' || body.source === 'app-button' ? body.source : 'api';
         const out = await capture({
-          dock: body.dock,
+          bot: body.bot,
           sessionId: body.sessionId,
           source,
           reason: body.reason,

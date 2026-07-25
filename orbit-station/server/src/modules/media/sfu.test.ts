@@ -30,8 +30,8 @@ function harness() {
   };
 }
 
-/** Make a real SDP offer carrying audio+video sendonly, as a dock would. */
-async function dockOffer(withTracks = true): Promise<string> {
+/** Make a real SDP offer carrying audio+video sendonly, as a bot would. */
+async function botOffer(withTracks = true): Promise<string> {
   const pc = new RTCPeerConnection({});
   if (withTracks) {
     pc.addTrack(new MediaStreamTrack({ kind: 'audio' }));
@@ -48,26 +48,26 @@ async function dockOffer(withTracks = true): Promise<string> {
 
 const tick = () => new Promise((r) => setTimeout(r, 30));
 
-test('producer offer → answer is sent back, directed to the dock', async () => {
+test('producer offer → answer is sent back, directed to the bot', async () => {
   const h = harness();
-  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await botOffer() });
 
   const answer = h.last('producer-answer', 'anne-app');
-  assert.ok(answer, 'producer-answer emitted to the dock');
-  assert.equal(answer!.payload.streamId, 'anne-app', 'streamId is the dock peer id');
+  assert.ok(answer, 'producer-answer emitted to the bot');
+  assert.equal(answer!.payload.streamId, 'anne-app', 'streamId is the bot peer id');
   assert.match(answer!.payload.sdp, /v=0/, 'carries an SDP answer');
 
   const st = h.sfu.status();
   assert.equal(st.producers.length, 1);
   assert.equal(st.producers[0]!.streamId, 'anne-app');
-  assert.equal(st.producers[0]!.label, 'anne-bot', 'dock name kept as display label');
+  assert.equal(st.producers[0]!.label, 'anne-bot', 'bot name kept as display label');
 });
 
-test('streamId is the unique peer id — two docks with the SAME name do not collide', async () => {
+test('streamId is the unique peer id — two bots with the SAME name do not collide', async () => {
   const h = harness();
   // both flashed DOCK_NAME=anne-bot, but distinct peer ids
-  await h.sfu.onProducerOffer('phone-1', { label: 'anne-bot', sdp: await dockOffer() });
-  await h.sfu.onProducerOffer('phone-2', { label: 'anne-bot', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('phone-1', { label: 'anne-bot', sdp: await botOffer() });
+  await h.sfu.onProducerOffer('phone-2', { label: 'anne-bot', sdp: await botOffer() });
 
   const st = h.sfu.status();
   assert.equal(st.producers.length, 2, 'both producers coexist');
@@ -78,12 +78,12 @@ test('streamId is the unique peer id — two docks with the SAME name do not col
 
 test('same peer re-offering replaces its own producer (reconnect), not others', async () => {
   const h = harness();
-  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await dockOffer() });
-  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await botOffer() });
+  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await botOffer() });
   assert.equal(h.sfu.status().producers.length, 2);
 
   // alpha reconnects
-  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await botOffer() });
   const st = h.sfu.status();
   assert.equal(st.producers.length, 2, 'still two — alpha replaced itself');
   assert.ok(st.producers.some((p) => p.streamId === 'beta'), 'beta untouched');
@@ -97,7 +97,7 @@ test('viewer joining BEFORE a producer is queued, then offered when tracks arriv
   assert.ok(!h.last('viewer-offer', 'ui-1'), 'no offer yet');
 
   // producer arrives with tracks
-  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await botOffer() });
   await tick(); // let onTrack fire + admitWaiting run
 
   assert.ok(h.last('viewer-offer', 'ui-1'), 'waiting viewer got an offer once tracks arrived');
@@ -108,7 +108,7 @@ test('viewer joining BEFORE a producer is queued, then offered when tracks arriv
 
 test('viewer joining AFTER a producer gets an offer immediately', async () => {
   const h = harness();
-  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await botOffer() });
   await tick();
   h.clear();
 
@@ -119,9 +119,9 @@ test('viewer joining AFTER a producer gets an offer immediately', async () => {
   assert.equal(offer!.payload.streamId, 'anne-app');
 });
 
-test('viewer-ready without a streamId is ignored (browser must pick a dock)', async () => {
+test('viewer-ready without a streamId is ignored (browser must pick a bot)', async () => {
   const h = harness();
-  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await botOffer() });
   await tick();
   h.clear();
 
@@ -134,7 +134,7 @@ test('viewer-ready without a streamId is ignored (browser must pick a dock)', as
 
 test('two viewers can watch the same stream independently (fan-out)', async () => {
   const h = harness();
-  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await botOffer() });
   await tick();
 
   h.sfu.onViewerReady('ui-a', { streamId: 'anne-app' });
@@ -147,10 +147,10 @@ test('two viewers can watch the same stream independently (fan-out)', async () =
   assert.equal(st.producers[0]!.viewers, 2, 'producer reports 2 viewers');
 });
 
-test('one browser can watch multiple docks at once (grid)', async () => {
+test('one browser can watch multiple bots at once (grid)', async () => {
   const h = harness();
-  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await dockOffer() });
-  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await botOffer() });
+  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await botOffer() });
   await tick();
 
   h.sfu.onViewerReady('ui-1', { streamId: 'alpha' });
@@ -165,8 +165,8 @@ test('one browser can watch multiple docks at once (grid)', async () => {
 
 test('viewer-leave drops just that (browser, stream) pair', async () => {
   const h = harness();
-  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await dockOffer() });
-  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await botOffer() });
+  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await botOffer() });
   await tick();
   h.sfu.onViewerReady('ui-1', { streamId: 'alpha' });
   h.sfu.onViewerReady('ui-1', { streamId: 'beta' });
@@ -178,10 +178,10 @@ test('viewer-leave drops just that (browser, stream) pair', async () => {
   assert.ok(st.viewers.includes('ui-1|beta'), 'beta kept');
 });
 
-test('producer bye/disconnect tears down its viewers, leaves other docks alone', async () => {
+test('producer bye/disconnect tears down its viewers, leaves other bots alone', async () => {
   const h = harness();
-  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await dockOffer() });
-  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await botOffer() });
+  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await botOffer() });
   await tick();
   h.sfu.onViewerReady('ui-1', { streamId: 'alpha' });
   h.sfu.onViewerReady('ui-2', { streamId: 'beta' });
@@ -197,8 +197,8 @@ test('producer bye/disconnect tears down its viewers, leaves other docks alone',
 
 test('browser disconnect (bye) drops all of that browser\'s viewers', async () => {
   const h = harness();
-  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await dockOffer() });
-  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await dockOffer() });
+  await h.sfu.onProducerOffer('alpha', { label: 'alpha', sdp: await botOffer() });
+  await h.sfu.onProducerOffer('beta', { label: 'beta', sdp: await botOffer() });
   await tick();
   h.sfu.onViewerReady('ui-1', { streamId: 'alpha' });
   h.sfu.onViewerReady('ui-1', { streamId: 'beta' });

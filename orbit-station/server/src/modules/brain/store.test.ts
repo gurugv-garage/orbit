@@ -1,5 +1,5 @@
 /**
- * SessionStore lifecycle — the dock's ONE conversational session (open lazily,
+ * SessionStore lifecycle — the bot's ONE conversational session (open lazily,
  * close on idle/explicit end, reopen to continue). Background TASKS are NOT
  * sessions (they are separate processes the TaskSupervisor tracks), so the store
  * has no task-awareness — this covers only the conversation lifecycle.
@@ -13,50 +13,50 @@ import { SessionStore } from './store.js';
 import { resumableOnPresence } from './session.js';
 import { SESSION_IDLE_MIN } from './constants.js';
 
-const DOCK = 'task-bot';
+const BOT = 'task-bot';
 const freshStore = () => new SessionStore(mkdtempSync(join(tmpdir(), 'store-')));
 
 test('openSession returns the one open session, or undefined', () => {
   const store = freshStore();
-  assert.equal(store.openSession(DOCK), undefined);
-  const conv = store.open(DOCK);
-  assert.equal(store.openSession(DOCK)?.sessionId, conv.sessionId);
+  assert.equal(store.openSession(BOT), undefined);
+  const conv = store.open(BOT);
+  assert.equal(store.openSession(BOT)?.sessionId, conv.sessionId);
 });
 
 test('close marks the session closed (openSession then finds none)', () => {
   const store = freshStore();
-  const conv = store.open(DOCK);
-  store.close(DOCK, conv.sessionId, 'bye');
-  assert.equal(store.openSession(DOCK), undefined);
+  const conv = store.open(BOT);
+  store.close(BOT, conv.sessionId, 'bye');
+  assert.equal(store.openSession(BOT), undefined);
 });
 
 test('close is idempotent on an already-closed session', () => {
   const store = freshStore();
-  const conv = store.open(DOCK);
-  store.close(DOCK, conv.sessionId, 'bye');
-  store.close(DOCK, conv.sessionId, 'bye again');   // no throw, no resurrection
-  assert.equal(store.openSession(DOCK), undefined);
+  const conv = store.open(BOT);
+  store.close(BOT, conv.sessionId, 'bye');
+  store.close(BOT, conv.sessionId, 'bye again');   // no throw, no resurrection
+  assert.equal(store.openSession(BOT), undefined);
 });
 
 test('reopen restores a closed session and resumes its transcript', () => {
   const store = freshStore();
-  const conv = store.open(DOCK);
-  store.close(DOCK, conv.sessionId, 'bye');
-  assert.equal(store.reopen(DOCK, conv.sessionId), true);
-  assert.equal(store.openSession(DOCK)?.sessionId, conv.sessionId);
+  const conv = store.open(BOT);
+  store.close(BOT, conv.sessionId, 'bye');
+  assert.equal(store.reopen(BOT, conv.sessionId), true);
+  assert.equal(store.openSession(BOT)?.sessionId, conv.sessionId);
 });
 
-test('reopen refuses while another session is open (one open per dock)', () => {
+test('reopen refuses while another session is open (one open per bot)', () => {
   const store = freshStore();
-  const old = store.open(DOCK);
-  store.close(DOCK, old.sessionId, 'bye');
-  store.open(DOCK);                                   // a new one is now open
-  assert.equal(store.reopen(DOCK, old.sessionId), false);
+  const old = store.open(BOT);
+  store.close(BOT, old.sessionId, 'bye');
+  store.open(BOT);                                   // a new one is now open
+  assert.equal(store.reopen(BOT, old.sessionId), false);
 });
 
 test('reopen returns false for an unknown session id', () => {
   const store = freshStore();
-  assert.equal(store.reopen(DOCK, 'sess-nope'), false);
+  assert.equal(store.reopen(BOT, 'sess-nope'), false);
 });
 
 // ── PRESENCE session (§3.0): the phone connecting opens/resumes a session so
@@ -87,20 +87,20 @@ test('resumableOnPresence: closed and PAST the idle window → open fresh, do no
 
 test('presence flow: no session yet → phone connect opens a fresh one (via store.open)', () => {
   const store = freshStore();
-  assert.equal(store.openSession(DOCK), undefined);            // app open, no session = the bug
-  const opened = store.open(DOCK);                             // ensurePresenceSession's else-branch
-  assert.equal(store.openSession(DOCK)?.sessionId, opened.sessionId);
+  assert.equal(store.openSession(BOT), undefined);            // app open, no session = the bug
+  const opened = store.open(BOT);                             // ensurePresenceSession's else-branch
+  assert.equal(store.openSession(BOT)?.sessionId, opened.sessionId);
 });
 
 test('presence flow: a recent closed session is resumed, not duplicated', () => {
   const store = freshStore();
-  const first = store.open(DOCK);
-  store.close(DOCK, first.sessionId, 'app-gone');
-  const recent = store.sessions(DOCK)[0]!;
+  const first = store.open(BOT);
+  store.close(BOT, first.sessionId, 'app-gone');
+  const recent = store.sessions(BOT)[0]!;
   assert.ok(resumableOnPresence(recent, Date.now()));         // within window
-  assert.equal(store.reopen(DOCK, recent.sessionId), true);
-  assert.equal(store.openSession(DOCK)?.sessionId, first.sessionId);  // SAME session, context intact
-  assert.equal(store.sessions(DOCK).length, 1);              // not fragmented into two
+  assert.equal(store.reopen(BOT, recent.sessionId), true);
+  assert.equal(store.openSession(BOT)?.sessionId, first.sessionId);  // SAME session, context intact
+  assert.equal(store.sessions(BOT).length, 1);              // not fragmented into two
 });
 
 // ── WI-5: `session/end` means closed (busy-queue-black-hole.md Addendum 3) ──
@@ -121,11 +121,11 @@ test('resumableOnPresence: an idle close stays resumable; pre-field records (no 
 
 test('store round-trip: closedBy persists on close and clears on reopen', () => {
   const store = freshStore();
-  const s = store.open(DOCK);
-  store.close(DOCK, s.sessionId, 'bye', 'console');
-  assert.equal(store.sessions(DOCK)[0]!.closedBy, 'console');
-  assert.equal(store.reopen(DOCK, s.sessionId), true); // explicit console "continue" still works
-  assert.equal(store.sessions(DOCK)[0]!.closedBy, undefined);
-  store.close(DOCK, s.sessionId, 'bye again', 'idle');
-  assert.equal(store.sessions(DOCK)[0]!.closedBy, 'idle');
+  const s = store.open(BOT);
+  store.close(BOT, s.sessionId, 'bye', 'console');
+  assert.equal(store.sessions(BOT)[0]!.closedBy, 'console');
+  assert.equal(store.reopen(BOT, s.sessionId), true); // explicit console "continue" still works
+  assert.equal(store.sessions(BOT)[0]!.closedBy, undefined);
+  store.close(BOT, s.sessionId, 'bye again', 'idle');
+  assert.equal(store.sessions(BOT)[0]!.closedBy, 'idle');
 });

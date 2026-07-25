@@ -6,10 +6,10 @@
  * station-side face-api path was the wrong source (missed off-frontal faces, read box `y`
  * far too low → neck-dive).
  *
- * This is a LIVE LATEST-STATE signal — the per-dock "last face frame" — NOT the heavy
+ * This is a LIVE LATEST-STATE signal — the per-bot "last face frame" — NOT the heavy
  * 1000-cap SnapshotStore memory ring. The presence gate reads "the latest perceive faces"
  * (main.ts present()); nobody needs the history, so we keep only the most recent frame per
- * dock (a tiny Map, not a ring). Only identity (a kind the ring already models) might ALSO
+ * bot (a tiny Map, not a ring). Only identity (a kind the ring already models) might ALSO
  * land as snapshots — the geometry never does.
  */
 
@@ -46,7 +46,7 @@ export interface PerceivePayload {
   identity?: { name: string; confidence: number };
 }
 
-/** The latest frame held for a dock, with the station's receive timestamp (ms epoch) so
+/** The latest frame held for a bot, with the station's receive timestamp (ms epoch) so
  *  a consumer can tell how stale the read is. */
 export interface PerceiveEntry { ts: number; payload: PerceivePayload }
 
@@ -80,38 +80,38 @@ function eyeMidFrom(f: PerceiveFace): { x: number; y: number } | undefined {
 }
 
 /**
- * Per-dock latest `perceive` frame — live state, NOT a ring. Holds one entry per dock and
+ * Per-bot latest `perceive` frame — live state, NOT a ring. Holds one entry per bot and
  * notifies subscribers (the console/SSE) on each update. faceFollow reads it via the
  * `face-track` capability (toFollowFaces below); the console reads `latest`/`list`.
  */
 export class PerceiveStore {
-  #byDock = new Map<string, PerceiveEntry>();
-  #listeners = new Set<(dockId: string, entry: PerceiveEntry) => void>();
+  #byBot = new Map<string, PerceiveEntry>();
+  #listeners = new Set<(botId: string, entry: PerceiveEntry) => void>();
 
-  /** Replace the dock's latest frame (the phone publishes ~1 Hz, deduped on its side). */
-  update(dockId: string, payload: PerceivePayload): void {
+  /** Replace the bot's latest frame (the phone publishes ~1 Hz, deduped on its side). */
+  update(botId: string, payload: PerceivePayload): void {
     const entry: PerceiveEntry = { ts: Date.now(), payload };
-    this.#byDock.set(dockId, entry);
-    for (const l of this.#listeners) { try { l(dockId, entry); } catch { /* */ } }
+    this.#byBot.set(botId, entry);
+    for (const l of this.#listeners) { try { l(botId, entry); } catch { /* */ } }
   }
 
-  /** The dock's latest frame, or undefined if none seen yet. */
-  latest(dockId: string): PerceiveEntry | undefined {
-    return this.#byDock.get(dockId);
+  /** The bot's latest frame, or undefined if none seen yet. */
+  latest(botId: string): PerceiveEntry | undefined {
+    return this.#byBot.get(botId);
   }
 
-  /** All docks' latest frames (for the console). */
-  list(): Array<{ dockId: string } & PerceiveEntry> {
-    return [...this.#byDock.entries()].map(([dockId, e]) => ({ dockId, ...e }));
+  /** All bots' latest frames (for the console). */
+  list(): Array<{ botId: string } & PerceiveEntry> {
+    return [...this.#byBot.entries()].map(([botId, e]) => ({ botId, ...e }));
   }
 
-  subscribe(fn: (dockId: string, entry: PerceiveEntry) => void): () => void {
+  subscribe(fn: (botId: string, entry: PerceiveEntry) => void): () => void {
     this.#listeners.add(fn);
     return () => this.#listeners.delete(fn);
   }
 
   /**
-   * The dock's latest faces in faceFollow's `Face` shape (the control loop's input):
+   * The bot's latest faces in faceFollow's `Face` shape (the control loop's input):
    *  • name/confidence from the frame's `identity` (one per frame on this cam — the phone
    *    runs one identity pass, not per-face), falling back to `size` as a rough confidence
    *    so a salient close face still outranks a far one when no identity is known;

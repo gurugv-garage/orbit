@@ -5,8 +5,8 @@
  * step-by-step through a scripted pi StreamFn, while everything else — the
  * system-prompt build, sentence streaming, speak frames, speech-gate, inline
  * [face:]/[move] tags, tool dispatch, motion — runs the CURRENT live code
- * path on the dock's live session. Logic changes since the recording reflect
- * in the replay; a great turn can be re-performed on the real dock.
+ * path on the bot's live session. Logic changes since the recording reflect
+ * in the replay; a great turn can be re-performed on the real bot.
  *
  * Sources: the brain SessionStore transcript (raw assistant text — obs strips
  * [face:]/[move] tags from StepRecord.text, so the transcript is the only
@@ -60,7 +60,7 @@ export interface ReplayScript {
   degraded?: boolean;
 }
 
-/** Tools that RUN FOR REAL during a replay — the dock's embodiment, i.e. the
+/** Tools that RUN FOR REAL during a replay — the bot's embodiment, i.e. the
  *  speak/move/face sequencing under test. `move_<target>` grants included. */
 const REAL_TOOLS = new Set(['move', 'set_face', 'set_face_style', 'set_zoom']);
 const isEmbodiment = (name: string) => REAL_TOOLS.has(name) || name.startsWith('move_');

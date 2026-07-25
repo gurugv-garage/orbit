@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/station';
-import { useDocks, useNow, relTime } from '../lib/useDocks';
+import { useBots, useNow, relTime } from '../lib/useBots';
 import type { TaskInstance, TaskState } from '../lib/protocol';
 
 /**
  * Tasks console (docs/tasks.md) — every background task INSTANCE across all
- * docks: which are still running, how long each has run, the parent session it's
+ * bots: which are still running, how long each has run, the parent session it's
  * tied to, its params, and (on expand) its live status, log tail, and source.
  *
- * Tasks used to leak into the Overview Docks grid as `task:<id>` components; they
- * don't belong there (they're transient jobs, not dock composition). This is their
- * home — driven by GET /api/brain/:dock/instances.
+ * Tasks used to leak into the Overview Bots grid as `task:<id>` components; they
+ * don't belong there (they're transient jobs, not bot composition). This is their
+ * home — driven by GET /api/brain/:bot/instances.
  */
 
 const LIVE: ReadonlySet<TaskState> = new Set<TaskState>(['running', 'stuck']);
@@ -24,25 +24,25 @@ const STATE_CLASS: Record<TaskState, string> = {
 };
 
 export function Tasks() {
-  const docks = useDocks();
+  const bots = useBots();
   const now = useNow();
-  const [byDock, setByDock] = useState<Record<string, TaskInstance[]>>({});
+  const [byBot, setByBot] = useState<Record<string, TaskInstance[]>>({});
   const [liveOnly, setLiveOnly] = useState(false);
-  const [dockFilter, setDockFilter] = useState<string>('all'); // 'all' or a dock name
+  const [botFilter, setBotFilter] = useState<string>('all'); // 'all' or a bot name
   const [open, setOpen] = useState<string | null>(null);
 
-  const dockNames = docks.map((d) => d.name).join(',');
+  const botNames = bots.map((d) => d.name).join(',');
 
   const refresh = useCallback(async () => {
-    const names = dockNames ? dockNames.split(',') : [];
+    const names = botNames ? botNames.split(',') : [];
     const results = await Promise.all(
       names.map((d) =>
         api.get<TaskInstance[]>(`/brain/${encodeURIComponent(d)}/instances`)
           .then((list) => [d, list] as const)
           .catch(() => [d, [] as TaskInstance[]] as const)),
     );
-    setByDock(Object.fromEntries(results));
-  }, [dockNames]);
+    setByBot(Object.fromEntries(results));
+  }, [botNames]);
 
   useEffect(() => {
     void refresh();
@@ -50,27 +50,27 @@ export function Tasks() {
     return () => clearInterval(t);
   }, [refresh]);
 
-  // newest-first; live tasks float to the top regardless of age. Optional per-dock filter.
-  const all = Object.entries(byDock)
-    .filter(([d]) => dockFilter === 'all' || d === dockFilter)
+  // newest-first; live tasks float to the top regardless of age. Optional per-bot filter.
+  const all = Object.entries(byBot)
+    .filter(([d]) => botFilter === 'all' || d === botFilter)
     .flatMap(([, list]) => list)
     .filter((i) => !liveOnly || LIVE.has(i.state))
     .sort((a, b) => Number(LIVE.has(b.state)) - Number(LIVE.has(a.state)) || b.startedAt - a.startedAt);
 
-  const liveCount = Object.values(byDock).flat().filter((i) => LIVE.has(i.state)).length;
-  const total = Object.values(byDock).flat().length;
+  const liveCount = Object.values(byBot).flat().filter((i) => LIVE.has(i.state)).length;
+  const total = Object.values(byBot).flat().length;
 
   return (
     <section>
       <h2 className="title">Tasks</h2>
       <p className="subtitle">
-        Background jobs the dock brain runs as separate processes (<code>docs/tasks.md</code>).
+        Background jobs the bot brain runs as separate processes (<code>docs/tasks.md</code>).
         Each instance is its own process tied to the session that spawned it.
       </p>
 
       <div className="grid">
         <div className="card"><h3>Running now</h3><div className="stat">{liveCount}</div><div className="muted">running · stuck</div></div>
-        <div className="card"><h3>Known instances</h3><div className="stat">{total}</div><div className="muted">across {docks.length} dock{docks.length === 1 ? '' : 's'}</div></div>
+        <div className="card"><h3>Known instances</h3><div className="stat">{total}</div><div className="muted">across {bots.length} bot{bots.length === 1 ? '' : 's'}</div></div>
       </div>
 
       <div className="card" style={{ marginTop: 18 }}>
@@ -78,10 +78,10 @@ export function Tasks() {
           <h3 style={{ margin: 0 }}>Instances</h3>
           <div className="spacer" />
           <label className="muted" style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center', marginRight: 12 }}>
-            dock
-            <select value={dockFilter} onChange={(e) => setDockFilter(e.target.value)}>
+            bot
+            <select value={botFilter} onChange={(e) => setBotFilter(e.target.value)}>
               <option value="all">all</option>
-              {docks.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+              {bots.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
             </select>
           </label>
           <label className="muted" style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -140,7 +140,7 @@ function TaskDetail({ t, now, onChanged }: { t: TaskInstance; now: number; onCha
   const [status, setStatus] = useState('');
   const [source, setSource] = useState('');
   const live = LIVE.has(t.state);
-  const base = `/brain/${encodeURIComponent(t.dock)}/instances/${encodeURIComponent(t.instanceId)}`;
+  const base = `/brain/${encodeURIComponent(t.bot)}/instances/${encodeURIComponent(t.instanceId)}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -170,7 +170,7 @@ function TaskDetail({ t, now, onChanged }: { t: TaskInstance; now: number; onCha
         <Field label="started" value={new Date(t.startedAt).toLocaleString()} />
         <Field label="duration" value={live ? fmtDuration(now - t.startedAt) : '—'} />
         <Field label="runs" value={String(t.runCount)} />
-        <Field label="dock" value={t.dock} />
+        <Field label="bot" value={t.bot} />
       </div>
 
       {status && <div className="muted mono" style={{ fontSize: 12, margin: '8px 0' }}>status: {status}</div>}

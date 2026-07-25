@@ -27,7 +27,7 @@ export function isoIst(d: Date = new Date()): string {
 }
 
 export interface SnapshotSource {
-  id: string;                  // unique input: 'dock-app', 'cam-0', …
+  id: string;                  // unique input: 'bot-app', 'cam-0', …
   // 'bodymotion' = the robot's OWN camera/body movement (egocentric context): the
   // camera is on a robot that can pan/drive, so "the view changed" may be ego-motion
   // (the robot moved) not world change (someone left). Other streams + the summarizer
@@ -40,7 +40,7 @@ export interface SnapshotSource {
   // 'speech'/'sound' remain for the LIVE parakeet records + historical data.
   // 'bodymotion' = the robot's OWN body/gaze — one record per servo command the station
   // issued: source, priority, accepted/rejected (+ who blocked), the pose it applied ON, the
-  // target, and derived gaze (pan/tilt/facing). Keyed by DOCK, camera-independent (a servo-only
+  // target, and derived gaze (pan/tilt/facing). Keyed by BOT, camera-independent (a servo-only
   // body has no video stream). (Consolidated 2026-07-20: this replaced BOTH the old thin
   // "camera-is-moving" ego stream AND the separate 'bodycmd' audit log — one well-named stream.
   // The live "is the camera moving now?" question moved to MotionExecutor.recentlyMoved.)
@@ -68,7 +68,7 @@ export const STATE_KINDS: ReadonlyArray<SnapshotSource['kind']> = ['identity'];
 export interface SnapshotRecord {
   ts: string;                  // = interval.from, IST
   tz: 'IST';
-  dockId: string;
+  botId: string;
   source: SnapshotSource;
   model: { name: string; endpoint: string };
   interval: { from: string; to: string; durationMs: number };
@@ -76,13 +76,13 @@ export interface SnapshotRecord {
 }
 
 export function makeSnapshot(args: {
-  dockId: string; source: SnapshotSource; model: { name: string; endpoint: string };
+  botId: string; source: SnapshotSource; model: { name: string; endpoint: string };
   from: Date; to: Date; payload: { text: string } & Record<string, unknown>;
 }): SnapshotRecord {
   return {
     ts: isoIst(args.from),
     tz: 'IST',
-    dockId: args.dockId,
+    botId: args.botId,
     source: args.source,
     model: args.model,
     interval: {
@@ -118,9 +118,9 @@ export class SnapshotStore {
   }
 
   /** Restore recent perception from disk into the ring on boot (§7c) — so a restart doesn't
-   *  amnesia-wipe the dock's recent history. De-dups against what's already present. */
-  hydrate(dock: string, nowMs: number): number {
-    const recent = loadRecent(dock, nowMs);
+   *  amnesia-wipe the bot's recent history. De-dups against what's already present. */
+  hydrate(bot: string, nowMs: number): number {
+    const recent = loadRecent(bot, nowMs);
     if (!recent.length) return 0;
     const have = new Set(this.#recs.map((r) => `${r.interval.from}|${r.source.id}|${r.source.kind}`));
     let added = 0;

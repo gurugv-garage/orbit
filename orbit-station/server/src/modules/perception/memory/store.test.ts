@@ -1,5 +1,5 @@
 /**
- * MemoryStore (docs/perception-to-brain.md Decision 4) — the unified per-dock
+ * MemoryStore (docs/perception-to-brain.md Decision 4) — the unified per-bot
  * evolving memory. Tested against an in-memory sqlite + a deterministic fake
  * embedder (no file, no network): remember/get, revise→supersede chain (history
  * kept), forget, structured recall (type/subject/interval), semantic cosine
@@ -23,7 +23,7 @@ const fakeEmbed: Embedder = async (text: string) => {
 function store(embed: Embedder = fakeEmbed) {
   return new MemoryStore(new Database(':memory:'), embed);
 }
-const DOCK = 'desk-1';
+const BOT = 'desk-1';
 
 test('cosine + normSubject primitives', () => {
   assert.equal(cosine(new Float32Array([1, 0]), new Float32Array([1, 0])), 1);
@@ -36,7 +36,7 @@ test('cosine + normSubject primitives', () => {
 
 test('remember + get: stores axes, confidence, defaults', async () => {
   const s = store();
-  const id = await s.remember({ dockId: DOCK, type: 'preference', subject: 'Guru', claim: 'prefers tea', confidence: 0.8 });
+  const id = await s.remember({ botId: BOT, type: 'preference', subject: 'Guru', claim: 'prefers tea', confidence: 0.8 });
   const m = s.get(id)!;
   assert.equal(m.type, 'preference');
   assert.equal(m.subject, 'guru');         // normalized
@@ -49,7 +49,7 @@ test('remember + get: stores axes, confidence, defaults', async () => {
 
 test('revise: supersede chain — new active version, old kept as revised', async () => {
   const s = store();
-  const id1 = await s.remember({ dockId: DOCK, type: 'preference', subject: 'guru', claim: 'prefers tea' });
+  const id1 = await s.remember({ botId: BOT, type: 'preference', subject: 'guru', claim: 'prefers tea' });
   const id2 = await s.revise(id1, { claim: 'now prefers coffee', confidence: 0.9 });
   assert.ok(id2 && id2 !== id1);
 
@@ -69,59 +69,59 @@ test('revise: supersede chain — new active version, old kept as revised', asyn
 
 test('forget: purges from active recall but row + history remain', async () => {
   const s = store();
-  const id = await s.remember({ dockId: DOCK, type: 'fact', claim: 'the wifi password is on the fridge' });
+  const id = await s.remember({ botId: BOT, type: 'fact', claim: 'the wifi password is on the fridge' });
   assert.equal(s.forget(id), true);
   assert.equal(s.get(id)!.status, 'forgotten');
   assert.equal(s.forget(id), false);       // idempotent-ish: already forgotten
-  const active = await s.recall({ dockId: DOCK });
+  const active = await s.recall({ botId: BOT });
   assert.equal(active.length, 0);
-  const all = await s.recall({ dockId: DOCK, includeInactive: true });
+  const all = await s.recall({ botId: BOT, includeInactive: true });
   assert.equal(all.length, 1);             // still there for history
 });
 
-test('recall: structured filters (type, subject, interval) + dock isolation', async () => {
+test('recall: structured filters (type, subject, interval) + bot isolation', async () => {
   const s = store();
-  await s.remember({ dockId: DOCK, type: 'person', subject: 'guru', claim: 'a person named Guru' });
-  await s.remember({ dockId: DOCK, type: 'preference', subject: 'guru', claim: 'prefers tea' });
-  await s.remember({ dockId: DOCK, type: 'place', subject: 'kitchen', claim: 'the kitchen is down the hall' });
-  await s.remember({ dockId: 'other-dock', type: 'fact', subject: 'guru', claim: 'should not leak' });
+  await s.remember({ botId: BOT, type: 'person', subject: 'guru', claim: 'a person named Guru' });
+  await s.remember({ botId: BOT, type: 'preference', subject: 'guru', claim: 'prefers tea' });
+  await s.remember({ botId: BOT, type: 'place', subject: 'kitchen', claim: 'the kitchen is down the hall' });
+  await s.remember({ botId: 'other-bot', type: 'fact', subject: 'guru', claim: 'should not leak' });
 
-  assert.equal((await s.recall({ dockId: DOCK })).length, 3);                       // dock-scoped
-  assert.equal((await s.recall({ dockId: DOCK, type: 'preference' })).length, 1);
-  assert.equal((await s.recall({ dockId: DOCK, subject: 'Guru' })).length, 2);      // normalized match
-  assert.equal((await s.recall({ dockId: DOCK, subject: 'kitchen' }))[0]!.type, 'place');
+  assert.equal((await s.recall({ botId: BOT })).length, 3);                       // bot-scoped
+  assert.equal((await s.recall({ botId: BOT, type: 'preference' })).length, 1);
+  assert.equal((await s.recall({ botId: BOT, subject: 'Guru' })).length, 2);      // normalized match
+  assert.equal((await s.recall({ botId: BOT, subject: 'kitchen' }))[0]!.type, 'place');
 });
 
 test('recall: interval overlap on the valid window', async () => {
   const s = store();
   const t0 = Date.now();
-  await s.remember({ dockId: DOCK, type: 'event', claim: 'morning standup', validFrom: t0 - 3_600_000 });
-  await s.remember({ dockId: DOCK, type: 'event', claim: 'just now', validFrom: t0 });
+  await s.remember({ botId: BOT, type: 'event', claim: 'morning standup', validFrom: t0 - 3_600_000 });
+  await s.remember({ botId: BOT, type: 'event', claim: 'just now', validFrom: t0 });
   // window = last 10 min → only the recent one
-  const recent = await s.recall({ dockId: DOCK, interval: { from: t0 - 600_000 } });
+  const recent = await s.recall({ botId: BOT, interval: { from: t0 - 600_000 } });
   assert.equal(recent.length, 1);
   assert.equal(recent[0]!.claim, 'just now');
 });
 
 test('recall: semantic query ranks by cosine (closest claim first)', async () => {
   const s = store();
-  await s.remember({ dockId: DOCK, type: 'fact', claim: 'we talked about my flight to Delhi' });
-  await s.remember({ dockId: DOCK, type: 'preference', claim: 'likes coffee in the morning' });
-  await s.remember({ dockId: DOCK, type: 'event', claim: 'the cat knocked over a cup' });
+  await s.remember({ botId: BOT, type: 'fact', claim: 'we talked about my flight to Delhi' });
+  await s.remember({ botId: BOT, type: 'preference', claim: 'likes coffee in the morning' });
+  await s.remember({ botId: BOT, type: 'event', claim: 'the cat knocked over a cup' });
 
-  const hits = await s.recall({ dockId: DOCK, query: 'did we ever talk about my flight?' });
+  const hits = await s.recall({ botId: BOT, query: 'did we ever talk about my flight?' });
   assert.equal(hits[0]!.claim, 'we talked about my flight to Delhi', 'flight memory ranks first');
 
-  const coffee = await s.recall({ dockId: DOCK, query: 'what do they drink, coffee?' });
+  const coffee = await s.recall({ botId: BOT, query: 'what do they drink, coffee?' });
   assert.equal(coffee[0]!.claim, 'likes coffee in the morning');
 });
 
 test('recall: query falls back to recency when the embedder is down', async () => {
   const downEmbed: Embedder = async () => null;
   const s = store(downEmbed);
-  await s.remember({ dockId: DOCK, type: 'fact', claim: 'first' });
-  await s.remember({ dockId: DOCK, type: 'fact', claim: 'second' });
-  const hits = await s.recall({ dockId: DOCK, query: 'anything' });
+  await s.remember({ botId: BOT, type: 'fact', claim: 'first' });
+  await s.remember({ botId: BOT, type: 'fact', claim: 'second' });
+  const hits = await s.recall({ botId: BOT, query: 'anything' });
   assert.equal(hits.length, 2);                 // not dropped
   assert.equal(hits[0]!.claim, 'second');       // recency order
 });
@@ -129,7 +129,7 @@ test('recall: query falls back to recency when the embedder is down', async () =
 test('lineage: derived memory records what it was built from', async () => {
   const s = store();
   const id = await s.remember({
-    dockId: DOCK, type: 'summary', derivation: 'derived',
+    botId: BOT, type: 'summary', derivation: 'derived',
     claim: 'Guru spent the morning debugging and seemed frustrated',
     lineage: [
       { sourceKind: 'snapshot', sourceId: 'vision-1' },
@@ -144,19 +144,19 @@ test('lineage: derived memory records what it was built from', async () => {
 
 test('orientation helpers: subjects, recent, count', async () => {
   const s = store();
-  await s.remember({ dockId: DOCK, type: 'person', subject: 'guru', claim: 'Guru' });
-  await s.remember({ dockId: DOCK, type: 'place', subject: 'kitchen', claim: 'the kitchen' });
-  await s.remember({ dockId: DOCK, type: 'fact', claim: 'a subject-less fact' }); // no subject
-  assert.deepEqual(s.subjects(DOCK), ['guru', 'kitchen']);  // subject-less excluded, sorted
-  assert.equal(s.count(DOCK), 3);
-  assert.equal(s.recent(DOCK, 2).length, 2);
+  await s.remember({ botId: BOT, type: 'person', subject: 'guru', claim: 'Guru' });
+  await s.remember({ botId: BOT, type: 'place', subject: 'kitchen', claim: 'the kitchen' });
+  await s.remember({ botId: BOT, type: 'fact', claim: 'a subject-less fact' }); // no subject
+  assert.deepEqual(s.subjects(BOT), ['guru', 'kitchen']);  // subject-less excluded, sorted
+  assert.equal(s.count(BOT), 3);
+  assert.equal(s.recent(BOT, 2).length, 2);
 });
 
 test('subjects/count exclude forgotten + revised', async () => {
   const s = store();
-  const id = await s.remember({ dockId: DOCK, type: 'person', subject: 'alice', claim: 'Alice' });
-  await s.remember({ dockId: DOCK, type: 'person', subject: 'bob', claim: 'Bob' });
+  const id = await s.remember({ botId: BOT, type: 'person', subject: 'alice', claim: 'Alice' });
+  await s.remember({ botId: BOT, type: 'person', subject: 'bob', claim: 'Bob' });
   s.forget(id);
-  assert.deepEqual(s.subjects(DOCK), ['bob']);
-  assert.equal(s.count(DOCK), 1);
+  assert.deepEqual(s.subjects(BOT), ['bob']);
+  assert.equal(s.count(BOT), 1);
 });

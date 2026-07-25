@@ -76,7 +76,7 @@ export const SIDECAR_SPECS: Record<'vision' | 'speech', SidecarSpec> = {
   // one model per process (MLX/Metal isn't thread-safe); --no-stt on vision.
   vision: { name: 'vision', port: 8080, args: ['sidecar.py', '--port', '8080', '--temporal', '--no-stt'] },
   // STT engine = parakeet (changed from whisper-small.en 2026-06-22). Live test on
-  // the dock beat whisper on speed + WER, incl. Indian loanwords; see the --engine
+  // the bot beat whisper on speed + WER, incl. Indian loanwords; see the --engine
   // note in sidecar.py for the trade-offs (English-only; no Whisper confidence tells).
   // Swap '--engine', 'parakeet' → '--engine', 'whisper' to fall back.
   // --embed-model = voice fingerprinting (sherpa-onnx, CPU): /transcribe embed:true

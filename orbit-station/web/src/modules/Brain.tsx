@@ -2,15 +2,15 @@
  * Brain — the server-brain test console. A fake phone + a turn inspector.
  *
  * Two data paths, deliberately separate:
- *   - a SECOND WebSocket as a `device` peer (dock/<phone>, caps voice+face):
+ *   - a SECOND WebSocket as a `device` peer (bot/<phone>, caps voice+face):
  *     the exact tenancy path a real phone takes — turn-request up, speak /
  *     tool-call / turn-status down (tool-calls auto-acked, fire-and-forget).
  *   - the console's normal browser socket: the brain's `brain-debug` stream
  *     on the obs topic (full text/thinking deltas, TTFT, per-step usage) —
  *     browsers-only, never sent to devices.
  *
- * NOTE: claiming a dock whose real phone is online DISPLACES it (newest-wins
- * = the hardware-swap rule) — hence the `web-test` default dock.
+ * NOTE: claiming a bot whose real phone is online DISPLACES it (newest-wins
+ * = the hardware-swap rule) — hence the `web-test` default bot.
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -72,9 +72,9 @@ interface KeyStatus {
 }
 interface ConfirmReq { reqId: string; toolCallId: string; turnId: string; summary: string; detail: string }
 
-/** The dock's full brain context (GET /api/brain/:dock/profile). */
-interface DockProfile {
-  dock: string;
+/** The bot's full brain context (GET /api/brain/:bot/profile). */
+interface BotProfile {
+  bot: string;
   config: {
     brainModel: string; brainPersona: string; brainThinkingLevel: string; brainTurnTimeoutMs: number;
     brainSkills: boolean; brainFileAccess: boolean; brainAlwaysPaid: boolean;
@@ -103,7 +103,7 @@ interface MemoryView { count: number; subjects: string[]; memories: MemoryItem[]
 interface MemoryDetail { memory: MemoryItem; lineage: { sourceKind: string; sourceId: string }[] }
 
 /** 5c proactive attention gate (docs/perception-to-brain.md Phase 5). */
-interface GateDecision { ts: number; dockId: string; raised: boolean; detail: string }
+interface GateDecision { ts: number; botId: string; raised: boolean; detail: string }
 
 /** A condensed prior exchange from a resumed/open session's transcript. */
 interface PastExchange { user: string; reply: string; userAt?: number; replyAt?: number }
@@ -221,7 +221,7 @@ const fmtQuietLeft = (secs: number) =>
 // ── component ────────────────────────────────────────────────────────────────
 
 export function Brain() {
-  const [dock, setDock] = useState('web-test');
+  const [bot, setBot] = useState('web-test');
   const [connected, setConnected] = useState(false);
   const [brainReady, setBrainReady] = useState(false);
   const [input, setInput] = useState('');
@@ -230,8 +230,8 @@ export function Brain() {
   const [cfg, setCfg] = useState<BrainConfig | null>(null);
   const [cfgDirty, setCfgDirty] = useState<Partial<BrainConfig>>({});
   const [keyStatus, setKeyStatus] = useState<KeyStatus | null>(null);
-  const [profile, setProfile] = useState<DockProfile | null>(null);
-  // QUIET MODE (🤐): { quiet, until } from GET /api/brain/:dock/quiet. until>0 =
+  const [profile, setProfile] = useState<BotProfile | null>(null);
+  // QUIET MODE (🤐): { quiet, until } from GET /api/brain/:bot/quiet. until>0 =
   // a timed lock (the keep_quiet tool); the UI toggle sets the indefinite form.
   const [quiet, setQuiet] = useState<{ quiet: boolean; until: number }>({ quiet: false, until: 0 });
   const [nowTick, setNowTick] = useState(Date.now()); // ticks the quiet countdown
@@ -240,7 +240,7 @@ export function Brain() {
   // 2c test surface: the self-thought box + grounding preview toggle.
   const [thought, setThought] = useState('');
   const [showGrounding, setShowGrounding] = useState(false);
-  // 4c memory inspector: this dock's memories + the selected one's lineage.
+  // 4c memory inspector: this bot's memories + the selected one's lineage.
   const [showMemory, setShowMemory] = useState(false);
   const [memData, setMemData] = useState<MemoryView | null>(null);
   const [memQuery, setMemQuery] = useState('');
@@ -262,8 +262,8 @@ export function Brain() {
   const activeTurnId = useRef('');
   const chatScroll = useRef<HTMLDivElement>(null);
   const inputEl = useRef<HTMLInputElement>(null);
-  const dockRef = useRef(dock);
-  dockRef.current = dock;
+  const botRef = useRef(bot);
+  botRef.current = bot;
 
   const rerender = useCallback(() => bump((n) => n + 1), []);
 
@@ -271,7 +271,7 @@ export function Brain() {
   const onDebug = useCallback((e: EventFrame) => {
     if (e.kind !== 'brain-debug') return;
     const p = e.payload as Record<string, any>;
-    if (p.dock !== dockRef.current || !p.turnId) return;
+    if (p.bot !== botRef.current || !p.turnId) return;
     let t = turns.current.get(p.turnId);
     if (!t && p.type !== 'turn-start') return;
     switch (p.type) {
@@ -344,7 +344,7 @@ export function Brain() {
   }, []);
   useEffect(() => { void loadConfig(); }, [loadConfig]);
 
-  // the dock's full brain context (config, key, composition, memory, skills,
+  // the bot's full brain context (config, key, composition, memory, skills,
   // system prompt) — loaded on connect + after any config change.
   // QUIET MODE (🤐): read state. The console toggle (toggleQuiet, below) is always
   // the INDEFINITE form — a timed quiet only comes from the agent's keep_quiet
@@ -360,7 +360,7 @@ export function Brain() {
   const loadProfile = useCallback(async (d: string) => {
     try {
       const r = await fetch(`/api/brain/${encodeURIComponent(d)}/profile`);
-      if (r.ok) setProfile(await r.json() as DockProfile);
+      if (r.ok) setProfile(await r.json() as BotProfile);
     } catch { /* ignore */ }
     void loadQuiet(d); // keep the 🤐 badge in step with every profile refresh
   }, [loadQuiet]);
@@ -372,7 +372,7 @@ export function Brain() {
     const id = setInterval(() => {
       const now = Date.now();
       setNowTick(now);
-      if (now >= quiet.until) void loadQuiet(dockRef.current.trim() || 'web-test');
+      if (now >= quiet.until) void loadQuiet(botRef.current.trim() || 'web-test');
     }, 500);
     return () => clearInterval(id);
   }, [quiet.quiet, quiet.until, loadQuiet]);
@@ -384,7 +384,7 @@ export function Brain() {
       body: JSON.stringify(cfgDirty),
     });
     await loadConfig();
-    await loadProfile(dockRef.current.trim() || 'web-test');
+    await loadProfile(botRef.current.trim() || 'web-test');
   };
   const effective = { ...cfg, ...cfgDirty } as BrainConfig | null;
   const dirty = Object.keys(cfgDirty).length > 0;
@@ -406,7 +406,7 @@ export function Brain() {
   }, []);
 
   const resumeSession = useCallback(async (sessionId: string) => {
-    const d = dockRef.current.trim() || 'web-test';
+    const d = botRef.current.trim() || 'web-test';
     const r = await fetch(`/api/brain/${encodeURIComponent(d)}/session/${encodeURIComponent(sessionId)}/resume`, { method: 'POST' });
     if (!r.ok) return;
     turns.current.clear();
@@ -433,7 +433,7 @@ export function Brain() {
 
   const deleteSession = useCallback(async (sessionId: string) => {
     if (!window.confirm(`Delete session ${sessionId}? This removes its transcript and trace permanently.`)) return;
-    const d = dockRef.current.trim() || 'web-test';
+    const d = botRef.current.trim() || 'web-test';
     const r = await fetch(`/api/brain/${encodeURIComponent(d)}/session/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
     if (r.status === 409) { window.alert('That session is currently open — end it first.'); return; }
     // drop the obs trace too
@@ -465,13 +465,13 @@ export function Brain() {
 
   const connect = useCallback(() => {
     disconnect();
-    const d = dockRef.current.trim() || 'web-test';
+    const d = botRef.current.trim() || 'web-test';
     const sock = new WebSocket(wsUrl());
     ws.current = sock;
     sock.onopen = () => {
       sock.send(JSON.stringify({
         t: 'hello', role: 'device', id: `web-phone-${Math.random().toString(36).slice(2, 8)}`,
-        dock: d, component: 'phone', kind: 'web-test-phone', caps: ['voice', 'face'],
+        bot: d, component: 'phone', kind: 'web-test-phone', caps: ['voice', 'face'],
         label: `${d} console test phone`,
       }));
       sock.send(JSON.stringify({ t: 'subscribe', topics: ['agent'] }));
@@ -512,7 +512,7 @@ export function Brain() {
           setTurnActive(false);
           pub('agent', 'speech-status', { turnId: p.turnId, speaking: true });
           setTimeout(() => pub('agent', 'speech-status', { turnId: p.turnId, speaking: false }), 250);
-          void refreshSessions(dockRef.current.trim() || 'web-test');
+          void refreshSessions(botRef.current.trim() || 'web-test');
           setTimeout(() => inputEl.current?.focus(), 50);
         }
       }
@@ -550,14 +550,14 @@ export function Brain() {
     pub('agent', 'turn-cancel', { turnId: activeTurnId.current });
   };
 
-  // 2c: fire a SELF-THOUGHT (docs/perception-to-brain.md Phase 1). The dock routes
+  // 2c: fire a SELF-THOUGHT (docs/perception-to-brain.md Phase 1). The bot routes
   // it as an autonomous turn (trigger.kind:'self') — user turns still win; it defers
   // while listening/speaking. Watch it appear in the turn stream tagged 'self'.
   const think = async () => {
     const text = thought.trim();
     if (!text || !connected) return;
     setThought('');
-    const d = dockRef.current.trim() || 'web-test';
+    const d = botRef.current.trim() || 'web-test';
     await fetch(`/api/brain/${encodeURIComponent(d)}/think`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text }),
@@ -568,7 +568,7 @@ export function Brain() {
   // 2c: toggle the STUBBED listening state (user mid-utterance). No real mic signal
   // yet (Phase A1) — this is the test seam so the thought-defer path is clickable.
   const toggleListening = async () => {
-    const d = dockRef.current.trim() || 'web-test';
+    const d = botRef.current.trim() || 'web-test';
     const next = !(profile?.listening ?? false);
     await fetch(`/api/brain/${encodeURIComponent(d)}/listening`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -578,7 +578,7 @@ export function Brain() {
   };
 
   const toggleQuiet = async () => {
-    const d = dockRef.current.trim() || 'web-test';
+    const d = botRef.current.trim() || 'web-test';
     const next = !quiet.quiet;
     await fetch(`/api/brain/${encodeURIComponent(d)}/quiet`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -587,11 +587,11 @@ export function Brain() {
     await loadQuiet(d);
   };
 
-  // 4c: load this dock's memories (optionally filtered by a semantic query).
+  // 4c: load this bot's memories (optionally filtered by a semantic query).
   const loadMemory = async (query?: string) => {
-    const d = dockRef.current.trim() || 'web-test';
+    const d = botRef.current.trim() || 'web-test';
     const u = new URL(`/api/perception/memory`, location.origin);
-    u.searchParams.set('dock', d);
+    u.searchParams.set('bot', d);
     if (query?.trim()) u.searchParams.set('query', query.trim());
     try {
       const r = await fetch(u.toString());
@@ -627,7 +627,7 @@ export function Brain() {
   };
 
   const endSession = async () => {
-    const d = dockRef.current.trim() || 'web-test';
+    const d = botRef.current.trim() || 'web-test';
     await fetch(`/api/brain/${encodeURIComponent(d)}/session/end`, { method: 'POST' });
     setPast([]);
     turns.current.clear();
@@ -656,8 +656,8 @@ export function Brain() {
       <div className="br-strip">
         <span className="br-logo">◈ BRAIN</span>
         <span className="br-sep" />
-        <label className="br-lbl">dock</label>
-        <input className="br-in br-dock" value={dock} disabled={connected} onChange={(e) => setDock(e.target.value)} />
+        <label className="br-lbl">bot</label>
+        <input className="br-in br-bot" value={bot} disabled={connected} onChange={(e) => setBot(e.target.value)} />
         {!connected
           ? <button className="br-btn acc" onClick={connect}>connect</button>
           : <button className="br-btn" onClick={disconnect}>disconnect</button>}
@@ -725,7 +725,7 @@ export function Brain() {
           {connected && profile && (
             <button className={`br-btn ${showContext ? 'acc' : ''}`}
               onClick={() => setShowContext((v) => !v)}>
-              {showContext ? '▾' : '▸'} dock context
+              {showContext ? '▾' : '▸'} bot context
             </button>
           )}
         </div>
@@ -747,7 +747,7 @@ export function Brain() {
             {profile?.listening ? '🎙 listening ON' : '🎙 listening off'}
           </button>
           <button className={`br-btn ${quiet.quiet ? 'acc glow' : ''}`} onClick={toggleQuiet}
-            title="Quiet mode: the dock keeps hearing + idling but makes NO replies or remarks. Toggle is indefinite; a timed quiet comes from the keep_quiet tool. Off always wins.">
+            title="Quiet mode: the bot keeps hearing + idling but makes NO replies or remarks. Toggle is indefinite; a timed quiet comes from the keep_quiet tool. Off always wins.">
             {quiet.quiet
               ? (quiet.until > 0
                 ? `🤐 quiet · ${fmtQuietLeft(Math.max(0, Math.ceil((quiet.until - nowTick) / 1000)))}`
@@ -769,7 +769,7 @@ export function Brain() {
             disabled={turnActive} title="sends a user turn that should call force_get_current">
             🔎 perceive now
           </button>
-          <button className={`br-btn ${showGrounding ? 'acc' : ''}`} onClick={() => { setShowGrounding((v) => !v); if (profile) void loadProfile(profile.dock); }}>
+          <button className={`br-btn ${showGrounding ? 'acc' : ''}`} onClick={() => { setShowGrounding((v) => !v); if (profile) void loadProfile(profile.bot); }}>
             {showGrounding ? '▾' : '▸'} grounding
           </button>
           <button className={`br-btn ${showMemory ? 'acc' : ''}`} onClick={() => { const n = !showMemory; setShowMemory(n); if (n) void loadMemory(); }}>
@@ -783,11 +783,11 @@ export function Brain() {
       {/* grounding preview — the exact perception block the NEXT turn would inject. */}
       {connected && showGrounding && (
         <pre className="br-grounding">
-          {profile?.grounding?.trim() || '(no perception grounding yet — cold dock, no summary + no recent records)'}
+          {profile?.grounding?.trim() || '(no perception grounding yet — cold bot, no summary + no recent records)'}
         </pre>
       )}
 
-      {/* 4c: memory inspector — the dock's unified memory (Decision 4). List/search,
+      {/* 4c: memory inspector — the bot's unified memory (Decision 4). List/search,
           click a row for its lineage ("why do I believe this"), forget. */}
       {connected && showMemory && (
         <div className="br-mem">
@@ -859,11 +859,11 @@ export function Brain() {
       )}
 
       {/* ── tasks: definitions + running instances (docs/tasks.md §8) ── */}
-      {connected && profile && showTasks && <TasksPanel dock={profile.dock} />}
+      {connected && profile && showTasks && <TasksPanel bot={profile.bot} />}
 
-      {/* ── dock context: this dock's full brain state in one place ── */}
+      {/* ── bot context: this bot's full brain state in one place ── */}
       {connected && profile && showContext && (
-        <DockContext
+        <BotContext
           p={profile}
           onPatchConfig={async (partial) => {
             await fetch('/api/config', {
@@ -871,20 +871,20 @@ export function Brain() {
               body: JSON.stringify(partial),
             });
             await loadConfig();
-            await loadProfile(profile.dock);
+            await loadProfile(profile.bot);
           }}
           onInstallSkill={async (content) => {
-            const r = await fetch(`/api/brain/${encodeURIComponent(profile.dock)}/skills`, {
+            const r = await fetch(`/api/brain/${encodeURIComponent(profile.bot)}/skills`, {
               method: 'POST', headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ content }),
             });
             const body = await r.json().catch(() => ({}));
-            await loadProfile(profile.dock);
+            await loadProfile(profile.bot);
             return r.ok ? { ok: true, name: body.name } : { ok: false, error: body.error ?? 'install failed' };
           }}
           onRemoveSkill={async (name) => {
-            await fetch(`/api/brain/${encodeURIComponent(profile.dock)}/skills/${encodeURIComponent(name)}`, { method: 'DELETE' });
-            await loadProfile(profile.dock);
+            await fetch(`/api/brain/${encodeURIComponent(profile.bot)}/skills/${encodeURIComponent(name)}`, { method: 'DELETE' });
+            await loadProfile(profile.bot);
           }}
         />
       )}
@@ -1087,14 +1087,14 @@ description: What this does and when to use it.
 ---
 # My skill
 
-Step-by-step instructions for the dock to follow.
+Step-by-step instructions for the bot to follow.
 `;
 
-/** The dock's full brain context — everything about THIS dock in one panel,
+/** The bot's full brain context — everything about THIS bot in one panel,
  *  EDITABLE in place: config (model/persona/thinking + flag toggles), skills
  *  (install/remove), memory, composition, and the live system prompt. */
-function DockContext({ p, onPatchConfig, onInstallSkill, onRemoveSkill }: {
-  p: DockProfile;
+function BotContext({ p, onPatchConfig, onInstallSkill, onRemoveSkill }: {
+  p: BotProfile;
   onPatchConfig: (partial: Record<string, unknown>) => Promise<void>;
   onInstallSkill: (content: string) => Promise<{ ok: boolean; name?: string; error?: string }>;
   onRemoveSkill: (name: string) => Promise<void>;
@@ -1115,7 +1115,7 @@ function DockContext({ p, onPatchConfig, onInstallSkill, onRemoveSkill }: {
   return (
     <div className="br-ctx">
       <div className="br-ctx-grid">
-        {/* composition — who's online in this dock */}
+        {/* composition — who's online in this bot */}
         <div className="br-ctx-card">
           <div className="br-ctx-h">composition</div>
           {p.composition.components.length === 0
@@ -1157,7 +1157,7 @@ function DockContext({ p, onPatchConfig, onInstallSkill, onRemoveSkill }: {
             <button className={`br-flag ${p.config.brainSkills ? 'on' : ''}`} disabled={busy}
               onClick={() => save({ brainSkills: !p.config.brainSkills })}>skills</button>
             <button className={`br-flag ${p.config.brainFileAccess ? 'danger' : ''}`} disabled={busy}
-              onClick={() => { if (p.config.brainFileAccess || window.confirm("Enable code access? This lets the LLM read/modify the station's own code (every write/run is confirmed on the dock).")) save({ brainFileAccess: !p.config.brainFileAccess }); }}>code-access</button>
+              onClick={() => { if (p.config.brainFileAccess || window.confirm("Enable code access? This lets the LLM read/modify the station's own code (every write/run is confirmed on the bot).")) save({ brainFileAccess: !p.config.brainFileAccess }); }}>code-access</button>
             <button className={`br-flag ${p.config.brainAlwaysPaid ? 'on' : ''}`} disabled={busy}
               onClick={() => save({ brainAlwaysPaid: !p.config.brainAlwaysPaid })}>always-paid</button>
           </div>
@@ -1435,7 +1435,7 @@ interface TaskInstanceDto {
   startedAt: number; lastSignal?: string; status?: string; log?: string;
 }
 
-function TasksPanel({ dock }: { dock: string }) {
+function TasksPanel({ bot }: { bot: string }) {
   const [defs, setDefs] = useState<TaskDefDto[]>([]);
   const [instances, setInstances] = useState<TaskInstanceDto[]>([]);
   const [selDef, setSelDef] = useState<TaskDefDto | null>(null);
@@ -1449,13 +1449,13 @@ function TasksPanel({ dock }: { dock: string }) {
     const r = await fetch('/api/brain/tasks'); if (r.ok) setDefs(await r.json());
   }, []);
   const loadInstances = useCallback(async () => {
-    const r = await fetch(`/api/brain/${encodeURIComponent(dock)}/instances`);
+    const r = await fetch(`/api/brain/${encodeURIComponent(bot)}/instances`);
     if (r.ok) setInstances(await r.json());
-  }, [dock]);
+  }, [bot]);
   const loadDetail = useCallback(async (id: string) => {
-    const r = await fetch(`/api/brain/${encodeURIComponent(dock)}/instances/${encodeURIComponent(id)}`);
+    const r = await fetch(`/api/brain/${encodeURIComponent(bot)}/instances/${encodeURIComponent(id)}`);
     if (r.ok) setDetail(await r.json());
-  }, [dock]);
+  }, [bot]);
 
   useEffect(() => { void loadDefs(); }, [loadDefs]);
   useEffect(() => {
@@ -1467,7 +1467,7 @@ function TasksPanel({ dock }: { dock: string }) {
   const run = async () => {
     setMsg('');
     let params: unknown; try { params = JSON.parse(paramText || '{}'); } catch { setMsg('params: invalid JSON'); return; }
-    const r = await fetch(`/api/brain/${encodeURIComponent(dock)}/instances`, {
+    const r = await fetch(`/api/brain/${encodeURIComponent(bot)}/instances`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: selDef!.name, params }),
     });
@@ -1476,11 +1476,11 @@ function TasksPanel({ dock }: { dock: string }) {
     await loadInstances();
   };
   const op = async (id: string, action: string) => {
-    await fetch(`/api/brain/${encodeURIComponent(dock)}/instances/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+    await fetch(`/api/brain/${encodeURIComponent(bot)}/instances/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
     await loadInstances(); if (selInst === id) await loadDetail(id);
   };
   const sendInput = async (id: string) => {
-    await fetch(`/api/brain/${encodeURIComponent(dock)}/instances/${encodeURIComponent(id)}/input`, {
+    await fetch(`/api/brain/${encodeURIComponent(bot)}/instances/${encodeURIComponent(id)}/input`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answer }),
     });
     setAnswer(''); await loadInstances(); await loadDetail(id);
@@ -1513,7 +1513,7 @@ function TasksPanel({ dock }: { dock: string }) {
               <label className="br-lbl">params (json)</label>
               <textarea className="tk-params mono" value={paramText} onChange={(e) => setParamText(e.target.value)} rows={Math.max(3, selDef.params.length + 1)} />
               <div className="tk-actions">
-                <button className="br-btn acc" onClick={run}>▶ run on {dock}</button>
+                <button className="br-btn acc" onClick={run}>▶ run on {bot}</button>
                 {msg && <span className="dim mono">{msg}</span>}
               </div>
             </div>
@@ -1522,7 +1522,7 @@ function TasksPanel({ dock }: { dock: string }) {
 
         {/* instances */}
         <div className="tk-col">
-          <div className="tk-h">RUNNING <span className="dim">· this dock</span></div>
+          <div className="tk-h">RUNNING <span className="dim">· this bot</span></div>
           {instances.length === 0 && <div className="dim" style={{ padding: '6px 8px' }}>no tasks running</div>}
           {instances.map((i) => (
             <div key={i.instanceId} className={`tk-row ${selInst === i.instanceId ? 'sel' : ''}`}
@@ -1660,7 +1660,7 @@ const CSS = `
 .brain .br-gate-verb { font-size: 9px; text-transform: uppercase; letter-spacing: .08em; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--dim); flex-shrink: 0; }
 .brain .br-gate-verb.on { color: #7ec699; border-color: rgba(126,198,153,.45); background: rgba(126,198,153,.1); }
 .brain .br-gate-detail { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* dock context panel */
+/* bot context panel */
 .brain .br-ctx { margin: 0 0 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(10,14,26,.4); }
 .brain .br-ctx-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
 .brain .br-ctx-card { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-1); }
@@ -1708,7 +1708,7 @@ const CSS = `
 .brain .br-in { background: var(--bg-2); border: 1px solid var(--line); color: var(--fg);
   border-radius: 6px; padding: 5px 9px; font-size: 12px; outline: none; }
 .brain .br-in:focus { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(93,184,255,.25); }
-.brain .br-dock { width: 110px; font-family: ui-monospace, Menlo, monospace; }
+.brain .br-bot { width: 110px; font-family: ui-monospace, Menlo, monospace; }
 .brain .br-model { flex: 1; min-width: 200px; font-size: 11px; }
 .brain .br-num { width: 80px; }
 .brain select.br-in { max-width: 230px; }

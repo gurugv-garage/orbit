@@ -69,20 +69,20 @@ body {
 .navlist button.active { color: var(--fg); background: var(--panel-2); border-color: var(--line); box-shadow: var(--glow); }
 .navlist .ico { width: 18px; text-align: center; }
 
-/* always-on dock status in the sidebar */
-.side-docks-wrap {
+/* always-on bot status in the sidebar */
+.side-bots-wrap {
   flex: 1; min-height: 0; overflow-y: auto;
   border-top: 1px solid var(--line); padding: 12px 14px;
 }
 .side-section-label {
   color: var(--dim); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 8px;
 }
-.side-dock { margin-bottom: 12px; }
-.side-dock:last-child { margin-bottom: 0; }
-.side-dock-name { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 4px; }
-.side-dock-row { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; }
-.side-dock-kind { color: var(--fg); min-width: 58px; }
-.side-dock-when { color: var(--dim); font-size: 11px; margin-left: auto; }
+.side-bot { margin-bottom: 12px; }
+.side-bot:last-child { margin-bottom: 0; }
+.side-bot-name { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 4px; }
+.side-bot-row { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; }
+.side-bot-kind { color: var(--fg); min-width: 58px; }
+.side-bot-when { color: var(--dim); font-size: 11px; margin-left: auto; }
 
 .side-foot { padding: 12px 16px; border-top: 1px solid var(--line); font-size: 11px; color: var(--dim); flex: 0 0 auto; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
@@ -213,15 +213,15 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
 /* TRIGGER-KIND COLOUR FAMILIES — the badge answers "why did this turn run?" at a
    glance, so the hue encodes the ANSWER CLASS, not the individual via:
      amber  = the user deliberately addressed it (tap / palm / wake)
-     violet = the dock raised itself (self-mood / self-console / task / replay)
+     violet = the bot raised itself (self-mood / self-console / task / replay)
      cyan   = speech heard DURING a reply (busy-drain / merge) — the "it answered
               something I said mid-sentence" class
      slate  = passive/ambient admission (followup window, face window) — the
               "suddenly it spoke" class the followup-chain bugs live in  */
 .obs-turn-kind.trigger-self, .obs-turn-kind.trigger-replay { background: rgb(178,140,255); }
 .obs-turn-kind.via-busy-drain, .obs-turn-kind.via-merge { background: rgb(90,200,225); }
-/* the user INTERRUPTED the dock (barge yield / spoken "wait") — its own class:
-   the dock stopped itself and handed the floor back. */
+/* the user INTERRUPTED the bot (barge yield / spoken "wait") — its own class:
+   the bot stopped itself and handed the floor back. */
 .obs-turn-kind.via-barge-yield, .obs-turn-kind.via-voice-pause { background: rgb(255,138,128); }
 .obs-turn-kind.via-followup, .obs-turn-kind.via-face { background: rgb(150,165,190); }
 

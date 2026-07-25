@@ -1,5 +1,5 @@
 /**
- * AudioClipRecorder — record a dock's live WebRTC Opus audio to a WAV file, for the
+ * AudioClipRecorder — record a bot's live WebRTC Opus audio to a WAV file, for the
  * capture-judging harness. The video recorder ([record/recorder.ts]) handles VP8 →
  * WebM; this is its audio sibling so a recorded capture session has BOTH tracks (you
  * can't judge STT accuracy without the audio).

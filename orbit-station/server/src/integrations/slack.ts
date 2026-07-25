@@ -1,5 +1,5 @@
 /**
- * Slack integration — the dock brain's `send_to_slack` / `take_photo` /
+ * Slack integration — the bot brain's `send_to_slack` / `take_photo` /
  * `record_video` tools post here. In-process, plain `fetch`, no SDK.
  *
  * Auth is a BOT TOKEN (`SLACK_BOT_TOKEN`, `xoxb-…`) read from the station's

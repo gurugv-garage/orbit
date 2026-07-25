@@ -2,7 +2,7 @@
  * VideoClipRecorder — open-ended (start/stop) version of the fixed-duration
  * [perception/record/recorder.ts], for the capture-judging harness. Same RTP(VP8)
  * → IVF → ffmpeg → WebM stream-copy pipeline, but the caller controls start/stop
- * (a station-driven "record this dock now" session) instead of a fixed `seconds`.
+ * (a station-driven "record this bot now" session) instead of a fixed `seconds`.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -99,7 +99,7 @@ class ClipWriter {
       this.#firstFrameMs = Date.now();
     }
     // IVF timebase is 30/1 (frame-grabber.ts), so 1 tick = 1/30 s. Stamp each frame
-    // at its REAL elapsed wall-clock time (not a frame index) — the dock's video
+    // at its REAL elapsed wall-clock time (not a frame index) — the bot's video
     // arrives at a low, variable rate; an index would imply 30fps and collapse a
     // 10 s clip to ~0.3 s. Wall-clock ticks give ffmpeg the true duration.
     const tick = Math.round(((Date.now() - this.#firstFrameMs) / 1000) * 30);

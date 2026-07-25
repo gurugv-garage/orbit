@@ -26,7 +26,7 @@
 import type { MoveStep } from './schemas.js';
 
 /** One camera pose. pan = foot degrees (±90, +left), tilt = neck degrees
- *  (−60 up … +35 down) — the dock's full 2 DOF. */
+ *  (−60 up … +35 down) — the bot's full 2 DOF. */
 export interface Pose { pan: number; tilt: number }
 
 /** A judge's read of one frame. `offset` is the target's center relative to
@@ -104,7 +104,7 @@ export interface SearchOutcome {
   aborted: boolean;
   /** where the FOUND frame was persisted (deps.saveShot), if it was. */
   shotPath?: string;
-  /** the FOUND frame itself (base64 JPEG) — the dock face shows it briefly. */
+  /** the FOUND frame itself (base64 JPEG) — the bot face shows it briefly. */
   foundFrameB64?: string;
 }
 
@@ -139,16 +139,16 @@ const CONTEXT_TTL_MS = 5 * 60_000;   // "not that one" must arrive within this
  *  hops, instant "not found", stale 27-pose coverage claim). */
 const RECENT_VISIT_MS = 45_000;
 
-// ── per-dock context registry (module-scoped; survives turns, not restarts) ──
+// ── per-bot context registry (module-scoped; survives turns, not restarts) ──
 const contexts = new Map<string, SearchContext>();
 
-export function searchContext(dock: string, now = Date.now()): SearchContext | undefined {
-  const c = contexts.get(dock);
+export function searchContext(bot: string, now = Date.now()): SearchContext | undefined {
+  const c = contexts.get(bot);
   if (!c) return undefined;
-  if (now - c.updatedAt > CONTEXT_TTL_MS) { contexts.delete(dock); return undefined; }
+  if (now - c.updatedAt > CONTEXT_TTL_MS) { contexts.delete(bot); return undefined; }
   return c;
 }
-export function clearSearchContext(dock: string): void { contexts.delete(dock); }
+export function clearSearchContext(bot: string): void { contexts.delete(bot); }
 
 /** The 2-DOF plan: level row first (most targets live at eye height), then the
  *  hinted rows. SERPENTINE ordering — from the current heading sweep out to
@@ -185,8 +185,8 @@ const clampPan = (d: number) => Math.max(-90, Math.min(90, Math.round(d)));
 const clampTilt = (d: number) => Math.max(-60, Math.min(35, Math.round(d)));
 const samePose = (a: Pose, b: Pose) => Math.abs(a.pan - b.pan) <= 5 && Math.abs(a.tilt - b.tilt) <= 5;
 
-/** Run one search (or resume one). Writes the dock's SearchContext incrementally. */
-export async function runVisualSearch(dock: string, deps: SearchDeps, opts: SearchOpts): Promise<SearchOutcome> {
+/** Run one search (or resume one). Writes the bot's SearchContext incrementally. */
+export async function runVisualSearch(bot: string, deps: SearchDeps, opts: SearchOpts): Promise<SearchOutcome> {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const log = deps.log ?? (() => {});
@@ -194,7 +194,7 @@ export async function runVisualSearch(dock: string, deps: SearchDeps, opts: Sear
   const startPose = deps.pose(); // give-ups return here — never park at the ceiling
 
   // context: resume a live one for the same query, else start fresh.
-  let ctx = opts.resume ? searchContext(dock, t0) : undefined;
+  let ctx = opts.resume ? searchContext(bot, t0) : undefined;
   if (ctx && ctx.query !== opts.query && !opts.excludeCurrent) ctx = undefined; // new target → new search
   if (!ctx) {
     ctx = {
@@ -203,7 +203,7 @@ export async function runVisualSearch(dock: string, deps: SearchDeps, opts: Sear
       visited: [], candidates: [], excludedIds: [], budgetUsedMs: 0, judgeCalls: 0,
     };
   }
-  contexts.set(dock, ctx);
+  contexts.set(bot, ctx);
 
   // "not that one": exclude the candidate we centered on last time.
   if (opts.excludeCurrent) {
@@ -308,7 +308,7 @@ export async function runVisualSearch(dock: string, deps: SearchDeps, opts: Sear
         await deps.moveTo(target);
       } catch (err) {
         // a blocked/failed move skips THIS pose, it doesn't kill the search
-        log(`[search] ${dock}: move to ${describePose(target)} failed (${err instanceof Error ? err.message : err}) — skipping`);
+        log(`[search] ${bot}: move to ${describePose(target)} failed (${err instanceof Error ? err.message : err}) — skipping`);
         if (!reVisit) record(pose, { match: false, confidence: 0, note: 'could not move here' });
         return null;
       }
@@ -321,7 +321,7 @@ export async function runVisualSearch(dock: string, deps: SearchDeps, opts: Sear
     // stream-lag/escalation layers made them drift apart.
     const frame = (await deps.captureStill?.().catch(() => undefined)) ?? deps.frameSince(now() - 1_500);
     if (!frame) {
-      log(`[search] ${dock}: no frame at ${describePose(pose)} — skipping`);
+      log(`[search] ${bot}: no frame at ${describePose(pose)} — skipping`);
       if (!reVisit) record(pose, { match: false, confidence: 0, note: 'camera gave no frame here' });
       return null;
     }
@@ -332,7 +332,7 @@ export async function runVisualSearch(dock: string, deps: SearchDeps, opts: Sear
       try { deps.saveShot(frame, `pose${pose.pan}x${pose.tilt}${verdict.match ? '-MATCH' : ''}`); } catch { /* */ }
     }
     if (!reVisit) record(pose, verdict);
-    log(`[search] ${dock}: ${describePose(pose)} → ${verdict.match ? `MATCH ${verdict.label} ${verdict.confidence.toFixed(2)}` : 'no'}`);
+    log(`[search] ${bot}: ${describePose(pose)} → ${verdict.match ? `MATCH ${verdict.label} ${verdict.confidence.toFixed(2)}` : 'no'}`);
     return verdict;
   }
 

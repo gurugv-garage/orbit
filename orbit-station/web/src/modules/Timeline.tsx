@@ -1,7 +1,7 @@
 /**
  * Timeline — the cross-component conversation debugger.
  *
- * One chronological view of everything the pipeline decided on a dock:
+ * One chronological view of everything the pipeline decided on a bot:
  * conv_events from all four lanes (phone client-evt, perception STT gates,
  * brain addressed/barge verdicts, conversation-state transitions) laid out as
  * swimlane columns on a shared vertical time axis, with brain turns spanning
@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './timeline.css';
 
 export interface ConvEvent {
-  id: number; ts: number; dockId: string;
+  id: number; ts: number; botId: string;
   lane: 'phone' | 'perception' | 'brain' | 'conv';
   type: string; verdict?: string; text?: string;
   utteranceId?: string; turnId?: string;
@@ -54,7 +54,7 @@ function explainVerdict(ev: ConvEvent): string | null {
   const d = ev.detail ?? {};
   switch (ev.verdict) {
     case 'skip:not-addressed': {
-      const bits = ['no listening window was open when this utterance was judged — the dock only answers inside a window (tap / palm / wake / the 8s followup after its own reply).'];
+      const bits = ['no listening window was open when this utterance was judged — the bot only answers inside a window (tap / palm / wake / the 8s followup after its own reply).'];
       if (d.admitRule === 'ended-before-grace') bits[0] = 'a window WAS open, but the utterance ended more than the 2.5s grace before the final landed.';
       const lastUntil = Number(d.lastWindowUntil ?? 0);
       if (lastUntil > 0 && ev.audioStartAt) {
@@ -69,9 +69,9 @@ function explainVerdict(ev: ConvEvent): string | null {
     }
     case 'skip:garbage': return 'STT confidence tier = garbage (far-field mush / repetition loop) — words too unreliable to act on.';
     case 'skip:no-words': return 'transcript had <2 alphanumeric characters — no content to act on.';
-    case 'skip:quiet': return 'dock is in 🤐 quiet mode — never replies until quiet is lifted.';
+    case 'skip:quiet': return 'bot is in 🤐 quiet mode — never replies until quiet is lifted.';
     case 'skip:recording': return 'capture harness is recording — responses suppressed for clean ambient perception.';
-    case 'queue:busy': return 'dock was mid-reply (thinking/speaking) — queued; runs as one combined turn when the reply settles.';
+    case 'queue:busy': return 'bot was mid-reply (thinking/speaking) — queued; runs as one combined turn when the reply settles.';
     case 'drain:ran': return 'queued mid-reply speech, run at settle as a combined turn.';
     case 'skip:stale': return 'queued item was older than 20s at drain time — dropped rather than answered late.';
     case 'skip:dismissed': return 'queue cleared by a stop/dismiss — nothing drains after a stand-down.';
@@ -124,7 +124,7 @@ export function EventChip({ ev }: { ev: ConvEvent }) {
   const audioMs = ev.audioStartAt && ev.audioEndAt ? ev.audioEndAt - ev.audioStartAt : undefined;
   // dropped/committed clips are keyed by the audio start ms (the WAV filename).
   const clip = (ev.detail?.clip === true || ev.type === 'stt:final') && ev.audioStartAt
-    ? `/api/perception/utterance-audio/${encodeURIComponent(ev.dockId)}/${ev.audioStartAt}` : undefined;
+    ? `/api/perception/utterance-audio/${encodeURIComponent(ev.botId)}/${ev.audioStartAt}` : undefined;
   const label = ev.type.replace(/^phone:|^conv:/, '');
   return (
     <span
@@ -180,7 +180,7 @@ function TurnRow({ t }: { t: IncidentTurn }) {
 }
 
 export function Timeline() {
-  const [dock, setDock] = useState('');
+  const [bot, setBot] = useState('');
   const [winMs, setWinMs] = useState(15 * 60_000);
   const [live, setLive] = useState(true);
   const [lanes, setLanes] = useState<Set<string>>(new Set(LANES));
@@ -190,24 +190,24 @@ export function Timeline() {
   const to = frozenTo ?? Date.now();
   const from = to - winMs;
 
-  // deep link: #timeline?dock=<d>&t=<epochMs> — jump to a moment (from the
+  // deep link: #timeline?bot=<d>&t=<epochMs> — jump to a moment (from the
   // Observability turn view), frozen so the 3s live refresh doesn't scroll away.
   useEffect(() => {
     const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
-    const d = q.get('dock'); const t = Number(q.get('t'));
-    if (d) setDock(d);
+    const d = q.get('bot'); const t = Number(q.get('t'));
+    if (d) setBot(d);
     if (Number.isFinite(t) && t > 0) { setLive(false); setFrozenTo(t + 120_000); setWinMs(5 * 60_000); }
   }, []);
 
   const refresh = useCallback(() => {
     const end = frozenTo ?? Date.now();
     const q = new URLSearchParams({ from: String(end - winMs), to: String(end) });
-    if (dock) q.set('dock', dock);
+    if (bot) q.set('bot', bot);
     fetch(`/api/observability/incident?${q}`)
       .then((r) => r.json())
       .then((j: Incident) => setData({ events: j.events ?? [], turns: j.turns ?? [] }))
       .catch(() => {});
-  }, [dock, winMs, frozenTo]);
+  }, [bot, winMs, frozenTo]);
 
   useEffect(() => {
     refresh();
@@ -216,7 +216,7 @@ export function Timeline() {
     return () => clearInterval(iv);
   }, [refresh, live]);
 
-  const docks = useMemo(() => [...new Set(data.events.map((e) => e.dockId))].sort(), [data.events]);
+  const bots = useMemo(() => [...new Set(data.events.map((e) => e.botId))].sort(), [data.events]);
 
   // merged chronology: events + turn markers, then rendered as grid rows.
   // Each event resolves its OWNING turn (trigger utteranceId match, explicit
@@ -224,8 +224,8 @@ export function Timeline() {
   // show it belongs to a turn instead of floating context-free.
   type Row = { ts: number; ev?: ConvEvent; turn?: IncidentTurn; inTurn?: IncidentTurn; noise?: ConvEvent[]; utt?: ConvEvent[] };
   const rows = useMemo(() => {
-    const evs = data.events.filter((e) => lanes.has(e.lane) && (!dock || e.dockId === dock));
-    const turns = data.turns.filter((t) => !dock || t.source === dock);
+    const evs = data.events.filter((e) => lanes.has(e.lane) && (!bot || e.botId === bot));
+    const turns = data.turns.filter((t) => !bot || t.source === bot);
     const byUtt = new Map(turns.filter((t) => t.trigger?.utteranceId).map((t) => [t.trigger!.utteranceId!, t]));
     const owner = (e: ConvEvent): IncidentTurn | undefined => {
       if (e.utteranceId && byUtt.has(e.utteranceId)) return byUtt.get(e.utteranceId);
@@ -268,10 +268,10 @@ export function Timeline() {
       else { out.push(all[i]!); i++; }
     }
     return out.reverse(); // newest first — you're almost always here for "just now"
-  }, [data, lanes, dock]);
+  }, [data, lanes, bot]);
 
   const mdUrl = `/api/observability/incident?${new URLSearchParams({
-    from: String(from), to: String(to), format: 'md', ...(dock ? { dock } : {}),
+    from: String(from), to: String(to), format: 'md', ...(bot ? { bot } : {}),
   })}`;
 
   return (
@@ -283,9 +283,9 @@ export function Timeline() {
         the transcript landed — anything the brain decided in that gap saw no text.
       </p>
       <div className="tl-controls">
-        <select value={dock} onChange={(e) => setDock(e.target.value)}>
-          <option value="">all docks</option>
-          {docks.map((d) => <option key={d} value={d}>{d}</option>)}
+        <select value={bot} onChange={(e) => setBot(e.target.value)}>
+          <option value="">all bots</option>
+          {bots.map((d) => <option key={d} value={d}>{d}</option>)}
         </select>
         {WINDOWS.map(([label, ms]) => (
           <button key={label} className={`pill sm${winMs === ms ? ' acc' : ''}`} onClick={() => setWinMs(ms)}>{label}</button>
@@ -308,7 +308,7 @@ export function Timeline() {
         <span className="muted sm">{rows.length} rows</span>
       </div>
       <div className="tl-feed">
-        {rows.length === 0 && <div className="tl-gap">no events in this window{dock ? ` for ${dock}` : ''}</div>}
+        {rows.length === 0 && <div className="tl-gap">no events in this window{bot ? ` for ${bot}` : ''}</div>}
         {rows.map((row, i) => {
           // newest-first: the divider shows the quiet stretch between this row
           // and the (newer) one rendered above it.

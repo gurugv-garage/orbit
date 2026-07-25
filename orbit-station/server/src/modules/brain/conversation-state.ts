@@ -1,5 +1,5 @@
 /**
- * ConversationState — the SINGLE owner of a dock's conversational mode.
+ * ConversationState — the SINGLE owner of a bot's conversational mode.
  *
  * Replaces the three fragmented owners (the session's loose #speaking/#listening
  * flags, the separate addressedLatch Map, and the phone's arbiter acting as a
@@ -59,7 +59,7 @@ export const ConvCfg = {
   /** A face arriving in view opens a brief low-priority listen window. */
   FACE_ARRIVAL_MS: Number(process.env.CONV_FACE_ARRIVAL_MS ?? 5_000),
   /** Whether a face arriving in view opens a listen window AT ALL. Default OFF:
-   *  walking up to the dock should NOT start it listening — that competes/confuses
+   *  walking up to the bot should NOT start it listening — that competes/confuses
    *  with the deliberate triggers (tap, and now the open-palm WAVE gesture). Only
    *  tap/wave/followup open a window. Set CONV_FACE_ARRIVAL=1 to restore wake-on-
    *  look. (faceLeft stays harmless — it only ever closed a face window.)
@@ -67,7 +67,7 @@ export const ConvCfg = {
   get FACE_ARRIVAL_ENABLED(): boolean { return process.env.CONV_FACE_ARRIVAL === '1'; },
   /** After a face-presence window ends, ignore a new face-arrival for this long.
    *  Stops the on-off-on-off flap when someone paces in and out of frame: once a
-   *  presence window closes, the dock won't re-open one on camera presence until
+   *  presence window closes, the bot won't re-open one on camera presence until
    *  the cooldown passes. (The phone-side PresenceGate already requires near +
    *  centered + sustained; this is the station's backstop against rapid re-trigger.)
    *  A TAP is never subject to this — a deliberate tap always opens immediately. */
@@ -180,11 +180,11 @@ export class ConversationState {
 
   /** ADDRESS, open-only. Like {@link tap} but NEVER toggles a window OFF — these
    *  callers always mean "listen to me", never "go away". This fixes the
-   *  palm-interrupt bug: a palm shown while the dock is SPEAKING raced the
+   *  palm-interrupt bug: a palm shown while the bot is SPEAKING raced the
    *  natural speaking→followup transition; arriving in 'followup', plain tap() did
    *  tap-OFF → idle, and the user's next utterance was dropped as not-addressed.
    *  Open-only: from idle/listening/followup → (re)open a listening window; from
-   *  thinking/speaking → interrupt into a window. It can only ever leave the dock
+   *  thinking/speaking → interrupt into a window. It can only ever leave the bot
    *  LISTENING.
    *
    *  `by` names WHO opened it — it becomes AdmitTrace.openedBy and the turn's
@@ -215,7 +215,7 @@ export class ConversationState {
   /** A NEW face arrived in view → a low-priority listen window (D3): yields to an
    *  active tap/followup (won't override a higher window), opens one when idle.
    *  Suppressed during the post-presence COOLDOWN so pacing in/out of frame can't
-   *  flap the dock on-off-on-off (the phone-side PresenceGate already requires the
+   *  flap the bot on-off-on-off (the phone-side PresenceGate already requires the
    *  face to be near + centered + sustained; this is the station's backstop). */
   faceArrival(now: number): void {
     if (!ConvCfg.FACE_ARRIVAL_ENABLED) return; // wake-on-look disabled (tap/wave only)

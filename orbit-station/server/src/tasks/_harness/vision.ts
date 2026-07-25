@@ -16,7 +16,7 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
  *  returns); returns the text answer. Throws if no image. (pi is imported lazily
  *  so the harness index — loaded by EVERY task — never eagerly pulls it.) */
 export async function askVision(question: string, imageBase64: string | undefined): Promise<string> {
-  if (!imageBase64) throw new Error('askVision: no image (this.frame() returned undefined — is the dock streaming?)');
+  if (!imageBase64) throw new Error('askVision: no image (this.frame() returned undefined — is the bot streaming?)');
   const { Agent } = await import('@earendil-works/pi-agent-core');
   const { taskModel, taskApiKey, assistantText } = await import('./model.js');
   const agent = new Agent({

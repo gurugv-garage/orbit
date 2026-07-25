@@ -1,6 +1,6 @@
 /**
- * Benchmark module — runs the dock-LLM suite against the SAME brain code the
- * live dock uses (modules/brain), and serves the snapshots a viewer reads.
+ * Benchmark module — runs the bot-LLM suite against the SAME brain code the
+ * live bot uses (modules/brain), and serves the snapshots a viewer reads.
  *
  *   GET  /api/bench/results/index.json   the snapshot list
  *   GET  /api/bench/results/:file        one snapshot
@@ -67,7 +67,7 @@ export function benchModule(): StationModule {
   return {
     name: 'bench',
     topic: 'station', // progress rides the station topic (kind 'bench')
-    description: 'dock-LLM benchmark: run against the live brain code + snapshot viewer data',
+    description: 'bot-LLM benchmark: run against the live brain code + snapshot viewer data',
 
     init(b: Bus) {
       bus = b;

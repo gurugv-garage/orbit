@@ -1,5 +1,5 @@
 /**
- * VisionSnapshotProcessor — the WebRTC vision pipeline. Taps a dock's video
+ * VisionSnapshotProcessor — the WebRTC vision pipeline. Taps a bot's video
  * stream from the SFU, decodes frames (FrameGrabber), and runs LATENCY-BOUND
  * temporal analysis (qwen2.5-VL via the perception-sidecar): each analysis runs
  * back-to-back, and the window it covers is exactly however long it took. So at
@@ -7,7 +7,7 @@
  *
  * Emits a shared-format SnapshotRecord per window (IST from/to/durationMs +
  * source provenance) into the SnapshotStore, AND a `scene` PerceptionResult so the
- * dock brain / world-state still see it. One model: qwen (scene + action in one
+ * bot brain / world-state still see it. One model: qwen (scene + action in one
  * pass). The old per-frame moondream/md3 path is gone.
  */
 
@@ -24,7 +24,7 @@ const FRAME_GAP_MS = Number(process.env.VISION_FRAME_GAP_MS ?? 700);
 const MODEL_NAME = 'qwen2.5-vl-3b-mlx-4bit';
 
 /** Pull the latest decoded JPEG for a stream. Vision does NOT run its own ffmpeg
- *  grabber — it reuses the face processor's (one decode per dock, not two). */
+ *  grabber — it reuses the face processor's (one decode per bot, not two). */
 export type GetFrame = (streamId: string) => Buffer | null;
 
 interface StreamState {
@@ -90,7 +90,7 @@ const NOISE_K = 5;   // headroom over a flickery edge cell's learned jitter (3 t
 const SENSE_WAKE_COOLDOWN_MS = Number(process.env.VISION_SENSE_WAKE_COOLDOWN_MS ?? 120_000);
 const REFRESH_MS = Number(process.env.VISION_REFRESH_MS ?? 300_000);
 /** SEMANTIC gate: cosine distance between L2-normalized DINOv2 embeddings above which the
- *  scene is "meaningfully changed" (0=identical). Tuned on the real dock: static-scene
+ *  scene is "meaningfully changed" (0=identical). Tuned on the real bot: static-scene
  *  probe-to-probe distance sits ~0.00-0.02 (lighting/compression), a person/object change
  *  is >=0.1. 0.06 sits in the clean gap. Env-tunable while dialing in. */
 const EMBED_THRESHOLD = Number(process.env.VISION_EMBED_THRESHOLD ?? 0.06);
@@ -104,7 +104,7 @@ const EMBED_DEBUG = process.env.VISION_EMBED_DEBUG === '1';
  *  head motion suppressed, and confirmed a real change still fires the moment the head
  *  settles. VISION_SELFMOTION_SUPPRESS=0 disables it. */
 const SELFMOTION_SUPPRESS = process.env.VISION_SELFMOTION_SUPPRESS !== '0';
-/** RECENT-ANALYSIS CACHE: the dock is stationary in a mostly-static room and sweeps its head
+/** RECENT-ANALYSIS CACHE: the bot is stationary in a mostly-static room and sweeps its head
  *  across the same few views for minutes — reuse a near-identical view's description instead
  *  of re-calling the VLM. Tuned 2026-07-10 after live data showed the cache was starved: with
  *  a 20 s TTL it held 0–1 entries (the room map evicted before the head swept back), and 9 of
@@ -183,11 +183,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export function visionSnapshotProcessor(
   store: SnapshotStore,
   getFrame: GetFrame,
-  /** Is the dock's camera moving (its head panned within the settle window)? Tagged onto
+  /** Is the bot's camera moving (its head panned within the settle window)? Tagged onto
    *  each record (camMoving) to tell "the WORLD changed" from "I panned my own head" — a
    *  change-gate trigger while moving is likely self-motion, same scene. Sourced from the
    *  MotionExecutor's lastMotionAt (faceFollow's pans never reach the bodymotion stream). */
-  cameraMoving?: (dockId: string) => boolean,
+  cameraMoving?: (botId: string) => boolean,
 ): StreamProcessor & {
   /** Capture + analyze the CURRENT frames right now and commit, awaiting the
    *  result. Used by the Summarize flush so the freshest visual moment is in the
@@ -222,14 +222,14 @@ export function visionSnapshotProcessor(
     // the tag must reflect when the FRAMES were taken, else a head that settled during the
     // VLM's latency mislabels a still-frame window as "moving" (self-diagnosis bug, fixed
     // 2026-07-09). OR across the window: moving at any point means motion blur may be present.
-    let capturedMoving = cameraMoving?.(s.ctx.dockId) ?? false;
+    let capturedMoving = cameraMoving?.(s.ctx.botId) ?? false;
     // `at` = the wall-clock (ms) each frame was grabbed, so the Studio can show the REAL
     // per-frame spacing (not the nominal FRAME_GAP_MS) and the exact window start/end.
     const sampled: Array<{ b64: string; emb: Float32Array | null; at: number }> = [];
     for (let i = 0; i < n; i++) {
       const jpeg = getFrame(s.ctx.streamId);
       if (jpeg) sampled.push({ b64: jpeg.toString('base64'), emb: WINDOW_DEDUP ? await embedFrame(jpeg) : null, at: Date.now() });
-      if (cameraMoving?.(s.ctx.dockId)) capturedMoving = true;
+      if (cameraMoving?.(s.ctx.botId)) capturedMoving = true;
       if (i < n - 1) await sleep(gapMs);
     }
     if (sampled.length < 2) return false; // stream not live yet
@@ -247,7 +247,7 @@ export function visionSnapshotProcessor(
         if (embedDistance(kept[kept.length - 1]!.emb!, sampled[i]!.emb!) >= DEDUP_DIST) kept.push(sampled[i]!);
       }
       if (EMBED_DEBUG && kept.length < sampled.length) {
-        console.log(`[vision] ${s.ctx.dockId} window-dedup: ${sampled.length} → ${kept.length} distinct frame(s)`);
+        console.log(`[vision] ${s.ctx.botId} window-dedup: ${sampled.length} → ${kept.length} distinct frame(s)`);
       }
     }
     const frames: string[] = kept.map((f) => f.b64);   // the (deduped) frames qwen actually sees
@@ -280,8 +280,8 @@ export function visionSnapshotProcessor(
     // (face-api, with boxes); a later LLM merge fuses them. No string-replace.
     // latencyMs = whole window (sampling + inference); inferMs = sidecar compute only.
     store.add(makeSnapshot({
-      dockId: s.ctx.dockId,
-      source: { id: s.ctx.streamId, kind: 'vision', device: 'dock-webrtc', host: 'station' },
+      botId: s.ctx.botId,
+      source: { id: s.ctx.streamId, kind: 'vision', device: 'bot-webrtc', host: 'station' },
       model: { name: MODEL_NAME, endpoint: `${TEMPORAL_URL}/temporal` },
       from, to,
       // gatedProbes = how many cheap change-checks concluded "nothing moved" since the
@@ -330,7 +330,7 @@ export function visionSnapshotProcessor(
    *  re-fire on the same view; tags reused:true so the Studio shows it wasn't a fresh look.
    *
    *  A reuse is LIVE PROOF the view is still current, so it REFRESHES the matched cache entry's
-   *  `at` — otherwise a view the dock stares at for minutes (reused every probe) still ages out
+   *  `at` — otherwise a view the bot stares at for minutes (reused every probe) still ages out
    *  at REUSE_TTL_MS on its ORIGINAL doCapture timestamp, the cache goes cold, and the very next
    *  probe re-inferences a view we were reusing one second earlier (measured: 30/44 fresh calls
    *  fired right after a reuse streak crossed the 120 s TTL — the dominant waste, fixed here). */
@@ -341,12 +341,12 @@ export function visionSnapshotProcessor(
     // "reusing THIS view (left) → because it matches the view we already described (right)".
     // reusedFromB64 names which is the original; reusedDist is the embedding match distance.
     store.add(makeSnapshot({
-      dockId: s.ctx.dockId,
-      source: { id: s.ctx.streamId, kind: 'vision', device: 'dock-webrtc', host: 'station' },
+      botId: s.ctx.botId,
+      source: { id: s.ctx.streamId, kind: 'vision', device: 'bot-webrtc', host: 'station' },
       model: { name: MODEL_NAME, endpoint: `${TEMPORAL_URL}/temporal` },
       from: now, to: now,
       payload: { text: hit.entry.text, frames: 0, latencyMs: 0, inferMs: 0, gatedProbes: s.skippedProbes,
-        gateTrigger: 'reused', reused: true, reusedDist: hit.dist, camMoving: cameraMoving?.(s.ctx.dockId) ?? false,
+        gateTrigger: 'reused', reused: true, reusedDist: hit.dist, camMoving: cameraMoving?.(s.ctx.botId) ?? false,
         inputImages: [currentB64, hit.entry.frameB64], reusedFromB64: hit.entry.frameB64 },
     }));
     s.ctx.emit({ kind: 'scene', source: 'vision-snapshot', payload: { description: hit.entry.text }, confidence: 0.7 });
@@ -382,8 +382,8 @@ export function visionSnapshotProcessor(
     s.gap = undefined;
     if (!g || !FRAME_ACCOUNTING || g.count < 2) return;
     store.add(makeSnapshot({
-      dockId: s.ctx.dockId,
-      source: { id: s.ctx.streamId, kind: 'vision', device: 'dock-webrtc', host: 'station' },
+      botId: s.ctx.botId,
+      source: { id: s.ctx.streamId, kind: 'vision', device: 'bot-webrtc', host: 'station' },
       model: { name: MODEL_NAME, endpoint: `${TEMPORAL_URL}/temporal` },
       from: new Date(g.from), to: new Date(g.to),
       // gapKind = why the camera's frames in [from,to] were NOT sent to the VLM. The Studio
@@ -424,7 +424,7 @@ export function visionSnapshotProcessor(
   function senseWake(s: StreamState): boolean {
     const sinceIso = isoIst(new Date(s.lastAnalyzedAt));
     return store.list(30).some((r) => {
-      if (r.dockId !== s.ctx.dockId || r.interval.from <= sinceIso) return false;
+      if (r.botId !== s.ctx.botId || r.interval.from <= sinceIso) return false;
       const p = r.payload as { confTier?: string; salience?: string; audioSource?: string;
         hasSpeech?: boolean; maxSalience?: string };
       if (r.source.kind === 'speech') return (p.confTier ?? 'good') === 'good';
@@ -445,7 +445,7 @@ export function visionSnapshotProcessor(
     const emb = jpeg ? await embedFrame(jpeg) : null;
     if (!emb) return null;
     const d = embedDistance(emb, s.lastEmb!);
-    if (EMBED_DEBUG) console.log(`[embed-probe] ${s.ctx.dockId} d=${d.toFixed(3)} ${d >= EMBED_THRESHOLD ? 'FIRE' : 'skip'} (thr ${EMBED_THRESHOLD})`);
+    if (EMBED_DEBUG) console.log(`[embed-probe] ${s.ctx.botId} d=${d.toFixed(3)} ${d >= EMBED_THRESHOLD ? 'FIRE' : 'skip'} (thr ${EMBED_THRESHOLD})`);
     return { trigger: d >= EMBED_THRESHOLD ? `scene-change emb=${d.toFixed(3)}` : false, emb };
   }
 
@@ -489,9 +489,9 @@ export function visionSnapshotProcessor(
     // announce which gate is driving this stream, so it's never a mystery which path ran.
     void embedderReady().then((ok) => {
       const st = embedGateStatus();
-      if (!st.enabled) console.log(`[vision] ${s.ctx.dockId}: change-gate = PIXEL (VISION_EMBED_GATE=0)`);
-      else if (ok) console.log(`[vision] ${s.ctx.dockId}: change-gate = SEMANTIC (DINOv2 embedding)`);
-      else console.error(`[vision] ${s.ctx.dockId}: change-gate = PIXEL (DEGRADED — embed model unavailable)`);
+      if (!st.enabled) console.log(`[vision] ${s.ctx.botId}: change-gate = PIXEL (VISION_EMBED_GATE=0)`);
+      else if (ok) console.log(`[vision] ${s.ctx.botId}: change-gate = SEMANTIC (DINOv2 embedding)`);
+      else console.error(`[vision] ${s.ctx.botId}: change-gate = PIXEL (DEGRADED — embed model unavailable)`);
     });
     while (streams.has(streamId)) {
       // BUSY ⇒ an on-demand captureNow (force_get_current / Summarize flush) is mid-inference on the
@@ -533,10 +533,10 @@ export function visionSnapshotProcessor(
           const hit = reuseFromCache(s, probeEmb);
           if (EMBED_DEBUG) {
             const dists = (s.recent ?? []).map((e) => embedDistance(probeEmb, e.emb).toFixed(3)).join(',');
-            console.log(`[vision] ${s.ctx.dockId} cache-check: ${s.recent?.length ?? 0} entries [d=${dists}] thr=${REUSE_DIST} → ${hit ? 'HIT' : 'miss'}`);
+            console.log(`[vision] ${s.ctx.botId} cache-check: ${s.recent?.length ?? 0} entries [d=${dists}] thr=${REUSE_DIST} → ${hit ? 'HIT' : 'miss'}`);
           }
           if (hit) {
-            if (EMBED_DEBUG) console.log(`[vision] ${s.ctx.dockId} REUSE (d=${hit.dist.toFixed(3)}): ${hit.entry.text.slice(0, 50)}`);
+            if (EMBED_DEBUG) console.log(`[vision] ${s.ctx.botId} REUSE (d=${hit.dist.toFixed(3)}): ${hit.entry.text.slice(0, 50)}`);
             flushGap(s);   // close any open no-change/self-motion span before this reuse row
             commitReused(s, hit, probeEmb, jpeg!.toString('base64'));  // probeEmb set ⇒ jpeg was non-null
             s.skippedProbes++; await sleep(PROBE_MS); continue;
@@ -546,8 +546,8 @@ export function visionSnapshotProcessor(
         // most likely the view sliding because WE moved — DEFER (don't wake the VLM), let the
         // head settle, re-probe next tick. A deferral, not a cache. (Cache already handled the
         // known-view case above; this only catches genuinely-new views mid-motion.)
-        if (SELFMOTION_SUPPRESS && changed && cameraMoving?.(s.ctx.dockId)) {
-          if (EMBED_DEBUG) console.log(`[vision] ${s.ctx.dockId} defer: ${changed} but head is moving (self-motion)`);
+        if (SELFMOTION_SUPPRESS && changed && cameraMoving?.(s.ctx.botId)) {
+          if (EMBED_DEBUG) console.log(`[vision] ${s.ctx.botId} defer: ${changed} but head is moving (self-motion)`);
           accumulateGap(s, 'self-motion', jpeg);
           s.skippedProbes++; await sleep(PROBE_MS); continue;
         }
@@ -570,7 +570,7 @@ export function visionSnapshotProcessor(
         // gate said "no change", so we have the embedding here.)
         if (probeEmb) {
           const hit = reuseFromCache(s, probeEmb);
-          if (EMBED_DEBUG) console.log(`[vision] ${s.ctx.dockId} ${trigger} cache-check: ${s.recent?.length ?? 0} entries → ${hit ? `HIT (d=${hit.dist.toFixed(3)})` : 'miss'}`);
+          if (EMBED_DEBUG) console.log(`[vision] ${s.ctx.botId} ${trigger} cache-check: ${s.recent?.length ?? 0} entries → ${hit ? `HIT (d=${hit.dist.toFixed(3)})` : 'miss'}`);
           if (hit) {
             flushGap(s);
             commitReused(s, hit, probeEmb, jpeg!.toString('base64'));
@@ -595,7 +595,7 @@ export function visionSnapshotProcessor(
           if (emb) {
             const d = embedDistance(emb, s.lastEmb);
             if (d >= EMBED_THRESHOLD) {
-              if (EMBED_DEBUG) console.log(`[vision] ${s.ctx.dockId} post-inference reprobe: d=${d.toFixed(3)} ≥ ${EMBED_THRESHOLD} → re-fire now`);
+              if (EMBED_DEBUG) console.log(`[vision] ${s.ctx.botId} post-inference reprobe: d=${d.toFixed(3)} ≥ ${EMBED_THRESHOLD} → re-fire now`);
               continue;                    // don't sleep — re-enter the loop, gate will trigger
             }
           }

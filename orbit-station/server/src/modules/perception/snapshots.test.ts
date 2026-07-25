@@ -4,8 +4,8 @@ import { SnapshotStore, makeSnapshot } from './snapshots.js';
 
 function speechRec(text: string, fromMs = 0) {
   return makeSnapshot({
-    dockId: 'd1',
-    source: { id: 's1', kind: 'speech', device: 'dock-webrtc', host: 'station' },
+    botId: 'd1',
+    source: { id: 's1', kind: 'speech', device: 'bot-webrtc', host: 'station' },
     model: { name: 'whisper-small.en-mlx', endpoint: 'local' },
     from: new Date(fromMs), to: new Date(fromMs + 1000),
     payload: { text, lowConfidence: false },

@@ -4,7 +4,7 @@
  *
  * Deterministic, deliberately NARROW: it only fires on an utterance that is
  * PREDOMINANTLY stop words — a bare "stop", "never mind", "wait wait" said
- * while the dock is mid-reply/mid-motion. Anything with real content ("wait,
+ * while the bot is mid-reply/mid-motion. Anything with real content ("wait,
  * tell me a joke instead", "tell me about the bus stop") must NOT match: it
  * goes to the busy queue and is ANSWERED at the next settle (WI-1), which is
  * the correct fate for a redirect. A false cancel eats a real reply, so
@@ -54,9 +54,9 @@ const FILLER = new Set([
 const MAX_TOKENS = 8; // longer than this and it's a sentence, not a reflex
 
 /** STOP DIRECTIVES (2026-07-15, the polite-pause live test): an explicit
- *  stop-the-dock command keeps its meaning even embedded in a longer sentence —
+ *  stop-the-bot command keeps its meaning even embedded in a longer sentence —
  *  "I want you to stop talking" / "can you please be quiet" queued as content
- *  and the dock kept going. Unlike the bare-reflex path these match INSIDE an
+ *  and the bot kept going. Unlike the bare-reflex path these match INSIDE an
  *  utterance, so precision needs three guards (a first cut with a bare
  *  "(to|can|…) stop" pattern dismissed "is it going to stop raining today?",
  *  "I need to stop for gas", "how do I stop it?" — 11 confirmed misfires):
@@ -66,7 +66,7 @@ const MAX_TOKENS = 8; // longer than this and it's a sentence, not a reflex
  *     should stop talking", "don't stop") — over-blocking is fine, the bare
  *     reflex tier still catches a real "no, stop!";
  *   - the whole utterance must be short-ish (MAX_DIRECTIVE_TOKENS) so a story
- *     sentence merely CONTAINING the phrase doesn't stand the dock down. */
+ *     sentence merely CONTAINING the phrase doesn't stand the bot down. */
 const DISMISS_DIRECTIVES: RegExp[] = [
   /\bstop\s+(?:talking|speaking|moving|counting|singing)\b/, // verb+object, never a noun
   /\bwant\s+you\s+to\s+stop\b/,                     // "I want you to stop (talking)."
@@ -92,7 +92,7 @@ export type StopIntent = 'none' | 'pause' | 'dismiss';
 
 /** Trailing stop cores that, at the END of a short utterance, still mean "stop"
  *  even with leading garbage — but ONLY when we already know the user barged
- *  (duringBarge). "all the kick stop" (the dock's own TTS tail prepended to a
+ *  (duringBarge). "all the kick stop" (the bot's own TTS tail prepended to a
  *  real "stop" during a barge, live 2026-07-21) must dismiss; the same phrase
  *  said cold must NOT (it's content). Kept to the unambiguous dismissal cores —
  *  a trailing "wait" is too weak to relax on. */
@@ -111,7 +111,7 @@ const MAX_BARGE_TRAILING_TOKENS = 6;
  *  landed while a barge-hold is ACTIVE — the user has demonstrably interrupted a
  *  reply, so precision can relax. It enables ONE extra lenient tier: a short
  *  utterance ENDING in a dismissal core is a dismiss even with leading garbage
- *  (STT prepends the dock's own TTS tail during the overlap → "all the kick
+ *  (STT prepends the bot's own TTS tail during the overlap → "all the kick
  *  stop"). Off by default so the cold-classification behaviour is unchanged. */
 export function classifyStopIntent(text: string, duringBarge = false): StopIntent {
   const raw = text.toLowerCase().replace(/[^a-z\s']/g, ' ').replace(/\s+/g, ' ').trim();
@@ -124,7 +124,7 @@ export function classifyStopIntent(text: string, duringBarge = false): StopInten
   }
   // Tier 1.5 — BARGE trailing-stop (relaxed, only mid-barge): a SHORT utterance
   // that ENDS in a dismissal core, even with leading garbage, is a dismiss. This
-  // catches the dock's own TTS tail prepended to a real "stop" during the overlap
+  // catches the bot's own TTS tail prepended to a real "stop" during the overlap
   // ("all the kick stop"). Negation still blocks ("...don't stop"). Off cold.
   if (duringBarge
       && raw.split(' ').length <= MAX_BARGE_TRAILING_TOKENS

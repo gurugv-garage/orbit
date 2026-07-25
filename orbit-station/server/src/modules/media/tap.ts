@@ -1,8 +1,8 @@
 /**
- * MediaTap — the seam for **processing** a dock's live stream (STT, vision,
+ * MediaTap — the seam for **processing** a bot's live stream (STT, vision,
  * recording, …). This is the whole reason the SFU runs server-side instead of
  * peer-to-peer: every producer's media passes through here, so a processor can
- * observe it without the dock or browsers knowing.
+ * observe it without the bot or browsers knowing.
  *
  * A tap receives the SFU's *inbound* RTP for one producer — the same packets the
  * SFU forwards to viewers — as `(streamId, kind, rtp)`. What you do with them is

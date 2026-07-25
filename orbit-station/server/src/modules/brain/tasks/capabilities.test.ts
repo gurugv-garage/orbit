@@ -1,7 +1,7 @@
 /**
  * Task capabilities — the station-side registry + broker that serve a task
- * process's `request` frames. Pure logic (no processes, no WS): a fake hasDockCap
- * gates per-dock; a fake sendToTask captures the reply.
+ * process's `request` frames. Pure logic (no processes, no WS): a fake hasBotCap
+ * gates per-bot; a fake sendToTask captures the reply.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,8 +26,8 @@ const httpCap: Capability = {
   handler: (_ctx, args) => `fetched ${args.url}`,
 };
 
-/** dock 'full' has camera+servo; dock 'mini' has neither. */
-const hasCap = (dock: string, cap: string) => dock === 'full' && (cap === 'camera' || cap === 'servo');
+/** bot 'full' has camera+servo; bot 'mini' has neither. */
+const hasCap = (bot: string, cap: string) => bot === 'full' && (cap === 'camera' || cap === 'servo');
 
 function registry() {
   return new CapabilityRegistry(hasCap).register(frameCap).register(moveCap).register(httpCap);
@@ -38,10 +38,10 @@ test('register refuses a duplicate op', () => {
   assert.throws(() => r.register(frameCap), /already registered/);
 });
 
-test('forDock filters by the dock\'s capabilities', () => {
+test('forBot filters by the bot\'s capabilities', () => {
   const r = registry();
-  assert.deepEqual(r.forDock('full').map((c) => c.op).sort(), ['frame', 'http_get', 'move']);
-  assert.deepEqual(r.forDock('mini').map((c) => c.op).sort(), ['http_get']); // only the unrequired one
+  assert.deepEqual(r.forBot('full').map((c) => c.op).sort(), ['frame', 'http_get', 'move']);
+  assert.deepEqual(r.forBot('mini').map((c) => c.op).sort(), ['http_get']); // only the unrequired one
 });
 
 test('advertiseFor lists only available caps, with describe + when', () => {
@@ -58,20 +58,20 @@ test('advertiseFor lists only available caps, with describe + when', () => {
 
 test('invoke runs a permitted capability and returns its result', async () => {
   const r = registry();
-  const out = await r.invoke({ dock: 'full', instanceId: 't-1' }, 'frame', {});
+  const out = await r.invoke({ bot: 'full', instanceId: 't-1' }, 'frame', {});
   assert.deepEqual(out, { ok: true, result: 'JPEGDATA' });
 });
 
 test('invoke refuses an unknown op', async () => {
   const r = registry();
-  const out = await r.invoke({ dock: 'full', instanceId: 't-1' }, 'nope', {});
+  const out = await r.invoke({ bot: 'full', instanceId: 't-1' }, 'nope', {});
   assert.equal(out.ok, false);
   assert.match((out as { error: string }).error, /unknown capability/);
 });
 
-test('invoke refuses a cap the dock lacks — as a TRANSIENT outage, not "absent"', async () => {
+test('invoke refuses a cap the bot lacks — as a TRANSIENT outage, not "absent"', async () => {
   const r = registry();
-  const out = await r.invoke({ dock: 'mini', instanceId: 't-1' }, 'move', { steps: [] });
+  const out = await r.invoke({ bot: 'mini', instanceId: 't-1' }, 'move', { steps: [] });
   assert.equal(out.ok, false);
   const err = (out as { error: string }).error;
   // must name the requirement + tell the author to retry, and must NOT phrase it as
@@ -85,26 +85,26 @@ test('invoke turns a handler throw into an error result (never throws)', async (
   const r = new CapabilityRegistry(() => true).register({
     op: 'boom', describe: 'x', when: 'y', handler: () => { throw new Error('kaboom'); },
   });
-  const out = await r.invoke({ dock: 'full', instanceId: 't-1' }, 'boom', {});
+  const out = await r.invoke({ bot: 'full', instanceId: 't-1' }, 'boom', {});
   assert.equal(out.ok, false);
   assert.match((out as { error: string }).error, /kaboom/);
 });
 
-test('invoke passes the task\'s dock/instance + args to the handler', async () => {
+test('invoke passes the task\'s bot/instance + args to the handler', async () => {
   let seen: unknown;
   const r = new CapabilityRegistry(() => true).register({
     op: 'echo', describe: 'x', when: 'y',
     handler: (ctx, args) => { seen = { ctx, args }; return 'ok'; },
   });
-  await r.invoke({ dock: 'full', instanceId: 't-9' }, 'echo', { a: 1 });
-  assert.deepEqual(seen, { ctx: { dock: 'full', instanceId: 't-9' }, args: { a: 1 } });
+  await r.invoke({ bot: 'full', instanceId: 't-9' }, 'echo', { a: 1 });
+  assert.deepEqual(seen, { ctx: { bot: 'full', instanceId: 't-9' }, args: { a: 1 } });
 });
 
 // ── broker ───────────────────────────────────────────────────────────────────
 
 test('broker dispatches a request and ships a response with the reqId', async () => {
-  const sent: Array<{ dock: string; id: string; kind: string; payload: Record<string, unknown> }> = [];
-  const broker = new CapabilityBroker(registry(), (dock, id, kind, payload) => sent.push({ dock, id, kind, payload }));
+  const sent: Array<{ bot: string; id: string; kind: string; payload: Record<string, unknown> }> = [];
+  const broker = new CapabilityBroker(registry(), (bot, id, kind, payload) => sent.push({ bot, id, kind, payload }));
   await broker.handle('full', 't-1', { reqId: 'r1', op: 'http_get', args: { url: 'x' } });
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.kind, 'response');

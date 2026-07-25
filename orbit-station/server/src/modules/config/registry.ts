@@ -6,7 +6,7 @@
  * than one component. Ownership/routing is NOT derived from the key; instead
  * each component announces the set of keys it's interested in (hardcoded in its
  * init), and the station pushes only those. `tags` is for UI grouping ONLY —
- * never routing. (A "dock" = the brain/app + the body/ESP32; a key can be
+ * never routing. (A "bot" = the brain/app + the body/ESP32; a key can be
  * tagged for both.)
  *
  * Each entry has a value type the UI renders an editor for, a Zod schema that
@@ -53,7 +53,7 @@ const moveJoint = z.object({
 });
 
 /**
- * One move step — IDENTICAL vocabulary to the dock `move` tool: a set of joints
+ * One move step — IDENTICAL vocabulary to the bot `move` tool: a set of joints
  * that move together (single `part`+`degrees`, or a `parts` array), plus an
  * optional travel duration and trailing pause. A pure `{wait_ms}` step pauses.
  */
@@ -74,7 +74,7 @@ const moveStep = z
 const faceGesturesSchema = z.record(z.string(), z.array(moveStep));
 
 /** The default gesture choreography — the ONLY copy (the app-side
- *  DockTools.defaultGesture() mirror died in the server-brain cutover).
+ *  BotTools.defaultGesture() mirror died in the server-brain cutover).
  *  Degrees, device-independent.
  *  NECK SIGN (verified on hardware): positive = head DOWN, negative = head UP.
  *  FOOT = base yaw (left/right). */
@@ -86,7 +86,7 @@ export const FACE_GESTURES_DEFAULT = {
     { part: 'neck', degrees: 38, duration_ms: 1100 }, { wait_ms: 300 },
   ],
   // Warm: a gentle up-bob (UP) + small body sway. Paced to read as acting
-  // while the dock TALKS (gestures now fire per story beat — Fix 5), not as
+  // while the bot TALKS (gestures now fire per story beat — Fix 5), not as
   // a standalone emote: slow sways, no sub-250ms reversals (which also make
   // the loudest servo noise — see the barge-in self-motion mute).
   happy: [
@@ -176,24 +176,24 @@ export const REGISTRY: ConfigEntry[] = [
   entry({
     key: 'brainModel', type: 'text', schema: z.string(), default: 'google/gemini-2.5-flash', tags: ['station'],
     label: 'Brain model',
-    description: 'pi-ai model for dock brain sessions as "provider/modelId" (e.g. "google/gemini-2.5-flash", "anthropic/claude-haiku-4-5", "openai-compatible/<model>@<baseUrl>" for a LAN Ollama). Applied on the next turn.',
+    description: 'pi-ai model for bot brain sessions as "provider/modelId" (e.g. "google/gemini-2.5-flash", "anthropic/claude-haiku-4-5", "openai-compatible/<model>@<baseUrl>" for a LAN Ollama). Applied on the next turn.',
   }),
   entry({
     key: 'conductor', type: 'json',
-    // Per-dock TUNINGS for the conductor (docs/decision-traces/conductor-v1-design.md):
-    // { "<dock>": { "faceFollow": { enabled, activateAfterMs, runForMs },   // a TASK
+    // Per-bot TUNINGS for the conductor (docs/decision-traces/conductor-v1-design.md):
+    // { "<bot>": { "faceFollow": { enabled, activateAfterMs, runForMs },   // a TASK
     //               "wakeUp": { enabled, phrase, prompt },                  // a BEHAVIOUR
     //               "moods": { enabled, activateAfterMs, bitMinMs, bitMaxMs, // a TASK (idle-moods)
     //                          speakMinGapMs, speakIdleMinMs, quietStartHour, quietEndHour,
     //                          attentionAfterMs, wBored, wCurious, wAttention, wSleepy, wFlavor } } }.
-    // Missing dock/name/knob → the conducted thing's coded defaults. Live-applied each ~1Hz
+    // Missing bot/name/knob → the conducted thing's coded defaults. Live-applied each ~1Hz
     // tick (edit in the Conductor tab). A TASK's tunings ride to the task as its params —
     // snapshot at task start (Stop→Run in the tab to apply an edit to a running task).
     schema: z.record(z.string(), z.record(z.string(), z.record(z.string(), z.unknown()))),
     default: {},
     tags: ['station'],
-    label: 'Conductor tunings (per dock)',
-    description: 'Per-dock enable/disable + knobs for the conducted behaviours (wakeUp) + tasks (faceFollow, moods). Applied live by the per-dock conductor.',
+    label: 'Conductor tunings (per bot)',
+    description: 'Per-bot enable/disable + knobs for the conducted behaviours (wakeUp) + tasks (faceFollow, moods). Applied live by the per-bot conductor.',
   }),
   entry({
     key: 'brainTaskModels', type: 'json',
@@ -202,23 +202,23 @@ export const REGISTRY: ConfigEntry[] = [
     default: ['google/gemini-2.5-flash', 'google/gemini-2.5-flash-lite'],
     tags: ['station'],
     label: 'Task models (allowed)',
-    description: 'The models a task author may pick from for a task\'s OWN reasoning (this.ask/this.agent/vision), trading speed vs accuracy. The author bakes its choice into the task\'s manifest.model; a task that does no LLM work needs none and falls back to the dock brain model. First entry is the safe default.',
+    description: 'The models a task author may pick from for a task\'s OWN reasoning (this.ask/this.agent/vision), trading speed vs accuracy. The author bakes its choice into the task\'s manifest.model; a task that does no LLM work needs none and falls back to the bot brain model. First entry is the safe default.',
   }),
   entry({
     key: 'brainPersona', type: 'text', schema: z.string(), default: '', tags: ['station'],
     label: 'Brain persona',
-    description: 'Optional extra persona text appended to the dock system prompt. Empty = the stock prompt.',
+    description: 'Optional extra persona text appended to the bot system prompt. Empty = the stock prompt.',
   }),
   entry({
     key: 'brainThinkingLevel', type: 'text', schema: z.enum(['off', 'minimal', 'low', 'medium', 'high']), default: 'off', tags: ['station'],
-    description: 'Extended reasoning budget for brain turns. Off = lowest latency (the dock default); higher levels stream thinking before answering.',
+    description: 'Extended reasoning budget for brain turns. Off = lowest latency (the bot default); higher levels stream thinking before answering.',
   }),
   entry({ key: 'brainTurnTimeoutMs', type: 'number', schema: z.number().int().min(5_000).max(300_000), default: 60_000, tags: ['station'] }),
   // ── tasks (docs/tasks.md) ──────────────────────────────────────────────
   entry({
     key: 'brainTaskMax', type: 'number', schema: z.number().int().min(0).max(10), default: 4, tags: ['station'],
-    label: 'Max tasks per dock',
-    description: 'Max concurrent task INSTANCES a dock may run. 0 disables ALL tasks — the task tools refuse AND the conductor stops starting its standing tasks (face-follow, idle-moods), fully quieting the dock. Note: the standing tasks occupy two instances; the default leaves two for brain-run tasks.',
+    label: 'Max tasks per bot',
+    description: 'Max concurrent task INSTANCES a bot may run. 0 disables ALL tasks — the task tools refuse AND the conductor stops starting its standing tasks (face-follow, idle-moods), fully quieting the bot. Note: the standing tasks occupy two instances; the default leaves two for brain-run tasks.',
   }),
   entry({
     key: 'brainTaskSettleMs', type: 'number', schema: z.number().int().min(0).max(10_000), default: 1500, tags: ['station'],
@@ -233,17 +233,17 @@ export const REGISTRY: ConfigEntry[] = [
   entry({
     key: 'brainSkills', type: 'boolean', schema: z.boolean(), default: true, tags: ['station'],
     label: 'Skills',
-    description: 'Load per-dock pi Skills from .data/brain/<dock>/skills/ (progressive disclosure: names+descriptions in the prompt, full body via the invoke_skill tool). Off = no skills loaded for any dock.',
+    description: 'Load per-bot pi Skills from .data/brain/<bot>/skills/ (progressive disclosure: names+descriptions in the prompt, full body via the invoke_skill tool). Off = no skills loaded for any bot.',
   }),
   entry({
     key: 'brainFileAccess', type: 'boolean', schema: z.boolean(), default: false, tags: ['station'],
     label: 'Code access (DANGER)',
-    description: 'Give the brain FULL pi coding tools — read/write/edit any file + run shell commands on the station host, INCLUDING its own source. read_file is direct (ask it about its code); every write/edit/run requires user confirmation on the dock UI. Off by default; turning this on lets an LLM modify the running robot.',
+    description: 'Give the brain FULL pi coding tools — read/write/edit any file + run shell commands on the station host, INCLUDING its own source. read_file is direct (ask it about its code); every write/edit/run requires user confirmation on the bot UI. Off by default; turning this on lets an LLM modify the running robot.',
   }),
   entry({
     key: 'brainFileAutoApprove', type: 'boolean', schema: z.boolean(), default: false, tags: ['station'],
     label: 'Auto-approve code mutations (EXTREME DANGER)',
-    description: 'Skip the dock confirmation popup for write/edit/run_command — the brain runs every mutating command immediately, no human tap. Only meaningful when Code access is on. Off by default; turning this on lets an LLM change and run code on the host with NO approval gate.',
+    description: 'Skip the bot confirmation popup for write/edit/run_command — the brain runs every mutating command immediately, no human tap. Only meaningful when Code access is on. Off by default; turning this on lets an LLM change and run code on the host with NO approval gate.',
   }),
   entry({
     key: 'brainResearchScript', type: 'text', schema: z.string(), default: '', tags: ['station'],
@@ -258,12 +258,12 @@ export const REGISTRY: ConfigEntry[] = [
   entry({
     key: 'brainThinkingMerge', type: 'boolean', schema: z.boolean(), default: true, tags: ['station'],
     label: 'Merge speech into thinking',
-    description: 'Speech heard while the dock is THINKING (nothing spoken yet) cancels the in-flight call and re-asks with the addition folded in — corrections apply immediately and a repeated question gets ONE answer (Addendum 10, busy-queue RCA). Capped at 2 merges per turn; overflow queues. Off = queue everything (pre-merge behavior).',
+    description: 'Speech heard while the bot is THINKING (nothing spoken yet) cancels the in-flight call and re-asks with the addition folded in — corrections apply immediately and a repeated question gets ONE answer (Addendum 10, busy-queue RCA). Capped at 2 merges per turn; overflow queues. Off = queue everything (pre-merge behavior).',
   }),
   entry({
     key: 'brainVoiceStop', type: 'boolean', schema: z.boolean(), default: true, tags: ['station'],
     label: 'Voice stop',
-    description: 'A bare "stop" / "never mind" / "wait" spoken while the dock is replying or moving aborts the turn (the spoken tap-interrupt — WI-2, busy-queue RCA). Deliberately narrow: content sentences containing stop words still queue and get answered. Off = stop words queue like any other speech.',
+    description: 'A bare "stop" / "never mind" / "wait" spoken while the bot is replying or moving aborts the turn (the spoken tap-interrupt — WI-2, busy-queue RCA). Deliberately narrow: content sentences containing stop words still queue and get answered. Off = stop words queue like any other speech.',
   }),
   entry({
     key: 'brainAlwaysPaid', type: 'boolean', schema: z.boolean(), default: false, tags: ['station'],
@@ -272,21 +272,21 @@ export const REGISTRY: ConfigEntry[] = [
   }),
   entry({
     key: 'brainGrants', type: 'json', schema: z.record(z.string(), z.record(z.string(), z.array(z.string()))), default: {}, tags: ['station'],
-    label: 'Cross-dock grants',
-    description: 'Which OTHER docks each dock\'s brain may act on, by capability: { "<dock>": { "<targetDock>": ["nav", …] } }. Tool exposure is gated by this; default none.',
+    label: 'Cross-bot grants',
+    description: 'Which OTHER bots each bot\'s brain may act on, by capability: { "<bot>": { "<targetBot>": ["nav", …] } }. Tool exposure is gated by this; default none.',
   }),
   entry({
     key: 'faceGestures', type: 'json', schema: faceGesturesSchema, default: FACE_GESTURES_DEFAULT, tags: ['brain'],
     label: 'Face gestures',
-    description: 'Body choreography the dock performs when set_face sets an expression. Each gesture is a list of move steps (degrees).',
+    description: 'Body choreography the bot performs when set_face sets an expression. Each gesture is a list of move steps (degrees).',
   }),
   entry({
     key: 'faceStyle', type: 'text',
-    // Keep in sync with FACE_STYLES (modules/brain/schemas.ts) + the dock's FaceRegistry.
+    // Keep in sync with FACE_STYLES (modules/brain/schemas.ts) + the bot's FaceRegistry.
     schema: z.enum(['aurora', 'puppy', 'vader', 'robot', 'ghost', 'owl', 'dragon']),
     default: 'aurora', tags: ['brain'],
     label: 'Face style',
-    description: 'Which dock face appearance + voice to show (aurora/puppy/vader/robot/ghost/owl/dragon). The brain can also switch it live with set_face_style; that live choice wins until the app restarts.',
+    description: 'Which bot face appearance + voice to show (aurora/puppy/vader/robot/ghost/owl/dragon). The brain can also switch it live with set_face_style; that live choice wins until the app restarts.',
   }),
 ];
 

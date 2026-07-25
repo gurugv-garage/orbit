@@ -1,5 +1,5 @@
 /**
- * RpcBroker — awaited tool calls to a dock component over the bus.
+ * RpcBroker — awaited tool calls to a bot component over the bus.
  *
  * The brain's phone-surface tools (set_face today) execute remotely: the
  * broker publishes a directed `tool-call` on the `agent` topic and resolves
@@ -12,24 +12,24 @@
  *     continues, the model narrates.
  *   - at-most-once: unique reqIds, no retries ever (a missed nod is fine, a
  *     doubled servo move is not). Late results are logged and dropped.
- *   - peer-left: all in-flight calls for that dock resolve as errors.
+ *   - peer-left: all in-flight calls for that bot resolve as errors.
  */
 
 import { randomUUID } from 'node:crypto';
 import type { Bus } from '../../core/bus.js';
-import type { Directory } from '../docks/directory.js';
+import type { Directory } from '../bots/directory.js';
 
 export interface RpcResult {
   content: string;
   isError: boolean;
   /** Optional base64 image a device tool returned (the `face_shot` test hook —
-   *  the dock has no adb, so a screenshot is the only way to SEE the face; see
+   *  the bot has no adb, so a screenshot is the only way to SEE the face; see
    *  docs/testing/face-harness.md). Ignored by every normal tool path. */
   imageBase64?: string;
 }
 
 interface Pending {
-  dock: string;
+  bot: string;
   resolve: (r: RpcResult) => void;
   timer: NodeJS.Timeout;
 }
@@ -63,11 +63,11 @@ export class RpcBroker {
   }
 
   /**
-   * Call a tool on the component of `dock` serving `cap`. Resolves with the
+   * Call a tool on the component of `bot` serving `cap`. Resolves with the
    * device's ack (or an error result) — never rejects, never hangs.
    */
   call(opts: {
-    dock: string;
+    bot: string;
     cap: string;
     turnId: string;
     toolCallId: string;
@@ -75,11 +75,11 @@ export class RpcBroker {
     args: unknown;
     timeoutMs?: number;
   }): Promise<RpcResult> {
-    const target = this.#directory.resolveCap(opts.dock, opts.cap);
+    const target = this.#directory.resolveCap(opts.bot, opts.cap);
     const component = target?.component;
     if (!component) {
       return Promise.resolve({
-        content: `(no online component of ${opts.dock} serves '${opts.cap}')`,
+        content: `(no online component of ${opts.bot} serves '${opts.cap}')`,
         isError: true,
       });
     }
@@ -89,9 +89,9 @@ export class RpcBroker {
       // NOT unref'd: an in-flight call should keep the loop alive until it
       // settles — it's bounded by timeoutMs either way.
       const timer = setTimeout(() => {
-        this.#settle(reqId, { content: '(no response from dock)', isError: true });
+        this.#settle(reqId, { content: '(no response from bot)', isError: true });
       }, timeoutMs);
-      this.#pending.set(reqId, { dock: opts.dock, resolve, timer });
+      this.#pending.set(reqId, { bot: opts.bot, resolve, timer });
       this.#bus.publish({
         topic: 'agent',
         kind: 'tool-call',
@@ -100,22 +100,22 @@ export class RpcBroker {
           name: opts.name, args: opts.args, timeoutMs,
         },
         source: 'station',
-        toAddr: { dock: opts.dock, component },
+        toAddr: { bot: opts.bot, component },
       });
     });
   }
 
-  /** Peer-left / turn-abort: settle every in-flight call for a dock as an error. */
-  rejectAllForDock(dock: string, reason: string): void {
+  /** Peer-left / turn-abort: settle every in-flight call for a bot as an error. */
+  rejectAllForBot(bot: string, reason: string): void {
     for (const [reqId, p] of [...this.#pending]) {
-      if (p.dock === dock) this.#settle(reqId, { content: `(${reason})`, isError: true });
+      if (p.bot === bot) this.#settle(reqId, { content: `(${reason})`, isError: true });
     }
   }
 
   /** in-flight count (tests + console). */
-  inflight(dock?: string): number {
-    if (dock == null) return this.#pending.size;
-    return [...this.#pending.values()].filter((p) => p.dock === dock).length;
+  inflight(bot?: string): number {
+    if (bot == null) return this.#pending.size;
+    return [...this.#pending.values()].filter((p) => p.bot === bot).length;
   }
 
   #settle(reqId: string, result: RpcResult): void {

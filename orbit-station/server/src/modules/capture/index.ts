@@ -1,18 +1,18 @@
 /**
  * capture — the CAPTURE-JUDGING harness (docs/findings/recall-reliability.md).
  *
- * Records a chosen dock's live WebRTC A/V (video → .webm, audio → .wav) for a
+ * Records a chosen bot's live WebRTC A/V (video → .webm, audio → .wav) for a
  * window, captures every perception snapshot produced during it, and writes a
  * self-contained `session.json` artifact. The web "Capture" console plays the A/V
  * back with the snapshot timeline synced to the playhead, so a human (LLM-assisted)
  * can judge: did STT + the vision snapshots match reality, moment by moment?
  *
- * RECORDING MODE: while a dock is being recorded, the dock should NOT respond (we
- * want clean ambient perception, not the dock reacting). The capture module flips a
- * per-dock `recording` flag the brain checks before running a turn, and pushes a
+ * RECORDING MODE: while a bot is being recorded, the bot should NOT respond (we
+ * want clean ambient perception, not the bot reacting). The capture module flips a
+ * per-bot `recording` flag the brain checks before running a turn, and pushes a
  * `recording` frame to the phone so its UI reflects the mode.
  *
- *   POST /api/capture/start   { dock }            → begins a session, returns { id }
+ *   POST /api/capture/start   { bot }            → begins a session, returns { id }
  *   POST /api/capture/stop    { id }              → ends it, finalizes the artifact
  *   GET  /api/capture                              → list sessions (newest first)
  *   GET  /api/capture/:id                          → one session's manifest (+snapshots)
@@ -28,7 +28,7 @@ import { randomUUID } from 'node:crypto';
 import type { Bus } from '../../core/bus.js';
 import { json } from '../../core/http.js';
 import type { StationModule, RouteContext } from '../../core/module.js';
-import type { Directory } from '../docks/directory.js';
+import type { Directory } from '../bots/directory.js';
 import type { PerceptionProcessingHub } from '../perception/perception-processing-hub.js';
 import { getSnapshotsApi } from '../perception/index.js';
 import { isoIst } from '../perception/snapshots.js';
@@ -46,7 +46,7 @@ export interface CaptureWiring {
 
 interface LiveSession {
   id: string;
-  dock: string;
+  bot: string;
   streamId: string;
   startedAtEpoch: number;
   video: VideoRecordHandle;
@@ -55,7 +55,7 @@ interface LiveSession {
 
 interface Manifest {
   id: string;
-  dock: string;
+  bot: string;
   startedAt: string;        // IST
   startedAtEpoch: number;
   endedAt: string;          // IST
@@ -78,22 +78,22 @@ interface ResultRun {
   snapshots: unknown[];     // SnapshotRecord[] produced by this run
 }
 
-/** Per-dock recording flag, read by the brain to SUPPRESS turns while recording. */
+/** Per-bot recording flag, read by the brain to SUPPRESS turns while recording. */
 const recording = new Set<string>();
-/** True if `dock` is currently being recorded (the brain should not respond). */
-export function isRecording(dock: string): boolean { return recording.has(dock); }
+/** True if `bot` is currently being recorded (the brain should not respond). */
+export function isRecording(bot: string): boolean { return recording.has(bot); }
 
 export function captureModule(w: CaptureWiring): StationModule {
   const live = new Map<string, LiveSession>();
   let bus: Bus;
   const sessionDir = (id: string) => join(w.dir, id);
 
-  const pushRecordingMode = (dock: string, on: boolean) => {
-    // Tell the dock's phone it's in recording mode (UI reflects it; the brain also
+  const pushRecordingMode = (bot: string, on: boolean) => {
+    // Tell the bot's phone it's in recording mode (UI reflects it; the brain also
     // gates turns via isRecording()). Directed to the voice component.
     bus.publish({
       topic: 'agent', kind: 'recording', payload: { recording: on },
-      source: 'station', toAddr: { dock, component: 'phone' },
+      source: 'station', toAddr: { bot, component: 'phone' },
     });
   };
 
@@ -103,7 +103,7 @@ export function captureModule(w: CaptureWiring): StationModule {
     // + REST. Declare 'agent' so the module contract is satisfied without expanding
     // the Topic union for a module that owns no topic of its own.
     topic: 'agent',
-    description: 'capture-judging harness: record a dock\'s A/V + snapshots for replay',
+    description: 'capture-judging harness: record a bot\'s A/V + snapshots for replay',
 
     init(b: Bus) { bus = b; },
 
@@ -115,21 +115,21 @@ export function captureModule(w: CaptureWiring): StationModule {
         return JSON.parse(Buffer.concat(chunks).toString() || '{}') as T;
       };
 
-      // POST /start { dock } → begin a recording session.
+      // POST /start { bot } → begin a recording session.
       if (req.method === 'POST' && subPath === '/start') {
-        const { dock } = await readBody<{ dock?: string }>();
-        if (!dock) { json(res, 400, { error: 'dock required' }); return true; }
-        const cam = w.directory.resolveCap(dock, 'camera');
-        if (!cam) { json(res, 409, { error: `dock "${dock}" has no online camera peer` }); return true; }
+        const { bot } = await readBody<{ bot?: string }>();
+        if (!bot) { json(res, 400, { error: 'bot required' }); return true; }
+        const cam = w.directory.resolveCap(bot, 'camera');
+        if (!cam) { json(res, 409, { error: `bot "${bot}" has no online camera peer` }); return true; }
         const id = `cap-${Date.now()}-${randomUUID().slice(0, 6)}`;
         await mkdir(sessionDir(id), { recursive: true });
         const hub = w.getHub();
         const video = startVideoRecording(hub, cam.id, join(sessionDir(id), 'video.webm'));
         const audio = startAudioRecording(hub, cam.id, join(sessionDir(id), 'audio.wav'));
-        live.set(id, { id, dock, streamId: cam.id, startedAtEpoch: Date.now(), video, audio });
-        recording.add(dock);
-        pushRecordingMode(dock, true);
-        json(res, 200, { id, dock, recording: true });
+        live.set(id, { id, bot, streamId: cam.id, startedAtEpoch: Date.now(), video, audio });
+        recording.add(bot);
+        pushRecordingMode(bot, true);
+        json(res, 200, { id, bot, recording: true });
         return true;
       }
 
@@ -139,8 +139,8 @@ export function captureModule(w: CaptureWiring): StationModule {
         const s = id ? live.get(id) : undefined;
         if (!s) { json(res, 404, { error: 'no such live session' }); return true; }
         live.delete(s.id);
-        recording.delete(s.dock);
-        pushRecordingMode(s.dock, false);
+        recording.delete(s.bot);
+        pushRecordingMode(s.bot, false);
         const endedAtEpoch = Date.now();
         // media actually started a beat after start(); use the recorder's start if known.
         const startedAtEpoch = s.video.startedAt() || s.audio.startedAt() || s.startedAtEpoch;
@@ -148,9 +148,9 @@ export function captureModule(w: CaptureWiring): StationModule {
         // Snapshots produced during the window (overlapping [start, end]).
         const fromIso = isoIst(new Date(startedAtEpoch));
         const toIso = isoIst(new Date(endedAtEpoch));
-        const snapshots = getSnapshotsApi()?.inWindow(fromIso, toIso, s.dock) ?? [];
+        const snapshots = getSnapshotsApi()?.inWindow(fromIso, toIso, s.bot) ?? [];
         const manifest: Manifest = {
-          id: s.id, dock: s.dock,
+          id: s.id, bot: s.bot,
           startedAt: fromIso, startedAtEpoch, endedAt: toIso, endedAtEpoch,
           durationMs: endedAtEpoch - startedAtEpoch,
           video: 'video.webm', audio: 'audio.wav',
@@ -170,10 +170,10 @@ export function captureModule(w: CaptureWiring): StationModule {
         const sessions: unknown[] = [];
         for (const id of entries) {
           const man = await readManifest(w.dir, id);
-          if (man) sessions.push({ id: man.id, dock: man.dock, startedAt: man.startedAt, durationMs: man.durationMs, runs: (man.runs ?? []).length, snapshots: (man.runs?.[0]?.snapshots ?? []).length });
+          if (man) sessions.push({ id: man.id, bot: man.bot, startedAt: man.startedAt, durationMs: man.durationMs, runs: (man.runs ?? []).length, snapshots: (man.runs?.[0]?.snapshots ?? []).length });
         }
         sessions.sort((a, b) => String((b as { startedAt: string }).startedAt).localeCompare(String((a as { startedAt: string }).startedAt)));
-        const liveList = [...live.values()].map((s) => ({ id: s.id, dock: s.dock, live: true, startedAtEpoch: s.startedAtEpoch }));
+        const liveList = [...live.values()].map((s) => ({ id: s.id, bot: s.bot, live: true, startedAtEpoch: s.startedAtEpoch }));
         json(res, 200, { live: liveList, sessions });
         return true;
       }
@@ -218,7 +218,7 @@ export function captureModule(w: CaptureWiring): StationModule {
           }
           const run = await reprocessStt({
             audioPath: join(sessionDir(m[1]!), man.audio),
-            dockId: man.dock, streamId: m[1]!, startedAtEpoch: man.startedAtEpoch,
+            botId: man.bot, streamId: m[1]!, startedAtEpoch: man.startedAtEpoch,
             model: body.model, prompt: body.prompt, label, job: body.job, enrichContext,
           });
           // replace a same-label run if re-run, else append.
@@ -239,9 +239,9 @@ export function captureModule(w: CaptureWiring): StationModule {
         const src = (man.runs ?? []).find((r) => r.label === body.sourceRun);
         if (!src) { json(res, 404, { error: `no run "${body.sourceRun}"` }); return true; }
         const mode = body.mode === 'scored' ? 'scored' : 'drop';
-        const segs = (src.snapshots as Array<{ source?: { kind?: string; id?: string }; interval?: { from: string; to: string }; payload?: { text?: string }; dockId?: string }>)
+        const segs = (src.snapshots as Array<{ source?: { kind?: string; id?: string }; interval?: { from: string; to: string }; payload?: { text?: string }; botId?: string }>)
           .filter((s) => s.source?.kind === 'speech' && s.payload?.text)
-          .map((s) => ({ from: s.interval!.from, to: s.interval!.to, text: s.payload!.text!, dockId: s.dockId, streamId: s.source?.id }));
+          .map((s) => ({ from: s.interval!.from, to: s.interval!.to, text: s.payload!.text!, botId: s.botId, streamId: s.source?.id }));
         try {
           const run = await cleanRun({ sourceLabel: src.label, segments: segs, mode });
           if (run.error) { json(res, 502, { error: run.error }); return true; }

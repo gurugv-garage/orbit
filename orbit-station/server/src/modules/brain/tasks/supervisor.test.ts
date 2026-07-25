@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TaskSupervisor, type InstanceInfo, type SignalKind } from './supervisor.js';
 
-const DOCK = 'res-bot';
+const BOT = 'res-bot';
 
 interface Rig {
   sup: TaskSupervisor;
@@ -37,8 +37,8 @@ function rig(): Rig {
   const sup = new TaskSupervisor({
     root: mkdtempSync(join(tmpdir(), 'res-')),
     stationWsUrl: 'ws://test/ws',
-    onSignal: (_dock, info, kind, ev) => signals.push({ kind, text: ev.text, instanceId: info.instanceId }),
-    sendToTask: (_dock, instanceId, kind, payload) => {
+    onSignal: (_bot, info, kind, ev) => signals.push({ kind, text: ev.text, instanceId: info.instanceId }),
+    sendToTask: (_bot, instanceId, kind, payload) => {
       if (kind === 'init') initSent.push({ instanceId, payload });
       if (kind === 'input') inputSent.push({ instanceId, answer: payload.answer });
     },
@@ -48,14 +48,14 @@ function rig(): Rig {
     },
   });
   // the process "attaches" → supervisor sends init (we short-circuit the WS).
-  const attach = (instanceId: string) => sup.onFrame(DOCK, { instanceId, kind: 'attach', payload: { instanceId } });
+  const attach = (instanceId: string) => sup.onFrame(BOT, { instanceId, kind: 'attach', payload: { instanceId } });
   return { sup, signals, initSent, inputSent, kills, spawns, attach };
 }
 
 const start = (sup: TaskSupervisor, params: Record<string, unknown> = {}) =>
-  sup.start({ dock: DOCK, name: 'remind-after', filePath: '/fake/task.ts', params, parentSessionId: 'sess-1' });
+  sup.start({ bot: BOT, name: 'remind-after', filePath: '/fake/task.ts', params, parentSessionId: 'sess-1' });
 const frame = (sup: TaskSupervisor, instanceId: string, kind: string, payload: Record<string, unknown> = {}) =>
-  sup.onFrame(DOCK, { instanceId, kind, payload: { instanceId, ...payload } });
+  sup.onFrame(BOT, { instanceId, kind, payload: { instanceId, ...payload } });
 const st = (sup: TaskSupervisor, id: string): InstanceInfo['state'] | undefined => sup.get(id)?.state;
 
 // ── terminal is sticky ───────────────────────────────────────────────────────
@@ -149,18 +149,18 @@ test('lifecycle ops on an unknown instanceId return false, never throw', () => {
 
 // ── tenancy + malformed input ────────────────────────────────────────────────
 
-test('a frame for the wrong dock is dropped', () => {
+test('a frame for the wrong bot is dropped', () => {
   const { sup, signals } = rig();
   const id = start(sup);
-  sup.onFrame('OTHER-dock', { instanceId: id, kind: 'finish', payload: { instanceId: id } });
-  assert.notEqual(st(sup, id), 'done', 'cross-dock frame ignored');
+  sup.onFrame('OTHER-bot', { instanceId: id, kind: 'finish', payload: { instanceId: id } });
+  assert.notEqual(st(sup, id), 'done', 'cross-bot frame ignored');
   assert.equal(signals.length, 0);
 });
 
 test('a frame for an unknown instance is dropped silently', () => {
   const { sup, signals } = rig();
   start(sup);
-  sup.onFrame(DOCK, { instanceId: 't-ghost', kind: 'finish', payload: { instanceId: 't-ghost' } });
+  sup.onFrame(BOT, { instanceId: 't-ghost', kind: 'finish', payload: { instanceId: 't-ghost' } });
   assert.equal(signals.length, 0);
 });
 
@@ -198,7 +198,7 @@ test('stopForParent stops running tasks but leaves a finished one untouched', ()
   const running = start(sup);
   const finished = start(sup);
   frame(sup, finished, 'finish');
-  const stopped = sup.stopForParent(DOCK, 'sess-1');
+  const stopped = sup.stopForParent(BOT, 'sess-1');
   assert.deepEqual(stopped, [running], 'only the running one was stopped');
   assert.equal(st(sup, running), 'stopped');
   assert.equal(st(sup, finished), 'done', 'finished task NOT relabelled');
@@ -207,39 +207,39 @@ test('stopForParent stops running tasks but leaves a finished one untouched', ()
 test('stopForParent is scoped to the parent session', () => {
   const { sup } = rig();
   const a = start(sup);
-  const b = sup.start({ dock: DOCK, name: 'x', filePath: '/f', params: {}, parentSessionId: 'sess-OTHER' });
-  sup.stopForParent(DOCK, 'sess-1');
+  const b = sup.start({ bot: BOT, name: 'x', filePath: '/f', params: {}, parentSessionId: 'sess-OTHER' });
+  sup.stopForParent(BOT, 'sess-1');
   assert.equal(st(sup, a), 'stopped');
   assert.equal(st(sup, b), 'running', 'other session untouched');
 });
 
-test('stopAllForDock stops running tasks but EXEMPTS bgTask (a reminder survives phone-offline)', () => {
+test('stopAllForBot stops running tasks but EXEMPTS bgTask (a reminder survives phone-offline)', () => {
   const { sup } = rig();
-  const body = sup.start({ dock: DOCK, name: 'idle-moods', filePath: '/f', params: {}, parentSessionId: 'sess-1' });
-  const reminder = sup.start({ dock: DOCK, name: 'remind-after', filePath: '/f', params: {}, parentSessionId: 'sess-1', bgTask: true });
-  const stopped = sup.stopAllForDock(DOCK);
+  const body = sup.start({ bot: BOT, name: 'idle-moods', filePath: '/f', params: {}, parentSessionId: 'sess-1' });
+  const reminder = sup.start({ bot: BOT, name: 'remind-after', filePath: '/f', params: {}, parentSessionId: 'sess-1', bgTask: true });
+  const stopped = sup.stopAllForBot(BOT);
   assert.deepEqual(stopped, [body], 'only the non-bgTask body task stopped');
   assert.equal(st(sup, body), 'stopped');
   assert.equal(st(sup, reminder), 'running', 'bgTask reminder still running after the stand-down');
 });
 
-test('stopAllForDock({includeBg:true}) stops bgTask tasks too', () => {
+test('stopAllForBot({includeBg:true}) stops bgTask tasks too', () => {
   const { sup } = rig();
-  const reminder = sup.start({ dock: DOCK, name: 'remind-after', filePath: '/f', params: {}, parentSessionId: 'sess-1', bgTask: true });
-  sup.stopAllForDock(DOCK, { includeBg: true });
+  const reminder = sup.start({ bot: BOT, name: 'remind-after', filePath: '/f', params: {}, parentSessionId: 'sess-1', bgTask: true });
+  sup.stopAllForBot(BOT, { includeBg: true });
   assert.equal(st(sup, reminder), 'stopped', 'bgTask stopped when explicitly included');
 });
 
-test('stopAllForDock is scoped to the dock + leaves terminal tasks alone', () => {
+test('stopAllForBot is scoped to the bot + leaves terminal tasks alone', () => {
   const { sup } = rig();
   const here = start(sup);
   const finished = start(sup);
   frame(sup, finished, 'finish');
-  const other = sup.start({ dock: 'other-dock', name: 'x', filePath: '/f', params: {}, parentSessionId: 'sess-1' });
-  sup.stopAllForDock(DOCK);
+  const other = sup.start({ bot: 'other-bot', name: 'x', filePath: '/f', params: {}, parentSessionId: 'sess-1' });
+  sup.stopAllForBot(BOT);
   assert.equal(st(sup, here), 'stopped');
   assert.equal(st(sup, finished), 'done', 'finished task NOT relabelled');
-  assert.equal(st(sup, other), 'running', 'other dock untouched');
+  assert.equal(st(sup, other), 'running', 'other bot untouched');
 });
 
 // ── counts ───────────────────────────────────────────────────────────────────
@@ -249,10 +249,10 @@ test('countRunning reflects running+stuck only; terminal drops out', () => {
   const a = start(sup);
   const b = start(sup);
   const c = start(sup);
-  assert.equal(sup.countRunning(DOCK), 3);
+  assert.equal(sup.countRunning(BOT), 3);
   frame(sup, a, 'finish');
   frame(sup, b, 'ask', { prompt: '?' });   // stuck still counts as running-ish
-  assert.equal(sup.countRunning(DOCK), 2, 'done dropped; stuck retained');
+  assert.equal(sup.countRunning(BOT), 2, 'done dropped; stuck retained');
   sup.stop(c);
-  assert.equal(sup.countRunning(DOCK), 1);
+  assert.equal(sup.countRunning(BOT), 1);
 });

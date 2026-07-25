@@ -1,7 +1,7 @@
 /**
  * onSettled — the WI-1 settle hook the busy-queue drain hangs off
  * (docs/findings/2026-07-13-busy-queue-black-hole.md Addendum 3). The contract
- * under test: the hook fires exactly when the dock's speech lane goes QUIET —
+ * under test: the hook fires exactly when the bot's speech lane goes QUIET —
  * after the TTS tail drains (spoken turns, any trigger kind), or at completion
  * of a turn that never spoke (which must also un-wedge 'thinking') — and NEVER
  * under a cancelled turn or while a newer turn is in flight.
@@ -18,17 +18,17 @@ import {
 } from '@earendil-works/pi-ai';
 import { Bus, type BusMessage } from '../../core/bus.js';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
-import { Directory } from '../docks/directory.js';
+import { Directory } from '../bots/directory.js';
 import { MotionExecutor } from '../bodylink/motion.js';
 import { RpcBroker } from './rpc.js';
 import { SessionStore } from './store.js';
-import { DockBrainSession, type SessionDeps } from './session.js';
+import { BotBrainSession, type SessionDeps } from './session.js';
 
-const DOCK = 'settle-bot';
+const BOT = 'settle-bot';
 
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-hw-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-hw-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -96,7 +96,7 @@ function makeSession(scripts: Script[], config: Record<string, unknown> = {}) {
       return stream;
     }) as never,
   };
-  return { session: new DockBrainSession(DOCK, deps), settles, frames };
+  return { session: new BotBrainSession(BOT, deps), settles, frames };
 }
 
 const nextTick = () => new Promise<void>((r) => setImmediate(() => setImmediate(r)));

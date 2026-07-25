@@ -13,7 +13,7 @@ import type { TaskParam } from '../../../tasks/_harness/index.js';
 import { describeInstance, type TaskSupervisor } from './supervisor.js';
 
 export interface TaskToolDeps {
-  dock: string;
+  bot: string;
   supervisor: TaskSupervisor;
   /** SHIPPED definitions (src tree, read-only). */
   tasksRoot: string;
@@ -23,8 +23,8 @@ export interface TaskToolDeps {
   parentSessionId: () => string | undefined;
   /** effective config (brainTaskMax). */
   config: (key: string) => unknown;
-  /** this dock's station-capability advertisement for the authoring prompt
-   *  (CapabilityRegistry.advertiseFor); '' when the dock has no extra capabilities. */
+  /** this bot's station-capability advertisement for the authoring prompt
+   *  (CapabilityRegistry.advertiseFor); '' when the bot has no extra capabilities. */
   capabilityAd?: string;
   /** gallery pre-check (used by visual_search): is this person enrolled? + who IS enrolled. */
   knowsPerson?: (name: string) => boolean;
@@ -50,7 +50,7 @@ function authoringFixHints(diag: string): string {
     hints.push(`FIX: "${m?.[1]}" is undefined — if it's a module, add it to \`imports\`; if it's a `
       + `typo for a Task method, the available ones are this.status / this.notifyAgent / `
       + `this.askAgentInput / this.finish / this.errored / this.sleep / this.sleepUntil / `
-      + `this.checkpoint / this.frame / this.move (camera/body only if this dock has them).`);
+      + `this.checkpoint / this.frame / this.move (camera/body only if this bot has them).`);
   }
   if (/Property '(\w+)' does not exist on type 'Task'|does not exist on type/i.test(diag)) {
     hints.push('FIX: you called a method that does not exist on the Task base. Use only: this.status, '
@@ -87,7 +87,7 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
   ];
 
   // The models a task author may pick for a task's own reasoning (config
-  // brainTaskModels). Falls back to just the dock brain model if unset/empty.
+  // brainTaskModels). Falls back to just the bot brain model if unset/empty.
   const allowedTaskModels = (): string[] => {
     const v = d.config('brainTaskModels');
     const list = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x) : [];
@@ -97,11 +97,11 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
   };
 
   const list = tool('list_tasks',
-    'List available background TASK definitions you can run, AND this dock\'s currently running task instances (id, definition, state). Browse this before writing a new task — reuse an existing one when it fits.',
+    'List available background TASK definitions you can run, AND this bot\'s currently running task instances (id, definition, state). Browse this before writing a new task — reuse an existing one when it fits.',
     { type: 'object', properties: {} },
     async () => {
       const defs = await loadAllTaskDefs(roots);
-      const instances = d.supervisor.list(d.dock);
+      const instances = d.supervisor.list(d.bot);
       const defLines = defs.length
         // surface the source PATH so you can read_file/edit_file a task's code when
         // the user asks how it works (or wants it changed) — otherwise you'd have no
@@ -112,11 +112,11 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
       const instLines = instances.length
         ? instances.map((i) => `- ${i.instanceId} [${i.name}] ${i.state.toUpperCase()}${i.lastSignal ? ` — ${i.lastSignal}` : ''}`).join('\n')
         : '(no tasks running)';
-      return txt(`DEFINITIONS (reusable):\n${defLines}\n\nRUNNING INSTANCES (this dock):\n${instLines}`);
+      return txt(`DEFINITIONS (reusable):\n${defLines}\n\nRUNNING INSTANCES (this bot):\n${instLines}`);
     });
 
   const run = tool('run_task',
-    'Start (instantiate) an existing task definition as a background process on this dock. Provide values for the definition\'s params; if you don\'t have a required value, ASK the user first rather than guessing. Returns the new instanceId.',
+    'Start (instantiate) an existing task definition as a background process on this bot. Provide values for the definition\'s params; if you don\'t have a required value, ASK the user first rather than guessing. Returns the new instanceId.',
     {
       type: 'object',
       properties: {
@@ -131,13 +131,13 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
       const parent = d.parentSessionId();
       if (!parent) throw new Error('no open session to run a task under');
       const max = num(d.config('brainTaskMax'), 3);
-      if (d.supervisor.countRunning(d.dock) >= max) {
+      if (d.supervisor.countRunning(d.bot) >= max) {
         throw new Error(`too many tasks already running (max ${max}); stop one first`);
       }
       const def = await findTaskDef(roots, name); // throws if unknown
       const v = validateParams(def.manifest, args?.params ?? {});
       if (!v.ok) throw new Error(`bad params for "${name}": ${v.errors.join('; ')}`);
-      const instanceId = d.supervisor.start({ dock: d.dock, name, filePath: def.filePath, params: v.values, parentSessionId: parent, model: def.manifest.model, bgTask: def.manifest.bgTask });
+      const instanceId = d.supervisor.start({ bot: d.bot, name, filePath: def.filePath, params: v.values, parentSessionId: parent, model: def.manifest.model, bgTask: def.manifest.bgTask });
       return txt(`started task ${instanceId} (${name}). Watch it with list_tasks / get_task_status.`);
     });
 
@@ -194,7 +194,7 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
         },
         body: { type: 'string', description: 'the JavaScript body of `async run() { … }` — the actual task logic, using `this`' },
         status: { type: 'string', description: 'a JS expression for getStatus() (e.g. `` `waiting ${this.params.delay}` ``); optional' },
-        model: { type: 'string', description: `OPTIONAL — the model this task's OWN reasoning (this.ask/this.agent/vision) runs on. ONLY set it if the task actually calls an LLM; omit entirely for a plain reminder/timer/watcher with no this.ask. Pick from this dock's allowed task models (${allowedTaskModels().join(', ')}) trading SPEED (a tight camera loop wants the fastest) vs ACCURACY (a careful judgement wants the strongest). Omit = the dock's default model.` },
+        model: { type: 'string', description: `OPTIONAL — the model this task's OWN reasoning (this.ask/this.agent/vision) runs on. ONLY set it if the task actually calls an LLM; omit entirely for a plain reminder/timer/watcher with no this.ask. Pick from this bot's allowed task models (${allowedTaskModels().join(', ')}) trading SPEED (a tight camera loop wants the fastest) vs ACCURACY (a careful judgement wants the strongest). Omit = the bot's default model.` },
       },
       required: ['name', 'description', 'body'],
     },
@@ -209,7 +209,7 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
       } catch { /* no packaged def with that name — free to create */ }
       const allowed = allowedTaskModels();
       if (args.model && !allowed.includes(args.model)) {
-        throw new Error(`model "${args.model}" is not allowed for tasks on this dock. Choose one of: ${allowed.join(', ')} (or omit model for the dock default).`);
+        throw new Error(`model "${args.model}" is not allowed for tasks on this bot. Choose one of: ${allowed.join(', ')} (or omit model for the bot default).`);
       }
       const source = authorTaskSource(
         { name: args.name, description: args.description, goal: args.goal ?? args.description, params: args.params, imports: args.imports, body: args.body, status: args.status, model: args.model },
@@ -242,7 +242,7 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
     { type: 'object', properties: { instanceId: { type: 'string' } }, required: ['instanceId'] },
     async (_id, args: { instanceId?: string }) => {
       const target = args?.instanceId ?? '';
-      const ids = target === 'all' ? d.supervisor.list(d.dock).map((i) => i.instanceId) : [target];
+      const ids = target === 'all' ? d.supervisor.list(d.bot).map((i) => i.instanceId) : [target];
       let n = 0;
       for (const id of ids) { if (d.supervisor[verb](id)) n++; }
       return txt(`${verb}ed ${n} task(s).`);

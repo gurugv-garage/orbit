@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/station';
-import { useDocks, useNow, relTime } from '../lib/useDocks';
+import { useBots, useNow, relTime } from '../lib/useBots';
 
 /**
- * Memory — the dock's persistent, per-dock store (docs/memory.md). A clean,
+ * Memory — the bot's persistent, per-bot store (docs/memory.md). A clean,
  * full-page console over the perception memory REST surface
  * (/api/perception/memory*): browse + semantic search, filter by type/subject,
  * peek the supersede history, inspect a memory's lineage ("why do I believe
@@ -35,10 +35,10 @@ const TYPE_TONE: Record<MemoryType, string> = {
 };
 
 export function Memory() {
-  const docks = useDocks();
+  const bots = useBots();
   const now = useNow(15000);
 
-  const [dock, setDock] = useState('');
+  const [bot, setBot] = useState('');
   const [data, setData] = useState<MemoryView | null>(null);
   const [sel, setSel] = useState<MemoryDetail | null>(null);
 
@@ -56,15 +56,15 @@ export function Memory() {
   const [edit, setEdit] = useState<{ claim: string; subject: string; confidence: string }>(
     { claim: '', subject: '', confidence: '' });
 
-  // pick a default dock once the directory loads
+  // pick a default bot once the directory loads
   useEffect(() => {
-    if (!dock && docks.length) setDock(docks[0]!.name);
-  }, [docks, dock]);
+    if (!bot && bots.length) setBot(bots[0]!.name);
+  }, [bots, bot]);
 
-  const load = useCallback(async (d = dock, q = query) => {
+  const load = useCallback(async (d = bot, q = query) => {
     if (!d) return;
     const u = new URL('/api/perception/memory', location.origin);
-    u.searchParams.set('dock', d);
+    u.searchParams.set('bot', d);
     if (q.trim()) u.searchParams.set('query', q.trim());
     if (typeFilter) u.searchParams.set('type', typeFilter);
     if (subjectFilter) u.searchParams.set('subject', subjectFilter);
@@ -73,11 +73,11 @@ export function Memory() {
       const r = await fetch(u.toString());
       if (r.ok) setData(await r.json() as MemoryView);
     } catch { /* station down */ }
-  }, [dock, query, typeFilter, subjectFilter, includeInactive]);
+  }, [bot, query, typeFilter, subjectFilter, includeInactive]);
 
-  // reload whenever the dock or any filter changes; clear the selection on dock switch
+  // reload whenever the bot or any filter changes; clear the selection on bot switch
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { setSel(null); }, [dock]);
+  useEffect(() => { setSel(null); }, [bot]);
 
   const inspect = async (id: string) => {
     setEditing(false);
@@ -88,9 +88,9 @@ export function Memory() {
   };
 
   const submitAdd = async () => {
-    if (!add.claim.trim() || !dock) return;
+    if (!add.claim.trim() || !bot) return;
     await api.post('/perception/memory', {
-      dock, claim: add.claim.trim(), type: add.type,
+      bot, claim: add.claim.trim(), type: add.type,
       subject: add.subject.trim() || undefined,
       confidence: add.confidence ? Number(add.confidence) : undefined,
     });
@@ -134,13 +134,13 @@ export function Memory() {
       <header className="mem-head">
         <div>
           <h2 className="title">Memory</h2>
-          <p className="subtitle">The dock's persistent, per-dock store — what it remembers across sessions.</p>
+          <p className="subtitle">The bot's persistent, per-bot store — what it remembers across sessions.</p>
         </div>
-        <label className="mem-dockpick">
-          <span>dock</span>
-          <select value={dock} onChange={(e) => setDock(e.target.value)}>
-            {docks.length === 0 && <option value="">no docks</option>}
-            {docks.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+        <label className="mem-botpick">
+          <span>bot</span>
+          <select value={bot} onChange={(e) => setBot(e.target.value)}>
+            {bots.length === 0 && <option value="">no bots</option>}
+            {bots.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
           </select>
         </label>
       </header>
@@ -150,8 +150,8 @@ export function Memory() {
         <input className="mem-search" value={query}
           placeholder="semantic search — e.g. “what do I know about guru”"
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') void load(dock, query); }} />
-        {query && <button className="mem-ghost" onClick={() => { setQuery(''); void load(dock, ''); }}>clear</button>}
+          onKeyDown={(e) => { if (e.key === 'Enter') void load(bot, query); }} />
+        {query && <button className="mem-ghost" onClick={() => { setQuery(''); void load(bot, ''); }}>clear</button>}
         <button className="mem-add-btn" onClick={() => setAdding((v) => !v)}>{adding ? '×' : '+ remember'}</button>
       </div>
 
@@ -200,7 +200,7 @@ export function Memory() {
         <div className="mem-list">
           <div className="mem-list-count">{data?.count ?? 0} memories{includeInactive ? ' · incl. history' : ''}</div>
           {rows.length === 0
-            ? <div className="empty">{dock ? 'nothing here yet' : 'pick a dock'}</div>
+            ? <div className="empty">{bot ? 'nothing here yet' : 'pick a bot'}</div>
             : rows.map((m) => (
               <button key={m.id} className={`mem-row ${sel?.memory.id === m.id ? 'sel' : ''} st-${m.status}`}
                 onClick={() => void inspect(m.id)}>
@@ -278,9 +278,9 @@ export function Memory() {
 
 const CSS = `
 .mem-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.mem-dockpick { display: flex; flex-direction: column; gap: 4px; font-size: 10px; color: var(--dim);
+.mem-botpick { display: flex; flex-direction: column; gap: 4px; font-size: 10px; color: var(--dim);
   text-transform: uppercase; letter-spacing: .1em; }
-.mem-dockpick select { min-width: 160px; }
+.mem-botpick select { min-width: 160px; }
 
 .mem-bar { display: flex; gap: 8px; align-items: center; margin: 6px 0 12px; }
 .mem-search { flex: 1; }

@@ -11,7 +11,7 @@ function speech(from: string, to: string, text: string, flags: Partial<SnapshotR
   // a live parakeet record is kind:'speech'. dropSupersededSpeech keys on hasSpeech now.
   const enriched = (flags as { enriched?: boolean }).enriched === true;
   return {
-    ts: from, tz: 'IST', dockId: 'd',
+    ts: from, tz: 'IST', botId: 'd',
     source: { id: 's', kind: enriched ? 'enriched' : 'speech', device: 'x', host: 'station' },
     model: { name: 'm', endpoint: 'e' }, interval: { from, to, durationMs: 1000 },
     payload: { text, ...(enriched ? { hasSpeech: true, segments: [{ text, audioSource: 'speech' }] } : {}), ...flags },
@@ -19,7 +19,7 @@ function speech(from: string, to: string, text: string, flags: Partial<SnapshotR
 }
 function vision(from: string, to: string): SnapshotRecord {
   return {
-    ts: from, tz: 'IST', dockId: 'd', source: { id: 's', kind: 'vision', device: 'x', host: 'station' },
+    ts: from, tz: 'IST', botId: 'd', source: { id: 's', kind: 'vision', device: 'x', host: 'station' },
     model: { name: 'm', endpoint: 'e' }, interval: { from, to, durationMs: 1000 }, payload: { text: 'a scene' },
   };
 }

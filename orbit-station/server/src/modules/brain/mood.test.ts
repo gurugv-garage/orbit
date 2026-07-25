@@ -21,17 +21,17 @@ import {
 } from '@earendil-works/pi-ai';
 import { Bus, type BusMessage } from '../../core/bus.js';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
-import { Directory } from '../docks/directory.js';
+import { Directory } from '../bots/directory.js';
 import { MotionExecutor } from '../bodylink/motion.js';
 import { RpcBroker } from './rpc.js';
 import { SessionStore } from './store.js';
-import { DockBrainSession, type SessionDeps } from './session.js';
+import { BotBrainSession, type SessionDeps } from './session.js';
 
-const DOCK = 'mood-bot';
+const BOT = 'mood-bot';
 
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-hw-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-hw-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -81,7 +81,7 @@ function makeSession(scripts: Script[], config: Record<string, unknown> = {}) {
       return stream;
     }) as never,
   };
-  return { session: new DockBrainSession(DOCK, deps), frames };
+  return { session: new BotBrainSession(BOT, deps), frames };
 }
 
 const spoken = (frames: BusMessage[]) =>
@@ -105,7 +105,7 @@ test('leading [face:NAME] is stripped from speech and rides the first sentence\'
 
 // turn-75cb44ad: asked to count 1..25 with a remark each, Gemini read "start EVERY
 // reply with a mood tag" as PER LINE and emitted one per sentence. Only the leading
-// tag was stripped — the dock SPOKE "face neutral" 24 times across a 95s reply.
+// tag was stripped — the bot SPOKE "face neutral" 24 times across a 95s reply.
 // Strip is global; each tag now rides the sentence it leads (that per-line habit
 // is exactly the storytelling choreography Fix 5 wants).
 test('mid-reply tags (one per line) are never spoken; each rides its sentence', async () => {
@@ -230,7 +230,7 @@ test('followup-window turns get the overheard framing; tapped turns do not', asy
 // A mid-reply tag streams through partial states ("One! [fa") that the global
 // strip regex can't match. The SentenceStreamer emits at sentence boundaries,
 // so a partial tag mid-sentence is buffered until complete — an invariant worth
-// pinning, not assuming: if it broke, the dock would speak "[face:hap" out loud.
+// pinning, not assuming: if it broke, the bot would speak "[face:hap" out loud.
 test('a mid-reply tag arriving across deltas never leaks a partial to speech', async () => {
   const { session, frames } = makeSession([
     streams('One! ', 'One! [fa', 'One! [face:hap', 'One! [face:happy] Two! ', 'One! [face:happy] Two! Three! '),

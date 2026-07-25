@@ -10,7 +10,7 @@
  *
  * Why a pure function (not inline in #drainAuto): the rule is a small truth table
  * over an explicit state enum, and it MUST be exhaustively unit-testable without a
- * live LLM / dock / mic. Pulling it out of the imperative drain loop makes every
+ * live LLM / bot / mic. Pulling it out of the imperative drain loop makes every
  * cell of the table a one-line test (see thought-router.test.ts). #drainAuto stays
  * the *mechanism* (await the lane, sleep, loop); this is the *policy*.
  *
@@ -19,8 +19,8 @@
  */
 
 /**
- * The dock session's coarse state, as the gate sees it. Derived from the
- * session's existing flags by DockBrainSession.state():
+ * The bot session's coarse state, as the gate sees it. Derived from the
+ * session's existing flags by BotBrainSession.state():
  *  - `thinking`  — a turn (user OR self/task) is in flight (#running / #turnActive).
  *  - `speaking`  — TTS is playing the last answer (noteSpeech latched #speaking).
  *  - `listening` — the user is MID-UTTERANCE (words still arriving). NOTE: today

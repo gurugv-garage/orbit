@@ -1,7 +1,7 @@
 /**
  * Capture — the capture-judging console (docs/findings/recall-reliability.md).
  *
- * Record a chosen dock's live A/V from the station (recording mode = the dock won't
+ * Record a chosen bot's live A/V from the station (recording mode = the bot won't
  * respond), then play it back with the perception snapshot timeline SYNCED to the
  * playhead — so you can judge, moment by moment, whether STT + the vision snapshots
  * matched reality. Reprocess-with-other-models + compare + judge-marks land next.
@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/station';
 
 interface Producer { streamId: string; label: string; tracks: { audio: boolean; video: boolean } }
-interface SessionRow { id: string; dock: string; startedAt: string; durationMs: number; runs: number; snapshots: number }
+interface SessionRow { id: string; bot: string; startedAt: string; durationMs: number; runs: number; snapshots: number }
 interface Snapshot {
   source: { kind: string; ids?: string[] };
   interval: { from: string; to: string; durationMs: number };
@@ -24,7 +24,7 @@ const TIER_STYLE: Record<string, { color: string; tag: string }> = {
 };
 interface Run { label: string; model?: string; prompt?: string; createdAt: string; snapshots: Snapshot[] }
 interface Manifest {
-  id: string; dock: string; startedAt: string; startedAtEpoch: number;
+  id: string; bot: string; startedAt: string; startedAtEpoch: number;
   endedAt: string; durationMs: number; video: string; audio: string; runs: Run[];
 }
 
@@ -46,8 +46,8 @@ function bucketBySecond(snaps: Snapshot[], startSec: (s: Snapshot) => number, bi
 
 export function Capture() {
   const [producers, setProducers] = useState<Producer[]>([]);
-  const [dock, setDock] = useState<string>('');
-  const [live, setLive] = useState<{ id: string; dock: string }[]>([]);
+  const [bot, setBot] = useState<string>('');
+  const [live, setLive] = useState<{ id: string; bot: string }[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [openId, setOpenId] = useState<string>('');
   const [manifest, setManifest] = useState<Manifest | null>(null);
@@ -66,13 +66,13 @@ export function Capture() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
 
-  // Poll producers (the docks we can record) + the session list + live state.
+  // Poll producers (the bots we can record) + the session list + live state.
   useEffect(() => {
     const load = () => {
       api.get<{ producers?: Producer[] }>('/media/status')
-        .then((r) => { const ps = r.producers ?? []; setProducers(ps); setDock((d) => d || ps[0]?.label || ''); })
+        .then((r) => { const ps = r.producers ?? []; setProducers(ps); setBot((d) => d || ps[0]?.label || ''); })
         .catch(() => {});
-      api.get<{ live: { id: string; dock: string }[]; sessions: SessionRow[] }>('/capture')
+      api.get<{ live: { id: string; bot: string }[]; sessions: SessionRow[] }>('/capture')
         .then((r) => { setLive(r.live ?? []); setSessions(r.sessions ?? []); }).catch(() => {});
     };
     load();
@@ -87,12 +87,12 @@ export function Capture() {
     api.get<Manifest>(`/capture/${openId}`).then(setManifest).catch(() => setManifest(null));
   }, [openId]);
 
-  const liveForDock = live.find((l) => l.dock === dock);
+  const liveForBot = live.find((l) => l.bot === bot);
 
   const start = async () => {
-    if (!dock) return;
+    if (!bot) return;
     setBusy(true);
-    try { await api.post('/capture/start', { dock }); } finally { setBusy(false); }
+    try { await api.post('/capture/start', { bot }); } finally { setBusy(false); }
   };
   const stop = async (id: string) => {
     setBusy(true);
@@ -172,26 +172,26 @@ export function Capture() {
       {/* RECORD BAR */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16,
         background: '#10141f', border: '1px solid #1c2233', borderRadius: 10, padding: '10px 14px' }}>
-        <span style={{ opacity: 0.7, fontSize: 13 }}>Dock</span>
-        <select value={dock} onChange={(e) => setDock(e.target.value)}
+        <span style={{ opacity: 0.7, fontSize: 13 }}>Bot</span>
+        <select value={bot} onChange={(e) => setBot(e.target.value)}
           style={{ fontSize: 13, background: '#0b0e16', color: '#cfe', border: '1px solid #1c2233', borderRadius: 7, padding: '4px 8px' }}>
-          {producers.length === 0 && <option value="">(no dock streaming)</option>}
+          {producers.length === 0 && <option value="">(no bot streaming)</option>}
           {producers.map((p) => (
             <option key={p.streamId} value={p.label}>
               📱 {p.label} {p.tracks.audio ? '🎙' : ''}{p.tracks.video ? '📹' : ''}
             </option>
           ))}
         </select>
-        {liveForDock
-          ? <button disabled={busy} onClick={() => stop(liveForDock.id)}
+        {liveForBot
+          ? <button disabled={busy} onClick={() => stop(liveForBot.id)}
               style={{ padding: '6px 16px', borderRadius: 8, background: '#3a1320', color: '#f9a', border: '1px solid #5a2230', cursor: 'pointer', fontWeight: 600 }}>
               ⏹ Stop recording
             </button>
-          : <button disabled={busy || !dock} onClick={start}
+          : <button disabled={busy || !bot} onClick={start}
               style={{ padding: '6px 16px', borderRadius: 8, background: '#13243a', color: '#cfe', border: '1px solid #1c2233', cursor: 'pointer', fontWeight: 600 }}>
               ● Record
             </button>}
-        {liveForDock && <span style={{ color: '#f9a', fontSize: 13 }}>🔴 recording — the dock won't respond</span>}
+        {liveForBot && <span style={{ color: '#f9a', fontSize: 13 }}>🔴 recording — the bot won't respond</span>}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 16 }}>
@@ -199,13 +199,13 @@ export function Capture() {
         <div>
           <div className="side-section-label" style={{ marginBottom: 8 }}>Recordings ({sessions.length})</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {sessions.length === 0 && <div className="empty" style={{ fontSize: 12 }}>No recordings yet. Pick a dock and hit Record.</div>}
+            {sessions.length === 0 && <div className="empty" style={{ fontSize: 12 }}>No recordings yet. Pick a bot and hit Record.</div>}
             {sessions.map((s) => (
               <button key={s.id} onClick={() => setOpenId(s.id)}
                 style={{ textAlign: 'left', padding: '8px 10px', borderRadius: 8, cursor: 'pointer',
                   background: openId === s.id ? '#13243a' : '#10141f', color: '#cfe',
                   border: `1px solid ${openId === s.id ? '#2a4a6a' : '#1c2233'}` }}>
-                <div style={{ fontSize: 12, fontWeight: 600 }}>📱 {s.dock}</div>
+                <div style={{ fontSize: 12, fontWeight: 600 }}>📱 {s.bot}</div>
                 <div style={{ fontSize: 11, opacity: 0.6 }}>{istClock(s.startedAt)} · {(s.durationMs / 1000).toFixed(0)}s · {s.snapshots} snaps</div>
               </button>
             ))}

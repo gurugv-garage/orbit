@@ -61,14 +61,14 @@ function wiring(trace: SessionRecord | undefined): FeedbackWiring {
 
 test('feedback MD bundles user words + provenance + trace + enrichment', async () => {
   const { markdown, meta } = await buildFeedback(
-    { dock: 'web-test', source: 'brain-tool', reason: 'head did not move', detail: 'I asked it to nod' },
+    { bot: 'web-test', source: 'brain-tool', reason: 'head did not move', detail: 'I asked it to nod' },
     wiring(fakeTrace()),
   );
 
   // frontmatter
   assert.match(markdown, /^---\n/);
   assert.match(markdown, /id: fb-/);
-  assert.match(markdown, /dock: web-test/);
+  assert.match(markdown, /bot: web-test/);
   assert.match(markdown, /sessionId: s-test/);
   assert.match(markdown, /source: brain-tool/);
   // provenance baked into frontmatter + body
@@ -89,13 +89,13 @@ test('feedback MD bundles user words + provenance + trace + enrichment', async (
   assert.match(markdown, /qwen2\.5-vl/);
   assert.match(markdown, /no_speech/);
 
-  assert.equal(meta.dock, 'web-test');
+  assert.equal(meta.bot, 'web-test');
   assert.equal(meta.source, 'brain-tool');
 });
 
 test('feedback MD tolerates a missing trace (no session)', async () => {
   const { markdown } = await buildFeedback(
-    { dock: 'web-test', source: 'api', reason: 'general note' },
+    { bot: 'web-test', source: 'api', reason: 'general note' },
     { ...wiring(undefined), openSessionId: () => undefined },
   );
   assert.match(markdown, /general note/);

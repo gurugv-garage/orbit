@@ -1,13 +1,13 @@
 /**
- * SessionStore — persistence + lifecycle for dock brain sessions
+ * SessionStore — persistence + lifecycle for bot brain sessions
  * (docs/decision-traces/server-brain-impl.md §3.0).
  *
- * A SESSION is a bounded conversational engagement of a dock: opened lazily
+ * A SESSION is a bounded conversational engagement of a bot: opened lazily
  * on the first turn, closed on idle timeout or explicit end, decoupled from
  * connections and processes (history survives app restarts AND station
  * restarts inside the idle window).
  *
- * Layout under `.data/brain/<dock>/`:
+ * Layout under `.data/brain/<bot>/`:
  *   sessions.json            index: [{ sessionId, openedAt, lastTurnEndedAt, closedAt?, turns, summary? }]
  *   <sessionId>.json         the open/closed transcript (AgentMessage[]), rewritten
  *                            atomically at each turn end — transcripts are capped
@@ -15,7 +15,7 @@
  *                            crash-safe (tmp + rename) than appending.
  *
  * (The plan allowed pi's harness JSONL repo; it is built around the coding
- * agent's entry/branching model — more machinery than a capped dock
+ * agent's entry/branching model — more machinery than a capped bot
  * transcript needs. This stays swappable behind the same surface.)
  */
 
@@ -49,22 +49,22 @@ export class SessionStore {
     this.#root = root;
   }
 
-  /** The data root (`.data/brain`) — skills.ts resolves per-dock skill dirs
+  /** The data root (`.data/brain`) — skills.ts resolves per-bot skill dirs
    *  under the same tree. */
   get root(): string {
     return this.#root;
   }
 
-  /** The open (not yet closed) session for a dock, if any. (Background TASKS are
+  /** The open (not yet closed) session for a bot, if any. (Background TASKS are
    *  NOT sessions — they are separate processes the TaskSupervisor tracks; the
-   *  store only holds the dock's one conversational session.) */
-  openSession(dock: string): SessionMeta | undefined {
-    return this.#index(dock).find((s) => s.closedAt == null);
+   *  store only holds the bot's one conversational session.) */
+  openSession(bot: string): SessionMeta | undefined {
+    return this.#index(bot).find((s) => s.closedAt == null);
   }
 
   /** Open a fresh conversational session (caller ensures none is open). */
-  open(dock: string): SessionMeta {
-    const idx = this.#index(dock);
+  open(bot: string): SessionMeta {
+    const idx = this.#index(bot);
     const meta: SessionMeta = {
       sessionId: this.#newSessionId(idx),
       openedAt: Date.now(),
@@ -72,13 +72,13 @@ export class SessionStore {
       turns: 0,
     };
     idx.push(meta);
-    this.#writeIndex(dock, idx);
+    this.#writeIndex(bot, idx);
     return meta;
   }
 
   /** A short, easy-to-read session id: `s-` + 4 alphanumeric chars (no `sess-`
    *  uuid). Short enough to remember/type for debugging; collision-checked against
-   *  this dock's existing sessions (36^4 ≈ 1.7M space — retries are vanishingly
+   *  this bot's existing sessions (36^4 ≈ 1.7M space — retries are vanishingly
    *  rare). */
   #newSessionId(existing: SessionMeta[]): string {
     const taken = new Set(existing.map((s) => s.sessionId));
@@ -90,42 +90,42 @@ export class SessionStore {
   }
 
   /** Load the transcript of a session ([] when none persisted). */
-  messages(dock: string, sessionId: string): AgentMessage[] {
+  messages(bot: string, sessionId: string): AgentMessage[] {
     try {
-      return JSON.parse(readFileSync(this.#file(dock, `${sessionId}.json`), 'utf8')) as AgentMessage[];
+      return JSON.parse(readFileSync(this.#file(bot, `${sessionId}.json`), 'utf8')) as AgentMessage[];
     } catch {
       return [];
     }
   }
 
   /** Persist the transcript + bump turn counters (called at each turn end). */
-  turnEnded(dock: string, sessionId: string, messages: AgentMessage[]): void {
-    this.#writeJson(this.#file(dock, `${sessionId}.json`), messages);
-    const idx = this.#index(dock);
+  turnEnded(bot: string, sessionId: string, messages: AgentMessage[]): void {
+    this.#writeJson(this.#file(bot, `${sessionId}.json`), messages);
+    const idx = this.#index(bot);
     const meta = idx.find((s) => s.sessionId === sessionId);
     if (meta) {
       meta.turns += 1;
       meta.lastTurnEndedAt = Date.now();
-      this.#writeIndex(dock, idx);
+      this.#writeIndex(bot, idx);
     }
   }
 
   /** Close a session with a summary (idle timeout / explicit end / reset). The
    *  task cascade (stopping a closed session's background tasks) is the
-   *  TaskSupervisor's job — see DockBrainSession.endSession. */
-  close(dock: string, sessionId: string, summary: string, closedBy?: string): void {
-    const idx = this.#index(dock);
+   *  TaskSupervisor's job — see BotBrainSession.endSession. */
+  close(bot: string, sessionId: string, summary: string, closedBy?: string): void {
+    const idx = this.#index(bot);
     const meta = idx.find((s) => s.sessionId === sessionId);
     if (!meta || meta.closedAt != null) return;
     meta.closedAt = Date.now();
     if (closedBy) meta.closedBy = closedBy;
     meta.summary = summary;
-    this.#writeIndex(dock, idx);
+    this.#writeIndex(bot, idx);
   }
 
-  /** All sessions of a dock, newest first (console). */
-  sessions(dock: string): SessionMeta[] {
-    return [...this.#index(dock)].sort((a, b) => b.openedAt - a.openedAt);
+  /** All sessions of a bot, newest first (console). */
+  sessions(bot: string): SessionMeta[] {
+    return [...this.#index(bot)].sort((a, b) => b.openedAt - a.openedAt);
   }
 
   /** Export a session as a pi-harness-compatible v3 session JSONL string, so it
@@ -139,8 +139,8 @@ export class SessionStore {
    *  a linear dump needs no trailing `leaf` marker. Entry ids are the first 8 hex
    *  of a fresh UUIDv7 (matching pi's `generateEntryId`); `cwd` is best-effort
    *  process.cwd() (metadata only — pi doesn't require it to match to open). */
-  dumpJsonl(dock: string, sessionId: string): string {
-    const messages = this.messages(dock, sessionId);
+  dumpJsonl(bot: string, sessionId: string): string {
+    const messages = this.messages(bot, sessionId);
     const iso = () => new Date().toISOString();
     const lines: string[] = [
       JSON.stringify({ type: 'session', version: 3, id: crypto.randomUUID(), timestamp: iso(), cwd: process.cwd() }),
@@ -156,47 +156,47 @@ export class SessionStore {
 
   /** Upgrade a session's summary after the fact (the async LLM compaction
    *  lands after close() already wrote the cheap tail digest). */
-  setSummary(dock: string, sessionId: string, summary: string): void {
-    const idx = this.#index(dock);
+  setSummary(bot: string, sessionId: string, summary: string): void {
+    const idx = this.#index(bot);
     const meta = idx.find((s) => s.sessionId === sessionId);
     if (!meta) return;
     meta.summary = summary;
-    this.#writeIndex(dock, idx);
+    this.#writeIndex(bot, idx);
   }
 
   /** Delete a session permanently: drop it from the index and remove its
    *  transcript file. Refuses the currently-OPEN session (close/end it first) —
    *  returns 'open' so the caller can surface that; 'gone' if it never existed;
    *  'deleted' on success. */
-  delete(dock: string, sessionId: string): 'deleted' | 'open' | 'gone' {
-    const idx = this.#index(dock);
+  delete(bot: string, sessionId: string): 'deleted' | 'open' | 'gone' {
+    const idx = this.#index(bot);
     const meta = idx.find((s) => s.sessionId === sessionId);
     if (!meta) return 'gone';
     if (meta.closedAt == null) return 'open'; // never delete a live session out from under a turn
-    this.#writeIndex(dock, idx.filter((s) => s.sessionId !== sessionId));
-    try { rmSync(this.#file(dock, `${sessionId}.json`), { force: true }); } catch { /* already gone */ }
+    this.#writeIndex(bot, idx.filter((s) => s.sessionId !== sessionId));
+    try { rmSync(this.#file(bot, `${sessionId}.json`), { force: true }); } catch { /* already gone */ }
     return 'deleted';
   }
 
   /** Re-open a closed session (console "continue"). The caller must have
-   *  closed any currently-open session first — one open session per dock.
+   *  closed any currently-open session first — one open session per bot.
    *  The transcript is still on disk; the next turn resumes mid-conversation.
    *  `lastTurnEndedAt` bumps to now so the idle clock restarts. */
-  reopen(dock: string, sessionId: string): boolean {
-    const idx = this.#index(dock);
-    // one open session per dock — refuse if one is already open.
+  reopen(bot: string, sessionId: string): boolean {
+    const idx = this.#index(bot);
+    // one open session per bot — refuse if one is already open.
     if (idx.some((s) => s.closedAt == null)) return false;
     const meta = idx.find((s) => s.sessionId === sessionId);
     if (!meta) return false;
     delete meta.closedAt;
     delete meta.closedBy; // it's open again; the next close records its own reason
     meta.lastTurnEndedAt = Date.now();
-    this.#writeIndex(dock, idx);
+    this.#writeIndex(bot, idx);
     return true;
   }
 
-  /** Docks that have any persisted session. */
-  docks(): string[] {
+  /** Bots that have any persisted session. */
+  bots(): string[] {
     try {
       return readdirSync(this.#root, { withFileTypes: true })
         .filter((d) => d.isDirectory())
@@ -206,20 +206,20 @@ export class SessionStore {
     }
   }
 
-  #index(dock: string): SessionMeta[] {
+  #index(bot: string): SessionMeta[] {
     try {
-      return JSON.parse(readFileSync(this.#file(dock, 'sessions.json'), 'utf8')) as SessionMeta[];
+      return JSON.parse(readFileSync(this.#file(bot, 'sessions.json'), 'utf8')) as SessionMeta[];
     } catch {
       return [];
     }
   }
 
-  #writeIndex(dock: string, idx: SessionMeta[]): void {
-    this.#writeJson(this.#file(dock, 'sessions.json'), idx);
+  #writeIndex(bot: string, idx: SessionMeta[]): void {
+    this.#writeJson(this.#file(bot, 'sessions.json'), idx);
   }
 
-  #file(dock: string, name: string): string {
-    return join(this.#root, sanitize(dock), name);
+  #file(bot: string, name: string): string {
+    return join(this.#root, sanitize(bot), name);
   }
 
   /** atomic-ish write: tmp + rename so a crash never half-writes a transcript. */
@@ -231,7 +231,7 @@ export class SessionStore {
   }
 }
 
-/** keep dock names filesystem-safe. */
-function sanitize(dock: string): string {
-  return dock.replace(/[^a-zA-Z0-9._-]/g, '_');
+/** keep bot names filesystem-safe. */
+function sanitize(bot: string): string {
+  return bot.replace(/[^a-zA-Z0-9._-]/g, '_');
 }

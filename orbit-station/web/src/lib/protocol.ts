@@ -47,25 +47,25 @@ export interface AgentEventDto {
 }
 
 export interface PeerInfo {
-  role: PeerRole; id: string; label?: string; dock?: string;
+  role: PeerRole; id: string; label?: string; bot?: string;
   component?: string; kind?: string; caps?: string[];
   ip?: string; lastSeen: number; connectedAt: number; build?: number; links?: Record<string, boolean>; topics: Topic[];
 }
 
-// dock directory (mirror of server/.../core/protocol.ts) ──────────────────────
-// A dock is a composition of COMPONENTS (hello v2): address = (dock, component).
+// bot directory (mirror of server/.../core/protocol.ts) ──────────────────────
+// A bot is a composition of COMPONENTS (hello v2): address = (bot, component).
 export interface PeerHealth {
   rssi?: number; heap_free?: number; reconnects?: number; ts?: number;
 }
-export interface DockComponent {
+export interface BotComponent {
   component: string; kind?: string; caps?: string[]; id: string; label?: string;
   online: boolean; ip?: string; lastSeen?: number;
   build?: number; links?: Record<string, boolean>; health?: PeerHealth;
 }
-export interface DockInfo {
+export interface BotInfo {
   name: string;
   manifest: string[];
-  components: DockComponent[];
+  components: BotComponent[];
 }
 
 // background tasks (docs/tasks.md) — a running instance of a task definition.
@@ -73,7 +73,7 @@ export interface DockInfo {
 export type TaskState = 'running' | 'stuck' | 'done' | 'errored' | 'stopped';
 export interface TaskInstance {
   instanceId: string;
-  dock: string;
+  bot: string;
   name: string;                 // definition name
   params: Record<string, unknown>;
   parentSessionId: string;

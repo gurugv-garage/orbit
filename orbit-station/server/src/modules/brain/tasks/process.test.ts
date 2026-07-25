@@ -18,7 +18,7 @@ import { TaskSupervisor, describeInstance, type InstanceInfo, type SignalKind } 
 import { CapabilityRegistry, CapabilityBroker } from './capabilities.js';
 import { defaultTasksRoot } from './manager.js';
 
-const DOCK = 'proc-test-bot';
+const BOT = 'proc-test-bot';
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
 interface Rig {
@@ -39,43 +39,43 @@ async function makeRig(): Promise<Rig> {
   const bus = new Bus();
   const hub = new WebSocketGateway(http, bus);
   const signals: Rig['signals'] = [];
-  const sendToTask = (dock: string, instanceId: string, kind: string, payload: Record<string, unknown>) => {
+  const sendToTask = (bot: string, instanceId: string, kind: string, payload: Record<string, unknown>) => {
     bus.publish({
       topic: 'tasks', kind, payload: { instanceId, ...payload },
-      source: 'station', toAddr: { dock, component: `task:${instanceId}` },
+      source: 'station', toAddr: { bot, component: `task:${instanceId}` },
     });
   };
   const supervisor = new TaskSupervisor({
     root: mkdtempSync(join(tmpdir(), 'proc-')),
     stationWsUrl: `ws://127.0.0.1:${port}/ws`,
-    onSignal: (_dock, info, kind, ev) => signals.push({ kind, text: ev.text, info }),
+    onSignal: (_bot, info, kind, ev) => signals.push({ kind, text: ev.text, info }),
     sendToTask,
   });
 
-  // a capability registry with FAKE handlers (DOCK has 'camera', not 'servo') so a
+  // a capability registry with FAKE handlers (BOT has 'camera', not 'servo') so a
   // task's this.frame()/this.move() round-trips over the real wire without a real
   // camera or body. Mirrors index.ts's broker interception. (No ask_vlm — a task
   // reasons about a frame with its OWN agent, not a station capability.)
-  const registry = new CapabilityRegistry((_dock, cap) => cap === 'camera')
+  const registry = new CapabilityRegistry((_bot, cap) => cap === 'camera')
     .register({ op: 'frame', requires: 'camera', describe: '', when: '', handler: () => 'FAKEJPEG' })
     .register({ op: 'move', requires: 'servo', describe: '', when: '', handler: () => ({ ok: true }) });
   const capBroker = new CapabilityBroker(registry, sendToTask);
 
-  // the brain's `tasks` routing: dock from the sender's hello (never the payload);
+  // the brain's `tasks` routing: bot from the sender's hello (never the payload);
   // `request` frames go to the capability broker, everything else to the supervisor.
   bus.on('tasks', (msg) => {
     if (msg.source === 'station') return;
-    const dock = hub.roster().find((p) => p.id === msg.source)?.dock;
-    if (!dock) return;
+    const bot = hub.roster().find((p) => p.id === msg.source)?.bot;
+    if (!bot) return;
     const p = (msg.payload ?? {}) as Record<string, unknown>;
     const instanceId = typeof p.instanceId === 'string' ? p.instanceId : '';
     if (!instanceId) return;
-    if (msg.kind === 'request') { void capBroker.handle(dock, instanceId, p); return; }
-    supervisor.onFrame(dock, { instanceId, kind: msg.kind, payload: p });
+    if (msg.kind === 'request') { void capBroker.handle(bot, instanceId, p); return; }
+    supervisor.onFrame(bot, { instanceId, kind: msg.kind, payload: p });
   });
 
   const start = (filePath: string, params: Record<string, unknown> = {}, name = 'remind-after') =>
-    supervisor.start({ dock: DOCK, name, filePath, params, parentSessionId: 'sess-proc-1' });
+    supervisor.start({ bot: BOT, name, filePath, params, parentSessionId: 'sess-proc-1' });
   const waitFor = async (pred: () => boolean, ms = 8000) => {
     for (let i = 0; i < ms / 20 && !pred(); i++) await tick();
     return pred();
@@ -239,9 +239,9 @@ test('a task pulls a frame via the station capability, then reasons about it ITS
   await r.close();
 });
 
-test('an unavailable capability rejects in the task (dock lacks the requirement)', async () => {
+test('an unavailable capability rejects in the task (bot lacks the requirement)', async () => {
   const r = await makeRig();
-  // DOCK has 'camera' but not 'servo' → this.move() must reject, surfacing errored.
+  // BOT has 'camera' but not 'servo' → this.move() must reject, surfacing errored.
   const fx = fixtureTask(`
     try { await this.move([{ part: 'neck', degrees: 10 }]); this.finish('moved?!'); }
     catch (e) { this.errored('move failed: ' + (e instanceof Error ? e.message : e)); }

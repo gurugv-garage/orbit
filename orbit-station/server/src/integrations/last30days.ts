@@ -1,5 +1,5 @@
 /**
- * last30days integration — the dock brain's `research_recent` tool runs here.
+ * last30days integration — the bot brain's `research_recent` tool runs here.
  * In-process, shells out to the bundled `last30days.py` CLI (mvanhorn/last30days-skill),
  * which scrapes the last ~30 days of community discussion (Reddit, Hacker News,
  * YouTube, Polymarket, GitHub) and returns a synthesis-ready brief.

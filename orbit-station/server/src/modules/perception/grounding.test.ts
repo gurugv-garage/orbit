@@ -11,16 +11,16 @@ import {
   memoryGroundingSlice, type GroundingBelief,
 } from './grounding.js';
 
-const DOCK = 'desk-1';
+const BOT = 'desk-1';
 const NOW = Date.UTC(2026, 5, 16, 9, 0, 0); // fixed wall clock
 const nowIso = isoIst(new Date(NOW));
 
 /** A snapshot record `agoMs` before `now`, of a given kind, with text. */
-function rec(kind: SnapshotSource['kind'], agoMs: number, text: string, dockId = DOCK): SnapshotRecord {
+function rec(kind: SnapshotSource['kind'], agoMs: number, text: string, botId = BOT): SnapshotRecord {
   const from = new Date(NOW - agoMs);
   return makeSnapshot({
-    dockId,
-    source: { id: 'cam-0', kind, device: 'dock-webrtc', host: 'station' },
+    botId,
+    source: { id: 'cam-0', kind, device: 'bot-webrtc', host: 'station' },
     model: { name: 'test', endpoint: 'test' },
     from, to: from, payload: { text },
   });
@@ -28,7 +28,7 @@ function rec(kind: SnapshotSource['kind'], agoMs: number, text: string, dockId =
 
 function summaryAt(agoMs: number, text: string, windowFromAgo: number, windowToAgo: number): LastSummary {
   return {
-    dockId: DOCK, text,
+    botId: BOT, text,
     window: { from: isoIst(new Date(NOW - windowFromAgo)), to: isoIst(new Date(NOW - windowToAgo)) },
     computedAt: NOW - agoMs,
   };
@@ -88,7 +88,7 @@ test('no summary: records older than the fallback window are excluded', () => {
   assert.doesNotMatch(block, /too old to ground on/);
 });
 
-test('cold dock: no summary and no recent records → null (nothing injected)', () => {
+test('cold bot: no summary and no recent records → null (nothing injected)', () => {
   assert.equal(buildGrounding({ last: null, recent: [], now: NOW, nowIso }), null);
   // also null when records exist but are all past the fallback window
   const stale = [rec('speech', RAW_FALLBACK_MS + 60_000, 'ancient')];
@@ -109,12 +109,12 @@ test('the raw tail is capped at MAX_RAW_LINES (chatty window cannot blow up the 
   assert.match(block, /…/); // truncation marker present
 });
 
-test('grounding is dock-agnostic in the builder (caller filters); records pass through verbatim', () => {
-  // the builder does NOT filter by dock — the facade does — so a record's text is
+test('grounding is bot-agnostic in the builder (caller filters); records pass through verbatim', () => {
+  // the builder does NOT filter by bot — the facade does — so a record's text is
   // rendered regardless. (Guards against a future double-filter regression.)
-  const recent = [rec('speech', 5_000, 'from this dock', 'other-dock')];
+  const recent = [rec('speech', 5_000, 'from this bot', 'other-bot')];
   const block = buildGrounding({ last: null, recent, now: NOW, nowIso })!;
-  assert.match(block, /from this dock/);
+  assert.match(block, /from this bot/);
 });
 
 // ── memoryGroundingSlice (the passive long-term-memory awareness block) ──────────
@@ -157,7 +157,7 @@ import { isSalient } from './grounding.js';
 
 function srec(kind: string, from: string, payload: Record<string, unknown>): SnapshotRecord {
   return {
-    ts: from, tz: 'IST', dockId: 'd1',
+    ts: from, tz: 'IST', botId: 'd1',
     source: { id: 's', kind: kind as SnapshotRecord['source']['kind'], device: 'x', host: 'y' },
     model: { name: 'm', endpoint: 'e' },
     interval: { from, to: from, durationMs: 0 },
@@ -176,12 +176,12 @@ test('isSalient: keeps good speech, salient sound, vision-with-text, state strea
   assert.equal(isSalient(srec('vision', '2026-07-06T10:00:06.000+05:30', { text: 'a person entered' })), true);
   assert.equal(isSalient(srec('vision', '2026-07-06T10:00:07.000+05:30', { text: '   ' })), false);
   assert.equal(isSalient(srec('identity', '2026-07-06T10:00:08.000+05:30', {})), true);
-  // bodymotion is the robot's OWN motion — deliberately NOT salient (never wakes the dock).
+  // bodymotion is the robot's OWN motion — deliberately NOT salient (never wakes the bot).
   assert.equal(isSalient(srec('bodymotion', '2026-07-06T10:00:09.000+05:30', {})), false);
 });
 
 test('coherent mode: tail keeps only salient records; head summary unchanged', () => {
-  const last = { dockId: 'd1', text: 'A calm evening.', window: { from: '2026-07-06T10:00:00.000+05:30', to: '2026-07-06T10:01:00.000+05:30' }, computedAt: 1_000_000 };
+  const last = { botId: 'd1', text: 'A calm evening.', window: { from: '2026-07-06T10:00:00.000+05:30', to: '2026-07-06T10:01:00.000+05:30' }, computedAt: 1_000_000 };
   const recent = [
     srec('speech', '2026-07-06T10:01:10.000+05:30', { confTier: 'shaky', text: 'mush mush' }),
     srec('sound', '2026-07-06T10:01:15.000+05:30', { salience: 'low', text: 'faint hum' }),
@@ -199,7 +199,7 @@ test('coherent mode: tail keeps only salient records; head summary unchanged', (
 });
 
 test('coherent mode: nothing salient since summary → summary alone (no noise tail)', () => {
-  const last = { dockId: 'd1', text: 'A calm evening.', window: { from: '2026-07-06T10:00:00.000+05:30', to: '2026-07-06T10:01:00.000+05:30' }, computedAt: 1_000_000 };
+  const last = { botId: 'd1', text: 'A calm evening.', window: { from: '2026-07-06T10:00:00.000+05:30', to: '2026-07-06T10:01:00.000+05:30' }, computedAt: 1_000_000 };
   const recent = [srec('speech', '2026-07-06T10:01:10.000+05:30', { confTier: 'shaky', text: 'blur' })];
   const out = buildGrounding({ last, recent, now: 1_060_000, nowIso: '2026-07-06T10:02:00.000+05:30', coherent: true })!;
   assert.ok(out.includes('A calm evening'), 'summary head present');

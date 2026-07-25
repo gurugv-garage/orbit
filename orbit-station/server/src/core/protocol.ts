@@ -3,7 +3,7 @@
  *
  * ONE WebSocket endpoint (`/ws`) serves two kinds of peer:
  *   - browser UI   (the dashboard; subscribes to topics, sends control commands)
- *   - device       (a dock component: the phone app, the ESP32 body, a future
+ *   - device       (a bot component: the phone app, the ESP32 body, a future
  *                   rover part — anything physical that dials in)
  *
  * Every frame is JSON with a `t` (type) discriminator and a `topic`. A peer
@@ -12,14 +12,14 @@
  *
  * ## Identity model (hello v2 — see docs/decision-traces/server-brain-impl.md §2)
  *
- * A **dock** is the tenant: a named composition of components ("anne-bot" =
- * phone + body; the rover = a dock whose parts declare drive/nav). Four
+ * A **bot** is the tenant: a named composition of components ("anne-bot" =
+ * phone + body; the rover = a bot whose parts declare drive/nav). Four
  * identities, deliberately separate:
- *   - `dock`       which composed unit this peer belongs to (tenant)
- *   - `component`  the slot within the dock ("phone", "body", "cam-2")
+ *   - `bot`       which composed unit this peer belongs to (tenant)
+ *   - `component`  the slot within the bot ("phone", "body", "cam-2")
  *   - `kind`+`build` the software running in that slot (OTA targets this)
  *   - `id`         the hardware/instance (mac, install uuid — diagnostics)
- * Address = (dock, component). State binds to the address, never the
+ * Address = (bot, component). State binds to the address, never the
  * hardware: swapping the phone in a slot continues the same sessions.
  * Components also declare `caps` (capability tags) so station modules route
  * by capability — nothing hardcodes "app" or "firmware".
@@ -37,16 +37,16 @@ export type Topic =
   | 'obs'          // observability: agent Session/Turn/Step/event stream
   | 'config'       // config push: defaults + live changes
   | 'bodylink'     // body command path: set_target in, applied/state/digest out
-  | 'station'      // station-level: peer presence, dock directory, health
+  | 'station'      // station-level: peer presence, bot directory, health
   | 'ota'          // self-update: availability offers + progress/result (docs/ota.md)
   | 'media'        // WebRTC live A/V: SDP/ICE signaling for the in-process SFU
-  | 'client'       // dock → station client facts (battery, on-device vad/face)
-  | 'agent'        // the dock brain: transcripts/turns up, tool-calls/speak down
+  | 'client'       // bot → station client facts (battery, on-device vad/face)
+  | 'agent'        // the bot brain: transcripts/turns up, tool-calls/speak down
   | 'tasks'        // background-task processes: attach/status/notify/ask/finish up, init/input/stop down
-  | 'perception'   // processor results (identity/presence/…) → dock agent + console
-  | 'perceive'     // on-device MLKit face-track frames (dock → station; the fast faceFollow source, §7)
-  | 'ego'          // per-dock ego document (identity + story) + introspection + trace
-  | 'conductor'    // per-dock conductor: governs behaviours + tasks (REST surface only for now)
+  | 'perception'   // processor results (identity/presence/…) → bot agent + console
+  | 'perceive'     // on-device MLKit face-track frames (bot → station; the fast faceFollow source, §7)
+  | 'ego'          // per-bot ego document (identity + story) + introspection + trace
+  | 'conductor'    // per-bot conductor: governs behaviours + tasks (REST surface only for now)
   | 'slack'        // inbound Slack (Socket Mode) events: message/mention/dm (ingest only for now)
   | 'feedback'     // session feedback capture: app-button flags → full debugging dump (MD)
   | 'sense'        // sense-node POC: ESP32 camera/mic ingest status (binary WS at /sense)
@@ -59,11 +59,14 @@ export interface HelloFrame {
   role: PeerRole;
   /** Stable hardware/instance id (firmware mac, app install uuid, "ui-xxxx"). */
   id: string;
-  /** The named dock this peer belongs to (e.g. "anne-bot"). Devices only. */
+  /** The named bot this peer belongs to (e.g. "anne-bot"). Devices only. */
+  bot?: string;
+  /** LEGACY wire alias for `bot` — deployed firmware/apps still say `dock`.
+   *  The gateway normalizes (bot ?? dock) on hello; new clients send `bot`. */
   dock?: string;
   /**
-   * The slot this peer fills within its dock (e.g. "phone", "body") — unique
-   * per dock. (dock, component) is the peer's ADDRESS; directed traffic and
+   * The slot this peer fills within its bot (e.g. "phone", "body") — unique
+   * per bot. (bot, component) is the peer's ADDRESS; directed traffic and
    * presence are keyed by it. Devices only.
    */
   component?: string;
@@ -75,7 +78,7 @@ export interface HelloFrame {
   /**
    * Capability tags this component serves — e.g. phone: ["voice","face",
    * "camera"], body: ["servo"]. Station modules route by capability
-   * (directory `resolveCap`), so differently-shaped docks need no station
+   * (directory `resolveCap`), so differently-shaped bots need no station
    * changes.
    */
   caps?: string[];
@@ -120,12 +123,15 @@ export interface WelcomeFrame {
   id: string;
   serverTime: number;
   /**
-   * The dock this device is bound to (docs/modules/runtime-dock-binding.md).
-   * Resolved from the station's deviceId→dock binding when the device dials in
-   * with no `dock` of its own. `null` ⇒ UNCLAIMED — the device idles and shows
+   * The bot this device is bound to (docs/modules/runtime-bot-binding.md).
+   * Resolved from the station's deviceId→bot binding when the device dials in
+   * with no `bot` of its own. `null` ⇒ UNCLAIMED — the device idles and shows
    * up in the console to be claimed. Re-sent (directed) the moment a console
    * claim binds it, so it adopts without reconnecting.
    */
+  bot?: string | null;
+  /** LEGACY wire alias for `bot` — always mirrored so deployed firmware/apps
+   *  that read `dock` keep working. Remove after the fleet reflashes. */
   dock?: string | null;
   /** The slot the device fills, derived from its `kind` (phone/body). */
   component?: string | null;
@@ -154,16 +160,16 @@ export function isInboundFrame(v: unknown): v is InboundFrame {
 
 // ── addressing ───────────────────────────────────────────────────────────────
 
-/** A component address: which slot of which dock. Resolved to the live peer
+/** A component address: which slot of which bot. Resolved to the live peer
  *  by the hub at fan-out time (see BusMessage.toAddr). */
 export interface ComponentAddr {
-  dock: string;
+  bot: string;
   component: string;
 }
 
-/** Which dock slot a device's software fills, derived from its hello `kind`
- *  (docs/modules/runtime-dock-binding.md). Lets a console claim assign a
- *  slot from the device alone — the operator only picks a dock NAME. Returns
+/** Which bot slot a device's software fills, derived from its hello `kind`
+ *  (docs/modules/runtime-bot-binding.md). Lets a console claim assign a
+ *  slot from the device alone — the operator only picks a bot NAME. Returns
  *  undefined for software with no canonical slot. */
 const KIND_COMPONENT: Record<string, string> = {
   'dock-android-app': 'phone',
@@ -173,9 +179,9 @@ export function componentForKind(kind?: string): string | undefined {
   return kind ? KIND_COMPONENT[kind] : undefined;
 }
 
-// ── dock directory ───────────────────────────────────────────────────────────
+// ── bot directory ───────────────────────────────────────────────────────────
 
-/** One component of a dock, as the station currently sees it. */
+/** One component of a bot, as the station currently sees it. */
 /** Cheap link-health snapshot a device folds into each heartbeat. */
 export interface PeerHealth {
   /** live signal to the AP (dBm; -50 strong … -90 dying). */
@@ -188,8 +194,8 @@ export interface PeerHealth {
   ts?: number;
 }
 
-export interface DockComponent {
-  /** the slot name within the dock ("phone", "body", …). */
+export interface BotComponent {
+  /** the slot name within the bot ("phone", "body", …). */
   component: string;
   /** the software in the slot ("dock-android-app", "dock-body-fw"). */
   kind?: string;
@@ -212,24 +218,26 @@ export interface DockComponent {
 }
 
 /**
- * What the station knows about one named dock: its expected composition (the
+ * What the station knows about one named bot: its expected composition (the
  * manifest) and the live state of each component. Published on the `station`
- * topic (kind `dock-updated`) whenever it changes; per-member `presence`
- * frames are additionally directed to the dock's own components so every
+ * topic (kind `bot-updated`) whenever it changes; per-member `presence`
+ * frames are additionally directed to the bot's own components so every
  * component knows whether its siblings are online.
  */
-export interface DockInfo {
-  /** the dock name from peers' hello, e.g. "anne-bot". */
+export interface BotInfo {
+  /** the bot name from peers' hello, e.g. "anne-bot". */
   name: string;
-  /** expected component slots (from the dockManifest config; observed slots
-   *  are merged in so an undeclared dock still renders). */
+  /** expected component slots (from the botManifest config; observed slots
+   *  are merged in so an undeclared bot still renders). */
   manifest: string[];
-  components: DockComponent[];
+  components: BotComponent[];
 }
 
 /** The per-member sibling-presence frame (station topic, kind `presence`,
- *  directed to each online component of the dock). */
+ *  directed to each online component of the bot). */
 export interface PresenceFrame {
-  dock: string;
-  components: Array<Pick<DockComponent, 'component' | 'kind' | 'online' | 'build'>>;
+  bot: string;
+  /** LEGACY wire alias for `bot` (see WelcomeFrame.dock). Always mirrored. */
+  dock?: string;
+  components: Array<Pick<BotComponent, 'component' | 'kind' | 'online' | 'build'>>;
 }

@@ -1,8 +1,8 @@
 /**
- * PerceptionState — the per-dock rolling "world state". It folds every processor's
- * PerceptionResult into a compact picture of each dock (who's present, identity,
+ * PerceptionState — the per-bot rolling "world state". It folds every processor's
+ * PerceptionResult into a compact picture of each bot (who's present, identity,
  * emotion, recent transcript) so the console and other server consumers see one
- * source of truth. The dock's agent gets the per-result deltas directly (the hub
+ * source of truth. The bot's agent gets the per-result deltas directly (the hub
  * directs them); this aggregate is what the console renders and what future
  * temporal/aggregate processors (category c) build on.
  *
@@ -14,8 +14,8 @@
 import type { Bus } from '../../core/bus.js';
 import type { PerceptionResult } from './result.js';
 
-export interface DockWorldState {
-  dockId: string;
+export interface BotWorldState {
+  botId: string;
   present: boolean;
   identity?: { name: string; confidence: number; since: number };
   emotion?: { kind: string; confidence: number };
@@ -28,8 +28,8 @@ const TRANSCRIPT_KEEP = 10;
 
 export class PerceptionState {
   #bus: Bus;
-  #docks = new Map<string, DockWorldState>();
-  /** per-dock pending identity vote: { name, count }. */
+  #bots = new Map<string, BotWorldState>();
+  /** per-bot pending identity vote: { name, count }. */
 
   constructor(bus: Bus) {
     this.#bus = bus;
@@ -41,13 +41,13 @@ export class PerceptionState {
     });
   }
 
-  get(dockId: string): DockWorldState | undefined { return this.#docks.get(dockId); }
-  all(): DockWorldState[] { return [...this.#docks.values()]; }
+  get(botId: string): BotWorldState | undefined { return this.#bots.get(botId); }
+  all(): BotWorldState[] { return [...this.#bots.values()]; }
 
-  /** Fold one result into its dock's world state, then broadcast the new state. */
+  /** Fold one result into its bot's world state, then broadcast the new state. */
   apply(r: PerceptionResult): void {
-    if (!r || typeof r.dockId !== 'string') return;
-    const s = this.#docks.get(r.dockId) ?? this.#fresh(r.dockId);
+    if (!r || typeof r.botId !== 'string') return;
+    const s = this.#bots.get(r.botId) ?? this.#fresh(r.botId);
     const p = r.payload as any;
 
     switch (r.kind) {
@@ -71,13 +71,13 @@ export class PerceptionState {
     }
 
     s.lastUpdated = r.ts;
-    this.#docks.set(r.dockId, s);
+    this.#bots.set(r.botId, s);
     this.#broadcast(s);
   }
 
   // ── identity fusion (debounced) ────────────────────────────────────────────
 
-  #applyIdentity(s: DockWorldState, name: string | null, confidence: number): void {
+  #applyIdentity(s: BotWorldState, name: string | null, confidence: number): void {
     // The face processor already debounces (emits a STABLE identity on change),
     // so we trust it directly. null = unrecognized → keep the current identity
     // (a brief non-match shouldn't wipe the name) until presence drops.
@@ -86,12 +86,12 @@ export class PerceptionState {
     else s.identity = { name, confidence, since: Date.now() };
   }
 
-  #fresh(dockId: string): DockWorldState {
-    return { dockId, present: false, recentTranscript: [], lastUpdated: Date.now() };
+  #fresh(botId: string): BotWorldState {
+    return { botId, present: false, recentTranscript: [], lastUpdated: Date.now() };
   }
 
   /** Publish the aggregated state (kind 'state') so the console panel renders it. */
-  #broadcast(s: DockWorldState): void {
+  #broadcast(s: BotWorldState): void {
     this.#bus.publish({ topic: 'perception', kind: 'state', payload: s, source: 'station' });
   }
 }

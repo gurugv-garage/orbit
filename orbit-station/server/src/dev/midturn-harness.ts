@@ -2,7 +2,7 @@
  * midturn-harness — WI-0/WI-1 of the busy-queue plan
  * (docs/findings/2026-07-13-busy-queue-black-hole.md, Addendum 3).
  *
- * Exercises the mid-turn speech path HEADLESS: no dock, no mic, no speaker.
+ * Exercises the mid-turn speech path HEADLESS: no bot, no mic, no speaker.
  * Fakes the phone + body peers (like fake-phone.ts), drives turns via the
  * brain debug REST, injects speech heard WHILE BUSY via `debug/hear` (no tap —
  * a tap would interrupt), and judges from the same ground truth the RCA used:
@@ -36,7 +36,7 @@ import { WebSocket } from 'ws';
 
 const WS_URL = process.env.STATION_WS ?? 'ws://localhost:8099/ws';
 const HTTP = process.env.STATION_HTTP ?? 'http://localhost:8099';
-const DOCK = process.env.SMOKE_DOCK ?? 'smoke-midturn';
+const BOT = process.env.SMOKE_BOT ?? 'smoke-midturn';
 const BUSY_QUEUE_MAX_AGE_MS = 20_000; // mirrors modules/brain/index.ts (hard const there)
 
 const t0 = Date.now();
@@ -60,9 +60,9 @@ function connect(opts: {
     const ws = new WebSocket(WS_URL, { rejectUnauthorized: false });
     ws.on('open', () => {
       ws.send(JSON.stringify({
-        t: 'hello', role: 'device', id: opts.id, dock: DOCK,
+        t: 'hello', role: 'device', id: opts.id, bot: BOT,
         component: opts.component, kind: opts.kind, caps: opts.caps,
-        label: `${DOCK} ${opts.component} (midturn harness)`,
+        label: `${BOT} ${opts.component} (midturn harness)`,
       }));
       ws.send(JSON.stringify({ t: 'subscribe', topics: opts.topics }));
       if (opts.topics.includes('agent')) {
@@ -84,7 +84,7 @@ const pub = (ws: WebSocket, topic: string, kind: string, payload: unknown) =>
 // ── REST helpers (the brain debug surface) ──────────────────────────────────
 
 async function post(path: string, body: unknown): Promise<any> {
-  const res = await fetch(`${HTTP}/api/brain/${encodeURIComponent(DOCK)}${path}`, {
+  const res = await fetch(`${HTTP}/api/brain/${encodeURIComponent(BOT)}${path}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`POST ${path} → ${res.status} ${await res.text()}`);
@@ -94,9 +94,9 @@ const say = (text: string) => post('/debug/say', { text });
 const hear = (text: string) => post('/debug/hear', { text });
 const think = (text: string) => post('/think', { text, kind: 'midturn-harness' });
 const conv = async (): Promise<{ mode: string }> =>
-  (await fetch(`${HTTP}/api/brain/${encodeURIComponent(DOCK)}/conversation`)).json() as any;
+  (await fetch(`${HTTP}/api/brain/${encodeURIComponent(BOT)}/conversation`)).json() as any;
 const ring = async (): Promise<Array<{ at: number; text: string; decision: string; mode: string }>> =>
-  (await fetch(`${HTTP}/api/brain/${encodeURIComponent(DOCK)}/debug/addressed`)).json() as any;
+  (await fetch(`${HTTP}/api/brain/${encodeURIComponent(BOT)}/debug/addressed`)).json() as any;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -398,7 +398,7 @@ async function f10_thinkingMerge(): Promise<void> {
   check('F10c', spoken.includes('144') && !spoken.includes('24'),
     `one MERGED answer: "${spoken.slice(0, 60)}" — expect 144, not 24`);
   // obs must record the cancelled turn (user requirement)
-  const sid = (await (await fetch(`${HTTP}/api/brain/${DOCK}/sessions`)).json() as Array<{ sessionId: string }>)[0]!.sessionId;
+  const sid = (await (await fetch(`${HTTP}/api/brain/${BOT}/sessions`)).json() as Array<{ sessionId: string }>)[0]!.sessionId;
   const obs = await (await fetch(`${HTTP}/api/observability/sessions/${sid}`)).json() as
     { turns: Array<{ state?: string; merges?: number; trigger?: { text?: string } }> };
   const twelve = obs.turns.filter((t) => t.trigger?.text?.includes(`For run ${RUN}:`));
@@ -423,11 +423,11 @@ async function f10_thinkingMerge(): Promise<void> {
 // ── main ────────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
-  log(`midturn-harness → ${WS_URL} dock=${DOCK} (FIXED-CONTRACT mode: WI-1 busy-queue rework)`);
+  log(`midturn-harness → ${WS_URL} bot=${BOT} (FIXED-CONTRACT mode: WI-1 busy-queue rework)`);
 
   // body peer: ack set_target so motion turns don't stall
   await connect({
-    id: `${DOCK}-esp32`, component: 'body', kind: 'dock-body-fw', caps: ['servo'],
+    id: `${BOT}-esp32`, component: 'body', kind: 'dock-body-fw', caps: ['servo'],
     topics: ['bodylink'],
     onEvent: (ws, kind, payload) => {
       if (kind === 'command') pub(ws, 'bodylink', 'applied', { parts: payload?.parts ?? {} });
@@ -438,7 +438,7 @@ async function main(): Promise<void> {
   // (speech-status true→false, ttsHoldMs long) — the markers the conversation
   // state machine needs to leave 'thinking' the way the real phone does.
   await connect({
-    id: `${DOCK}-phone`, component: 'phone', kind: 'dock-android-app',
+    id: `${BOT}-phone`, component: 'phone', kind: 'dock-android-app',
     caps: ['voice', 'face', 'camera'],
     topics: ['agent', 'station', 'bodylink'],
     onEvent: (ws, kind, payload, topic) => {

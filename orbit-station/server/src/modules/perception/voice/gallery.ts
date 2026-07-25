@@ -45,7 +45,7 @@ export interface VoiceMatch {
 }
 
 /**
- * Thresholds from the 2026-07-14 trial on real far-field dock audio (TitaNet via
+ * Thresholds from the 2026-07-14 trial on real far-field bot audio (TitaNet via
  * sherpa-onnx): same-speaker utterances scored 0.59–0.77 against a single-utterance
  * profile; different speakers ~0.0 (max observed 0.15 under torch-ECAPA, ~0.01 under
  * TitaNet). ≥ MATCH → name the speaker; < REJECT → confidently someone else

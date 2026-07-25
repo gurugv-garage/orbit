@@ -1,5 +1,5 @@
 /**
- * websearch integration — the dock brain's `web_search` tool runs here.
+ * websearch integration — the bot brain's `web_search` tool runs here.
  *
  * Why this exists: the browse skill drives a real headless browser, and every
  * major search engine bot-blocks it (Google serves its /sorry/ "unusual
@@ -40,7 +40,7 @@ export function webSearchEnabled(): boolean {
 /** Ask Gemini (google_search grounding) and return a spoken-answer-ready brief:
  *  the grounded answer plus the source domains it cited. Throws on API failure —
  *  the tool wrapper turns that into a narratable error. */
-export async function webSearch(query: string, dockId: string): Promise<string> {
+export async function webSearch(query: string, botId: string): Promise<string> {
   const key = geminiKey();
   if (!key) throw new Error('no GEMINI_API_KEY');
   const r = await fetch(`${GEMINI_BASE}/${MODEL}:generateContent?key=${key}`, {
@@ -55,7 +55,7 @@ export async function webSearch(query: string, dockId: string): Promise<string> 
   });
   const data = (await r.json()) as any;
   if (!r.ok) throw new Error(`gemini ${r.status}: ${JSON.stringify(data).slice(0, 200)}`);
-  reportGeminiCost(dockId, MODEL, 'web-search', data?.usageMetadata, Date.now());
+  reportGeminiCost(botId, MODEL, 'web-search', data?.usageMetadata, Date.now());
 
   const cand = data?.candidates?.[0];
   const text: string = (cand?.content?.parts ?? [])

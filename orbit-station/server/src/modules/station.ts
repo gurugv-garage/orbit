@@ -2,7 +2,7 @@
  * Station module — meta endpoints about the station itself.
  *   GET /api/station/health    liveness + uptime
  *   GET /api/station/modules   what's registered
- *   GET /api/station/peers     live WS roster (docks, firmware, browsers)
+ *   GET /api/station/peers     live WS roster (bots, firmware, browsers)
  */
 
 import { json } from '../core/http.js';

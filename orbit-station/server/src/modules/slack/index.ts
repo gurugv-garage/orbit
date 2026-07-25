@@ -1,5 +1,5 @@
 /**
- * Slack module — the dock HEARING Slack (inbound), via Socket Mode.
+ * Slack module — the bot HEARING Slack (inbound), via Socket Mode.
  *
  * Outbound Slack (post / upload / react) is the stateless `integrations/slack.ts`
  * helper the brain tools call directly. THIS module is the inbound side: it opens
@@ -13,13 +13,13 @@
  *     don't even wake the brain) — matches "hears any channel, processes none yet".
  *   - @MENTIONS and DMs get an immediate CANNED reply ("feature coming soon"),
  *     so the inbound→outbound loop is closed end to end. Routing them into the
- *     dock's live conversational session (a real answer) comes in a follow-up.
+ *     bot's live conversational session (a real answer) comes in a follow-up.
  *
  *   GET /api/slack/status   token presence + socket state + counts
  *   GET /api/slack/feed     the rolling recent-events feed (newest first)
  *
  * No `SLACK_APP_TOKEN` → the module is inert (status reports it), exactly like a
- * dock with no Slack configured.
+ * bot with no Slack configured.
  */
 
 import type { Bus } from '../../core/bus.js';
@@ -66,7 +66,7 @@ export function slackModule(): StationModule {
       source: 'station',
     });
 
-    // RESPONDING: routing into the dock's live session is still PARKED. For now,
+    // RESPONDING: routing into the bot's live session is still PARKED. For now,
     // a @mention or DM gets an immediate CANNED reply so the loop is closed end
     // to end (someone pings orbit → orbit answers). Plain channel messages stay
     // ignored. The real "respond in session" logic replaces this block later.

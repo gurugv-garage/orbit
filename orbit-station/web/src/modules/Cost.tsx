@@ -1,7 +1,7 @@
 /**
  * Cost — LLM spend dashboard. Reads the observability cost rollups
  * (/api/observability/cost/{summary,series}); pi computes per-call cost from its
- * model pricing table, the station sums it. Breakdowns by dock (source), use case
+ * model pricing table, the station sums it. Breakdowns by bot (source), use case
  * (Conversation / Speech-to-text / Summarizer / Memory / Background tasks), and
  * model, plus a per-day stacked chart and a window-total donut.
  *
@@ -33,7 +33,7 @@ const WINDOWS: Array<{ id: string; label: string; blurb: string; singleDay?: boo
 const DEFAULT_WINDOW = WINDOWS.find((w) => w.id === '7d')!;
 
 const GROUPS: Array<{ value: GroupBy; label: string; noun: string }> = [
-  { value: 'source', label: 'Dock', noun: 'dock' },
+  { value: 'source', label: 'Bot', noun: 'bot' },
   { value: 'usecase', label: 'Use case', noun: 'use case' },
   { value: 'model', label: 'Model', noun: 'model' },
 ];
@@ -43,7 +43,7 @@ const fmtTok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`)
 
 // Entity-stable colors: a category keeps its color forever — across windows,
 // groupings, and views — never assigned by rank or appearance order (rank changes
-// day to day; identity doesn't). Known use cases are pinned; anything new (docks,
+// day to day; identity doesn't). Known use cases are pinned; anything new (bots,
 // models, future use cases) gets a deterministic hashed pastel hue. The folded
 // "Other" bucket is always gray — it's a remainder, not an identity.
 const PINNED: Record<string, string> = {
@@ -222,7 +222,7 @@ export function Cost() {
           <li><b>bench grader</b> — the LLM-as-judge in the bench harness isn't wired into this rollup.</li>
           <li><b>external research script</b> — the brain's research tool spawns a script outside the station; any LLM spend inside it is invisible here.</li>
         </ul>
-        <p className="muted">All figures are list prices from a hand-maintained table — free-tier keys still show list cost, and a model missing from the table records tokens at $0. Station-side console calls (capture-*, mem-embed) are attributed to the “station” source, not a dock.</p>
+        <p className="muted">All figures are list prices from a hand-maintained table — free-tier keys still show list cost, and a model missing from the table records tokens at $0. Station-side console calls (capture-*, mem-embed) are attributed to the “station” source, not a bot.</p>
       </div>
 
       {tip && <Tooltip tip={tip} />}

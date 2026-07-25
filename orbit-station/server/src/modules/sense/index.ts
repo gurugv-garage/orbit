@@ -85,7 +85,7 @@ async function sttCall(pcm: Int16Array): Promise<{ text: string; model?: string;
 /** A transcript that is probably a transient/noise hallucination, not speech:
  *  almost no lexical content, or a bare backchannel filler (a click train reads
  *  as "Mm-hmm." to parakeet). Tagged, never dropped — same philosophy as the
- *  dock pipeline (the summarizer/reader decides; the record keeps the raw). */
+ *  bot pipeline (the summarizer/reader decides; the record keeps the raw). */
 function looksLikeNoise(text: string, durMs: number): boolean {
   if (text.replace(/[^a-z0-9]/gi, '').length < 3) return true;
   return durMs < 1500 && /^(mm+-?h?mm*|uh-?huh|h+mm*|huh)[.!?]?$/i.test(text.trim());
@@ -152,7 +152,7 @@ export function senseModule(server: Server): StationModule {
     };
     node.detector.onSpeechStart = (startedAt) => { node.speechSince = startedAt.getTime(); };
     // LIVE interims: re-transcribe the utterance-so-far every ~800 ms while the
-    // person is still talking (dock pattern) — the UI shows the growing partial,
+    // person is still talking (bot pattern) — the UI shows the growing partial,
     // so the felt latency is near-zero even though the final still waits for the
     // endpoint. Best-effort; the endpointed final is authoritative.
     node.detector.shouldInterim = () => true;
@@ -166,7 +166,7 @@ export function senseModule(server: Server): StationModule {
         if (t && !superseded) node.interim = { text: t.text, ts: startedAt.getTime() };
       } catch { /* interims are best-effort */ }
     };
-    // This node's own silence floor. At the dock's 0.012 the sense mic's ambient
+    // This node's own silence floor. At the bot's 0.012 the sense mic's ambient
     // (0.005-0.018 post-gain with someone in the room) starves the endpointer —
     // measured 2026-07-25: 24 s+ single utterances, transcripts felt "extremely
     // slow" while parakeet itself ran 150-200 ms. Trade-off measured live:
@@ -179,7 +179,7 @@ export function senseModule(server: Server): StationModule {
     // would each reset the 1.3 s endpoint silence run and starve it (measured:
     // 7.8 s to endpoint while typing). Tolerate blips up to ~5 frames.
     node.detector.endpointBlipMs = Number(process.env.SENSE_ENDPOINT_BLIP_MS ?? 150);
-    // 1300 ms protects mid-sentence pauses in dock CONVERSATION; a monitoring
+    // 1300 ms protects mid-sentence pauses in bot CONVERSATION; a monitoring
     // console can commit faster — with interims covering the wait, 1000 ms cuts
     // ~300 ms off every final for a small extra split risk.
     node.detector.endpointMs = Number(process.env.SENSE_ENDPOINT_MS ?? 1000);

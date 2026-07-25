@@ -2,7 +2,7 @@
  * SlackSocket event-classifier tests (node:test). No network — we test the pure
  * `classifyEvent` that the socket runs on each inbound Slack event. Proves human
  * messages/mentions/DMs are surfaced with the right kind, and the bot's own +
- * subtype/system events are dropped (so the dock never reacts to itself).
+ * subtype/system events are dropped (so the bot never reacts to itself).
  *
  *   npm test --workspace server
  */

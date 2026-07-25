@@ -1,7 +1,7 @@
 /**
  * isStopIntent fixture table — WI-2's committed precision/recall record
  * (busy-queue-black-hole.md Addendum 3). Positives are reflex stops a user
- * says over the dock's reply/motion; negatives are content that HAPPENS to
+ * says over the bot's reply/motion; negatives are content that HAPPENS to
  * contain stop words and must go to the busy queue instead (a false cancel
  * eats a real reply — precision beats recall).
  */
@@ -100,7 +100,7 @@ test('STT mishear tolerance: leading "So" for "Stop" (live 2026-07-13)', () => {
 
 // ── embedded stop DIRECTIVES (2026-07-15, the polite-pause live test:
 // "I want you to stop talking" said during the barge hold queued as content
-// and the dock resumed) ──────────────────────────────────────────────────────
+// and the bot resumed) ──────────────────────────────────────────────────────
 
 test('directives: explicit stop commands match even inside a sentence', async () => {
   const { classifyStopIntent } = await import('./stop-intent.js');
@@ -124,7 +124,7 @@ test('directives: negated or noun-ish uses stay content', async () => {
     'The teacher told everyone in the class to please stop talking during the entire lesson yesterday afternoon.', // > MAX_DIRECTIVE_TOKENS
     'I was not talking to you about the budget.',
     // the 11 confirmed misfires of the first "(to|can|…) stop" cut — each
-    // dismissed the dock mid-conversation before the second-person tightening:
+    // dismissed the bot mid-conversation before the second-person tightening:
     'Is it going to stop raining today?',
     'Can we please stop at the pharmacy on the way home?',
     'How do I stop it?',
@@ -158,7 +158,7 @@ test('classify: wait/hold-on are PAUSE; stop/shut-up family is DISMISS; dismiss 
 });
 
 // ── BARGE trailing-stop relaxation (2026-07-21, RCA barge-stop-continues) ─────
-// During an active barge-hold the dock's OWN TTS tail gets prepended to the
+// During an active barge-hold the bot's OWN TTS tail gets prepended to the
 // user's "stop" by STT ("all the kick stop"). With duringBarge=true a SHORT
 // utterance ending in a dismissal core dismisses; cold, the same text is content.
 

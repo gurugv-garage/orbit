@@ -5,9 +5,9 @@
  * read "everything since timestamp T", not just a volatile in-memory tail.
  *
  * Design (deliberately simple — storage is cheap; consumption is the real constraint, §7c):
- *   • append-only JSONL per dock, day-bucketed:  .data/perception/records/<dock>/<YYYY-MM-DD>.jsonl
+ *   • append-only JSONL per bot, day-bucketed:  .data/perception/records/<bot>/<YYYY-MM-DD>.jsonl
  *   • on boot: load the recent tail (records within RETAIN_MS) back into the ring, so a
- *     restart doesn't amnesia-wipe the dock's recent perception.
+ *     restart doesn't amnesia-wipe the bot's recent perception.
  *   • time-based trim + SELF-COMPRESS: a background sweep (selfCompressAndTrim) compresses records
  *     older than RETAIN_MS into durable span-summaries BEFORE removing them (at record granularity,
  *     incl. the aged tail of today's file), so the timeline compresses but never has a hole (§7c).
@@ -29,29 +29,29 @@ const ROOT = dataPath('perception', 'records');
  *  time (§7c). Env-tunable. */
 const RETAIN_MS = Number(process.env.PERCEPTION_RETAIN_MS ?? 6 * 3600_000);
 /** How long the SELF-COMPRESSED tail (span-summaries) is retained — much longer than raw, since
- *  it's tiny and IS the dock's older memory. Beyond this the older self even forgets the digest.
+ *  it's tiny and IS the bot's older memory. Beyond this the older self even forgets the digest.
  *  Default 30 days. §7c: "store liberally by time." */
 const SUMMARY_RETAIN_MS = Number(process.env.PERCEPTION_SUMMARY_RETAIN_MS ?? 30 * 24 * 3600_000);
 /** Persistence is opt-outable (tests / ephemeral runs). */
 const ENABLED = process.env.PERCEPTION_PERSIST !== '0';
 
-const dockDir = (dock: string) => join(ROOT, dock);
-const dayFile = (dock: string, iso: string) => join(dockDir(dock), `${iso.slice(0, 10)}.jsonl`);
-/** The self-compressed tail lives in ONE append-only file per dock, kept OUT of the day-file
+const botDir = (bot: string) => join(ROOT, bot);
+const dayFile = (bot: string, iso: string) => join(botDir(bot), `${iso.slice(0, 10)}.jsonl`);
+/** The self-compressed tail lives in ONE append-only file per bot, kept OUT of the day-file
  *  glob so the raw-trim sweep never touches it — it's part of the same perception stream, just
  *  the older, lossy fidelity (§7c: "one stream, two fidelities"). */
-const summaryFile = (dock: string) => join(dockDir(dock), 'span-summaries.jsonl');
+const summaryFile = (bot: string) => join(botDir(bot), 'span-summaries.jsonl');
 /** Only day-files are RAW records; `span-summaries.jsonl` is the compressed tail and must be
  *  excluded from raw reads/trims. A day-file name is `YYYY-MM-DD.jsonl`. */
 const isDayFile = (f: string) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f);
 
-/** Append one record to the dock's day-bucketed JSONL (best-effort; a write failure must not
+/** Append one record to the bot's day-bucketed JSONL (best-effort; a write failure must not
  *  break the live pipeline — perception keeps flowing, we just lose durability for that record). */
 export function persistRecord(rec: SnapshotRecord): void {
   if (!ENABLED) return;
   try {
-    mkdirSync(dockDir(rec.dockId), { recursive: true });
-    appendFileSync(dayFile(rec.dockId, rec.interval.from), JSON.stringify(rec) + '\n');
+    mkdirSync(botDir(rec.botId), { recursive: true });
+    appendFileSync(dayFile(rec.botId, rec.interval.from), JSON.stringify(rec) + '\n');
   } catch { /* durability is best-effort; never break the live add() */ }
 }
 
@@ -69,19 +69,19 @@ function dedupeLastWins(recs: SnapshotRecord[]): SnapshotRecord[] {
   return recs.filter((r, i) => lastIdx.get(recKey(r)) === i);
 }
 
-/** Load the recent tail (records whose start is within `withinMs` of `nowMs`) for a dock, so a
+/** Load the recent tail (records whose start is within `withinMs` of `nowMs`) for a bot, so a
  *  restart restores recent perception into the ring. Reads only the day-files that could hold
  *  in-window records. Ascending by interval.from, last-wins reconciled. */
-export function loadRecent(dock: string, nowMs: number, withinMs = RETAIN_MS): SnapshotRecord[] {
-  if (!ENABLED || !existsSync(dockDir(dock))) return [];
+export function loadRecent(bot: string, nowMs: number, withinMs = RETAIN_MS): SnapshotRecord[] {
+  if (!ENABLED || !existsSync(botDir(bot))) return [];
   const cutoffIso = new Date(nowMs + 5.5 * 3600_000 - withinMs).toISOString(); // IST-ish cutoff for string compare
   const out: SnapshotRecord[] = [];
-  const days = readdirSync(dockDir(dock)).filter(isDayFile).sort();
+  const days = readdirSync(botDir(bot)).filter(isDayFile).sort();
   // only days >= the cutoff day can contain in-window records
   const cutoffDay = cutoffIso.slice(0, 10);
   for (const f of days) {
     if (f.slice(0, 10) < cutoffDay) continue;
-    for (const line of readFileSync(join(dockDir(dock), f), 'utf8').split('\n')) {
+    for (const line of readFileSync(join(botDir(bot), f), 'utf8').split('\n')) {
       if (!line.trim()) continue;
       try {
         const r = JSON.parse(line) as SnapshotRecord;
@@ -93,16 +93,16 @@ export function loadRecent(dock: string, nowMs: number, withinMs = RETAIN_MS): S
   return dedupeLastWins(out);
 }
 
-/** Read all persisted records for a dock whose start is at/after `sinceIso` — the durable
+/** Read all persisted records for a bot whose start is at/after `sinceIso` — the durable
  *  "span since T" the introspection checkpoint reads (may reach back further than the ring).
  *  Last-wins reconciled so an enriched (re-appended) record shows only its patched version. */
-export function recordsSince(dock: string, sinceIso: string): SnapshotRecord[] {
-  if (!ENABLED || !existsSync(dockDir(dock))) return [];
+export function recordsSince(bot: string, sinceIso: string): SnapshotRecord[] {
+  if (!ENABLED || !existsSync(botDir(bot))) return [];
   const out: SnapshotRecord[] = [];
   const sinceDay = sinceIso.slice(0, 10);
-  for (const f of readdirSync(dockDir(dock)).filter(isDayFile).sort()) {
+  for (const f of readdirSync(botDir(bot)).filter(isDayFile).sort()) {
     if (f.slice(0, 10) < sinceDay) continue;
-    for (const line of readFileSync(join(dockDir(dock), f), 'utf8').split('\n')) {
+    for (const line of readFileSync(join(botDir(bot), f), 'utf8').split('\n')) {
       if (!line.trim()) continue;
       try {
         const r = JSON.parse(line) as SnapshotRecord;
@@ -116,9 +116,9 @@ export function recordsSince(dock: string, sinceIso: string): SnapshotRecord[] {
 
 /** Read the self-compressed tail (span-summaries) whose span STARTS at/after `sinceIso`. These
  *  are `kind:'summary'` records — perception at its older, lossy fidelity (§7c). */
-export function spanSummariesSince(dock: string, sinceIso: string): SnapshotRecord[] {
+export function spanSummariesSince(bot: string, sinceIso: string): SnapshotRecord[] {
   if (!ENABLED) return [];
-  const f = summaryFile(dock);
+  const f = summaryFile(bot);
   if (!existsSync(f)) return [];
   const out: SnapshotRecord[] = [];
   for (const line of readFileSync(f, 'utf8').split('\n')) {
@@ -133,49 +133,49 @@ export function spanSummariesSince(dock: string, sinceIso: string): SnapshotReco
   return out;
 }
 
-/** Read persisted records for a dock whose start falls in `[fromIso, toIso]` — the bounded
+/** Read persisted records for a bot whose start falls in `[fromIso, toIso]` — the bounded
  *  form of `recordsSince` the console's OFFLINE history view reads (a pinned window over what's
  *  still retained on disk). Raw records only; span-summaries come via `spanSummariesInWindow`. */
-export function recordsInWindow(dock: string, fromIso: string, toIso: string): SnapshotRecord[] {
-  return recordsSince(dock, fromIso).filter((r) => r.interval.from <= toIso);
+export function recordsInWindow(bot: string, fromIso: string, toIso: string): SnapshotRecord[] {
+  return recordsSince(bot, fromIso).filter((r) => r.interval.from <= toIso);
 }
 
 /** Span-summaries (the compressed older tail) whose span OVERLAPS `[fromIso, toIso]`: it starts
  *  at/before the window end and ends at/after the window start. */
-export function spanSummariesInWindow(dock: string, fromIso: string, toIso: string): SnapshotRecord[] {
-  return spanSummariesSince(dock, fromIso).filter((r) => r.interval.from <= toIso);
+export function spanSummariesInWindow(bot: string, fromIso: string, toIso: string): SnapshotRecord[] {
+  return spanSummariesSince(bot, fromIso).filter((r) => r.interval.from <= toIso);
 }
 
-/** One dock's on-disk history extent — what the console needs to OFFER it as a selectable source
+/** One bot's on-disk history extent — what the console needs to OFFER it as a selectable source
  *  and bound its time-range picker, without loading the records. Derived cheaply from the day-file
  *  names (the span edges) + a tail read of the newest day (lastSeen) + the summaries file existence.
- *  Returns null for a dock dir with no raw day-files AND no summaries (nothing to show). */
-export interface DockHistory {
-  dock: string;
+ *  Returns null for a bot dir with no raw day-files AND no summaries (nothing to show). */
+export interface BotHistory {
+  bot: string;
   from: string | null;   // earliest retained record day (00:00) — coarse, from the oldest day-file
   to: string | null;     // lastSeen (below) or the newest day — the span's right edge
   lastSeen: string | null; // interval.from of the newest persisted record (fine-grained)
   hasSummaries: boolean; // a span-summaries.jsonl exists (older, compressed fidelity available)
   days: number;          // count of raw day-files retained
-  bytes: number;         // on-disk size of this dock's raw day-files + summaries (statSync, no reads).
+  bytes: number;         // on-disk size of this bot's raw day-files + summaries (statSync, no reads).
                          // Surfaced in the console because vision records carry the frames qwen saw
                          // (inputImages/reusedFromB64 base64 JPEGs) → ~99% of the bytes are images, so
-                         // a live dock's day-file balloons to 100+MB before the 6h raw-trim reclaims it.
+                         // a live bot's day-file balloons to 100+MB before the 6h raw-trim reclaims it.
                          // Making the cost visible (it's an intentional debug/review payload, not a leak).
 }
-export function dockHistory(dock: string): DockHistory | null {
-  if (!ENABLED || !existsSync(dockDir(dock))) return null;
+export function botHistory(bot: string): BotHistory | null {
+  if (!ENABLED || !existsSync(botDir(bot))) return null;
   let entries: string[];
-  try { entries = readdirSync(dockDir(dock)); } catch { return null; }
+  try { entries = readdirSync(botDir(bot)); } catch { return null; }
   const days = entries.filter(isDayFile).sort();
-  const hasSummaries = existsSync(summaryFile(dock));
+  const hasSummaries = existsSync(summaryFile(bot));
   if (!days.length && !hasSummaries) return null;
   // The RAW extent, from the day-file names + a tail read of the newest day for lastSeen.
   const rawFrom = days.length ? `${days[0]!.slice(0, 10)}T00:00` : null;
   let lastSeen: string | null = null;
   if (days.length) {
     try {
-      const lines = readFileSync(join(dockDir(dock), days[days.length - 1]!), 'utf8').split('\n');
+      const lines = readFileSync(join(botDir(bot), days[days.length - 1]!), 'utf8').split('\n');
       for (let i = lines.length - 1; i >= 0 && !lastSeen; i--) {
         if (!lines[i]!.trim()) continue;
         try { lastSeen = (JSON.parse(lines[i]!) as SnapshotRecord).interval?.from ?? null; } catch { /* torn line — keep scanning up */ }
@@ -183,37 +183,37 @@ export function dockHistory(dock: string): DockHistory | null {
     } catch { /* unreadable → leave lastSeen null */ }
   }
   const rawTo = lastSeen ?? (days.length ? `${days[days.length - 1]!.slice(0, 10)}T23:59` : null);
-  // The SUMMARY extent (span-summaries.jsonl, appended in time order) — so a dock whose raw has all
+  // The SUMMARY extent (span-summaries.jsonl, appended in time order) — so a bot whose raw has all
   // aged out (summaries-only) still reports a real span, and `from`/`to` cover BOTH fidelities. Else
   // the default history window (rawFrom/rawTo, or a now−6h fallback) would miss the older digests.
   let sumFrom: string | null = null, sumTo: string | null = null;
   if (hasSummaries) {
     try {
-      const lines = readFileSync(summaryFile(dock), 'utf8').split('\n').filter((l) => l.trim());
+      const lines = readFileSync(summaryFile(bot), 'utf8').split('\n').filter((l) => l.trim());
       for (const l of lines) { try { sumFrom = (JSON.parse(l) as SnapshotRecord).interval?.from ?? null; break; } catch { /* torn */ } }
       for (let i = lines.length - 1; i >= 0 && !sumTo; i--) { try { sumTo = (JSON.parse(lines[i]!) as SnapshotRecord).interval?.to ?? null; } catch { /* torn */ } }
     } catch { /* unreadable */ }
   }
   // On-disk size: stat the raw day-files + the summaries file (metadata only, no content read).
   let bytes = 0;
-  for (const f of days) { try { bytes += statSync(join(dockDir(dock), f)).size; } catch { /* raced away */ } }
-  if (hasSummaries) { try { bytes += statSync(summaryFile(dock)).size; } catch { /* */ } }
+  for (const f of days) { try { bytes += statSync(join(botDir(bot), f)).size; } catch { /* raced away */ } }
+  if (hasSummaries) { try { bytes += statSync(summaryFile(bot)).size; } catch { /* */ } }
   const min = (a: string | null, b: string | null) => a && b ? (a < b ? a : b) : (a ?? b);
   const max = (a: string | null, b: string | null) => a && b ? (a > b ? a : b) : (a ?? b);
   const from = min(rawFrom, sumFrom);
   const to = max(rawTo, sumTo);
-  return { dock, from, to, lastSeen: lastSeen ?? sumTo, hasSummaries, days: days.length, bytes };
+  return { bot, from, to, lastSeen: lastSeen ?? sumTo, hasSummaries, days: days.length, bytes };
 }
 
-/** Every dock that has ANY on-disk perception history — the directory the console merges with the
- *  set of live producers to build its source selector (so an offline dock is still selectable). */
-export function listDockHistory(): DockHistory[] {
+/** Every bot that has ANY on-disk perception history — the directory the console merges with the
+ *  set of live producers to build its source selector (so an offline bot is still selectable). */
+export function listBotHistory(): BotHistory[] {
   if (!ENABLED || !existsSync(ROOT)) return [];
-  let docks: string[];
-  try { docks = readdirSync(ROOT); } catch { return []; }
-  return docks
-    .map((d) => dockHistory(d))
-    .filter((h): h is DockHistory => h !== null)
+  let bots: string[];
+  try { bots = readdirSync(ROOT); } catch { return []; }
+  return bots
+    .map((d) => botHistory(d))
+    .filter((h): h is BotHistory => h !== null)
     .sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? '')); // most-recently-seen first
 }
 
@@ -245,7 +245,7 @@ const hourBucket = (iso: string): string => {
  * `summarizeSpan(records)` is injected (the caller wires the Gemini digest) so retention has no
  * dependency on Gemini. Async: an hour's raw is removed ONLY after its summary is durably written —
  * a summarizer failure keeps the raw (retry next sweep), never silent data loss. When no summarizer
- * is wired (tests), aged raw is dropped without a digest (the pre-§7c behaviour). Returns the docks
+ * is wired (tests), aged raw is dropped without a digest (the pre-§7c behaviour). Returns the bots
  * whose data changed.
  */
 export async function selfCompressAndTrim(
@@ -262,8 +262,8 @@ export async function selfCompressAndTrim(
   const openBucket = hourBucket(cutoffIso);
   const summaryCutoffIso = new Date(nowMs + 5.5 * 3600_000 - SUMMARY_RETAIN_MS).toISOString();
   const touched: string[] = [];
-  for (const dock of readdirSync(ROOT)) {
-    const dir = dockDir(dock);
+  for (const bot of readdirSync(ROOT)) {
+    const dir = botDir(bot);
     let changed = false;
     for (const f of readdirSync(dir).filter(isDayFile)) {
       // fast skip: a day-file whose whole day is newer than the cutoff day can't hold old records
@@ -299,14 +299,14 @@ export async function selfCompressAndTrim(
           const from = rawRecs[0]!.interval.from;
           const to = rawRecs[rawRecs.length - 1]!.interval.to;
           const rec: SnapshotRecord = {
-            ts: from, tz: 'IST', dockId: dock,
+            ts: from, tz: 'IST', botId: bot,
             source: { id: 'span-summary', kind: 'summary', device: 'station', host: 'station' },
             model: { name: 'gemini-summarizer', endpoint: 'in-process' },
             interval: { from, to, durationMs: Math.max(0, Date.parse(to) - Date.parse(from)) },
             payload: { text, hour: bkt, spanRecords: rawRecs.length, compressedAt: new Date(nowMs).toISOString() },
           };
           try {
-            appendFileSync(summaryFile(dock), JSON.stringify(rec) + '\n'); anyCompressed = true;
+            appendFileSync(summaryFile(bot), JSON.stringify(rec) + '\n'); anyCompressed = true;
             // SECOND output of the one summarizer pass (§7c): extract durable facts from this same
             // hour into the memory store. Best-effort — a failure here must NOT keep the raw (the
             // digest already succeeded); facts are a bonus, the compression is the contract.
@@ -327,7 +327,7 @@ export async function selfCompressAndTrim(
       } catch { /* */ }
     }
     // trim the compressed tail on its own (much longer) horizon
-    const sf = summaryFile(dock);
+    const sf = summaryFile(bot);
     if (existsSync(sf)) {
       try {
         const kept = readFileSync(sf, 'utf8').split('\n').filter((l) => {
@@ -337,10 +337,10 @@ export async function selfCompressAndTrim(
         writeFileSync(sf, kept.length ? kept.join('\n') + '\n' : '');
       } catch { /* */ }
     }
-    if (changed) touched.push(dock);
+    if (changed) touched.push(bot);
   }
   return touched;
 }
 
-export const retentionPaths = { ROOT, dockDir, dayFile, summaryFile };
+export const retentionPaths = { ROOT, botDir, dayFile, summaryFile };
 export const retentionConfig = { RETAIN_MS, SUMMARY_RETAIN_MS, ENABLED };

@@ -12,11 +12,11 @@
  * multi-step, tools), not a station round-trip.
  *
  * Shipped: frame / recognize (need 'camera'), move (needs 'servo'). Add a new
- * capability = one `register(...)` call. `hasDockCap` is
- * `directory.resolveCap(dock, cap) != null`, so a dock not serving that component
+ * capability = one `register(...)` call. `hasBotCap` is
+ * `directory.resolveCap(bot, cap) != null`, so a bot not serving that component
  * never sees or runs the capability.
  */
-import type { Directory } from '../../docks/directory.js';
+import type { Directory } from '../../bots/directory.js';
 import type { MotionExecutor } from '../../bodylink/motion.js';
 import type { FaceToolsApi } from '../../perception/index.js';
 import type { PerceiveStore } from '../../perception/perceive.js';
@@ -27,52 +27,52 @@ export interface CapabilityDeps {
   directory: Directory;
   motion: MotionExecutor;
   getFaces: () => FaceToolsApi | undefined;
-  /** the live per-dock on-device face-track store (the `perceive` stream) — the FAST
+  /** the live per-bot on-device face-track store (the `perceive` stream) — the FAST
    *  face source the faceFollow `face-track` capability reads. */
   getPerceive: () => PerceiveStore | undefined;
-  /** ms since the last SALIENT perception event for a dock (confident speech, notable
+  /** ms since the last SALIENT perception event for a bot (confident speech, notable
    *  sound, vision change, identity/motion transition), or null when unknown — the
    *  boredom-on-coherence pulse (coherence-layer.md step 5). */
-  msSinceSalient: (dock: string) => number | null;
+  msSinceSalient: (bot: string) => number | null;
   /** the live faceGestures choreography table (config-backed) — the `gesture` capability. */
   getGestures: () => Record<string, MoveStep[]>;
-  /** enqueue a self-thought autonomous turn on the dock's brain session (the `think`
+  /** enqueue a self-thought autonomous turn on the bot's brain session (the `think`
    *  capability) — the brain authors + speaks the actual line, with all its usual
    *  deferral rules (user turns win, defers while listening/speaking, stale drops).
    *  `via` = the raising source (e.g. "mood:curious.wonder") for the obs trace. */
-  enqueueThought: (dock: string, text: string, coalesceKey?: string, via?: string) => void;
+  enqueueThought: (bot: string, text: string, coalesceKey?: string, via?: string) => void;
 }
 
-/** The dock's live camera streamId (the SFU producer serving 'camera'), or undefined. */
-function streamFor(d: CapabilityDeps, dock: string): string | undefined {
-  return d.directory.resolveCap(dock, 'camera')?.id;
+/** The bot's live camera streamId (the SFU producer serving 'camera'), or undefined. */
+function streamFor(d: CapabilityDeps, bot: string): string | undefined {
+  return d.directory.resolveCap(bot, 'camera')?.id;
 }
 
-/** Pull the latest decoded frame of the dock's live stream as a base64 JPEG. */
-function currentFrame(d: CapabilityDeps, dock: string): string | undefined {
-  const streamId = streamFor(d, dock);
+/** Pull the latest decoded frame of the bot's live stream as a base64 JPEG. */
+function currentFrame(d: CapabilityDeps, bot: string): string | undefined {
+  const streamId = streamFor(d, bot);
   return streamId ? d.getFaces()?.frame(streamId) : undefined;
 }
 
 /** Build the registry with the station's task capabilities wired to live APIs. */
 export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
-  const hasDockCap = (dock: string, cap: string) => d.directory.resolveCap(dock, cap) != null;
-  const reg = new CapabilityRegistry(hasDockCap);
+  const hasBotCap = (bot: string, cap: string) => d.directory.resolveCap(bot, cap) != null;
+  const reg = new CapabilityRegistry(hasBotCap);
 
   reg.register({
     op: 'frame', requires: 'camera',
-    describe: 'await this.frame() → the dock\'s latest camera JPEG (base64). undefined means the camera '
-      + 'stream is momentarily DOWN (NOT that the dock lacks a camera — this op only exists because it '
+    describe: 'await this.frame() → the bot\'s latest camera JPEG (base64). undefined means the camera '
+      + 'stream is momentarily DOWN (NOT that the bot lacks a camera — this op only exists because it '
       + 'has one); just keep retrying, the stream usually comes back',
     when: 'when you need the pixels of what the camera sees right now (then reason about them yourself — run your own pi Agent for vision, the model key is in the environment)',
-    handler: (ctx) => currentFrame(d, ctx.dock),
+    handler: (ctx) => currentFrame(d, ctx.bot),
   });
 
   reg.register({
     op: 'recognize', requires: 'camera',
     describe: 'await this.request("recognize") → who is currently in frame (known faces)',
     when: 'to tell WHO is present, not just that someone is',
-    handler: (ctx) => d.getFaces()?.recognize({ streamId: streamFor(d, ctx.dock) }),
+    handler: (ctx) => d.getFaces()?.recognize({ streamId: streamFor(d, ctx.bot) }),
   });
 
   // (The `face-track` op — the on-device MLKit fast face source with box geometry — was retired
@@ -87,7 +87,7 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
     when: 'to gate idle behaviour on whether there is company (no geometry, just presence)',
     handler: (ctx) => {
       const store = d.getPerceive();
-      const present = (store?.toFollowFaces(store.latest(ctx.dock)) ?? []).length > 0;
+      const present = (store?.toFollowFaces(store.latest(ctx.bot)) ?? []).length > 0;
       return { present };
     },
   });
@@ -103,7 +103,7 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
       // `reason` (the bit/decision that chose the move) is REQUIRED at the harness; fall back to
       // the task name if a task somehow omits it, so the audit log is never anonymous.
       const reason = typeof args.reason === 'string' && args.reason ? args.reason : `task:${ctx.instanceId}`;
-      d.motion.runSteps(ctx.dock, steps, reason, `task:${ctx.instanceId}`);
+      d.motion.runSteps(ctx.bot, steps, reason, `task:${ctx.instanceId}`);
       return { ok: true };
     },
   });
@@ -117,10 +117,10 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
     // needs nothing from the phone. (thin-client-consolidation.md reassessment, 2026-07-21.)
     op: 'perception-pulse',
     describe: 'await this.request("perception-pulse") → { msSinceSalient } — how long since the '
-      + 'dock last perceived a genuine HAPPENING (confident speech, a notable sound, a visual '
+      + 'bot last perceived a genuine HAPPENING (confident speech, a notable sound, a visual '
       + 'change). null = unknown (perception cold)',
     when: 'to gate reactive spoken bits on whether anything actually happened recently',
-    handler: (ctx) => ({ msSinceSalient: d.msSinceSalient(ctx.dock) }),
+    handler: (ctx) => ({ msSinceSalient: d.msSinceSalient(ctx.bot) }),
   });
 
   reg.register({
@@ -139,11 +139,11 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
       // HOLDS (and renews) its body lease for durationMs so the moves actually finish.
       // Must be the executor's own paced estimate, not the authored sum: fast gestures
       // stretch 2×+ under the velocity/comfort floor (review finding 2026-07-05).
-      const durationMs = d.motion.estimateSequenceMs(ctx.dock, steps);
+      const durationMs = d.motion.estimateSequenceMs(ctx.bot, steps);
       // same source tag as `move`, so the lease arbitrates it like any task motion. `reason`
       // (the bit) is required at the harness; fall back to gesture:<expression> if omitted.
       const reason = typeof args.reason === 'string' && args.reason ? args.reason : `gesture:${expression}`;
-      d.motion.playGesture(ctx.dock, expression, gestures, reason, `task:${ctx.instanceId}`);
+      d.motion.playGesture(ctx.bot, expression, gestures, reason, `task:${ctx.instanceId}`);
       return { ok: true, durationMs };
     },
   });
@@ -151,7 +151,7 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
   // A task-initiated SPOKEN thought. The task never synthesizes speech — it hands the brain
   // a self-thought prompt; the brain's autonomous turn authors the line with live perception
   // grounding + session context and speaks it (ThoughtRouter defers while a user is talking,
-  // drops stale). A station-side per-dock FLOOR guards against a buggy/restarting task
+  // drops stale). A station-side per-bot FLOOR guards against a buggy/restarting task
   // chattering; the real (tunable) cadence policy lives in the calling task.
   const lastThinkAt = new Map<string, number>();
   const THINK_FLOOR_MS = 5 * 60_000;
@@ -159,17 +159,17 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
     op: 'think', requires: 'voice',
     describe: 'await this.request("think", {text, coalesceKey?}) → { ok } — enqueue a self-thought '
       + 'the brain will speak in its own words (deferred while a user is talking; '
-      + 'rate-floored station-side to one per 5 min per dock)',
-    when: 'a RARE spoken bit — say something unprompted, grounded in what the dock currently knows',
+      + 'rate-floored station-side to one per 5 min per bot)',
+    when: 'a RARE spoken bit — say something unprompted, grounded in what the bot currently knows',
     handler: (ctx, args) => {
-      const at = lastThinkAt.get(ctx.dock) ?? 0;
+      const at = lastThinkAt.get(ctx.bot) ?? 0;
       if (Date.now() - at < THINK_FLOOR_MS) return { ok: false, reason: 'rate-floored' };
       const text = String(args.text ?? '').trim();
       if (!text) return { ok: false, reason: 'empty text' };
-      lastThinkAt.set(ctx.dock, Date.now());
-      const key = typeof args.coalesceKey === 'string' && args.coalesceKey ? `${args.coalesceKey}:${ctx.dock}` : undefined;
+      lastThinkAt.set(ctx.bot, Date.now());
+      const key = typeof args.coalesceKey === 'string' && args.coalesceKey ? `${args.coalesceKey}:${ctx.bot}` : undefined;
       const via = typeof args.via === 'string' && args.via ? args.via : `task:${ctx.instanceId}`;
-      d.enqueueThought(ctx.dock, text, key, via);
+      d.enqueueThought(ctx.bot, text, key, via);
       return { ok: true };
     },
   });
@@ -179,7 +179,7 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
     describe: 'await this.request("bodyMover") → { tag, at } | null — who last drove the body',
     when: 'to detect when ANOTHER mover took the body (a standing behaviour yields + cools down)',
     handler: (ctx) => {
-      const mv = d.motion.lastMover(ctx.dock);
+      const mv = d.motion.lastMover(ctx.bot);
       return mv ? { tag: mv.tag, at: mv.at } : null;
     },
   });
@@ -195,7 +195,7 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
     when: 'a continuous behaviour that drives the body (faceFollow) — call once before tracking',
     handler: (ctx, args) => {
       const priority = typeof args.priority === 'number' ? args.priority : 30;
-      const lease = d.motion.acquire(ctx.dock, `task:${ctx.instanceId}`, priority);
+      const lease = d.motion.acquire(ctx.bot, `task:${ctx.instanceId}`, priority);
       return { ok: lease != null };
     },
   });
@@ -206,10 +206,10 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
     handler: (ctx) => {
       // renew (via a fresh acquire at our priority — admit/acquire is idempotent for the same
       // holder) and report whether WE are the current holder.
-      const cur = d.motion.bodyHolder(ctx.dock);
+      const cur = d.motion.bodyHolder(ctx.bot);
       const mine = `task:${ctx.instanceId}`;
       const held = cur?.holder === mine;
-      if (held) d.motion.acquire(ctx.dock, mine, cur!.priority); // renew
+      if (held) d.motion.acquire(ctx.bot, mine, cur!.priority); // renew
       return { held, holder: cur?.holder ?? null };
     },
   });
@@ -217,7 +217,7 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
     op: 'releaseBody', requires: 'servo',
     describe: 'await this.request("releaseBody") → { ok } — give the body back',
     when: 'when a behaviour stops driving the body (so a waiter can take it immediately)',
-    handler: (ctx) => { d.motion.releaseBody(ctx.dock, `task:${ctx.instanceId}`); return { ok: true }; },
+    handler: (ctx) => { d.motion.releaseBody(ctx.bot, `task:${ctx.instanceId}`); return { ok: true }; },
   });
 
   // NOTE: memory is NOT a capability. It's a sqlite file (`.data/orbit.db`) + an

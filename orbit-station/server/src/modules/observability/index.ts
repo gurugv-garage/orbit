@@ -38,7 +38,7 @@ export interface ObsAccess {
   enrich(sessionId: string, source: string, patch: Partial<SessionEnrichment>): void;
   /** Feed one synthetic agent event into the store (+ live fan-out). Used by
    *  non-brain LLM callers (e.g. perception's Gemini calls) to record their
-   *  spend as a Turn so it rolls up in the Cost tab. `source` is the owning dock. */
+   *  spend as a Turn so it rolls up in the Cost tab. `source` is the owning bot. */
   ingest(ev: AgentEventDto, source: string): void;
   /** Record the exact request one LLM step sent (JSON: systemPrompt + messages
    *  + tool names). Stored gzipped in a byte-budget ring, read back via
@@ -90,8 +90,8 @@ export function observabilityModule(): StationModule {
         if (msg.source === 'station') return; // our own re-publish
         if (msg.kind === 'event') {
           const ev = msg.payload as AgentEventDto;
-          // a task self-declares its owning dock as `source` (its WS peer id is
-          // the task, not the dock — see AgentEventDto.source); honor it.
+          // a task self-declares its owning bot as `source` (its WS peer id is
+          // the task, not the bot — see AgentEventDto.source); honor it.
           store.ingest(ev, ev.source ?? msg.source);
         }
       });
@@ -118,20 +118,20 @@ export function observabilityModule(): StationModule {
       // UX-health summary over the last N turns (default 100): latency
       // percentiles + reliability counters. The regression tripwire for
       // "snappy and reliable" — see health.ts for what each metric catches.
-      // GET /search-shots?dock=&from=&to= — list a search's judged-view shots
-      // (filenames carry <dock>-<epochMs>-<tag>.jpg) so the trace can render
+      // GET /search-shots?bot=&from=&to= — list a search's judged-view shots
+      // (filenames carry <bot>-<epochMs>-<tag>.jpg) so the trace can render
       // the WHOLE sweep, found or not, without paths riding the tool result.
       if (subPath === '/search-shots' && req.method === 'GET') {
         const u = new URL(req.url ?? '/', 'http://x');
-        const dock = u.searchParams.get('dock') ?? '';
+        const bot = u.searchParams.get('bot') ?? '';
         const from = Number(u.searchParams.get('from') ?? 0);
         const to = Number(u.searchParams.get('to') ?? Date.now());
         let files: string[] = [];
         try { files = readdirSync(dataPath('search')); } catch { /* none yet */ }
         const shots = files.map((f) => {
           const m = /^(.+)-(\d{13})-(.+)\.jpg$/.exec(f);
-          return m ? { f, dock: m[1]!, ts: Number(m[2]), tag: m[3]! } : undefined;
-        }).filter((s): s is NonNullable<typeof s> => !!s && (dock === '' || s.dock === dock) && s.ts >= from && s.ts <= to)
+          return m ? { f, bot: m[1]!, ts: Number(m[2]), tag: m[3]! } : undefined;
+        }).filter((s): s is NonNullable<typeof s> => !!s && (bot === '' || s.bot === bot) && s.ts >= from && s.ts <= to)
           .sort((a, b) => a.ts - b.ts)
           .map(({ f, ts, tag }) => ({ f, ts, tag }));
         json(res, 200, { shots });
@@ -153,13 +153,13 @@ export function observabilityModule(): StationModule {
       }
 
       // ── conversation timeline (conv_events) ────────────────────────────────
-      // GET /conv-events?dock&from&to&limit&lanes=phone,brain — the durable
+      // GET /conv-events?bot&from&to&limit&lanes=phone,brain — the durable
       // cross-component event stream (see conv-events.ts). Feeds the Timeline UI.
       if (subPath === '/conv-events' && req.method === 'GET') {
         const u = new URL(req.url ?? '/', 'http://x');
         json(res, 200, {
           events: convEventLog().query({
-            dock: u.searchParams.get('dock') ?? undefined,
+            bot: u.searchParams.get('bot') ?? undefined,
             from: num(u, 'from'), to: num(u, 'to'), limit: num(u, 'limit'),
             lanes: u.searchParams.get('lanes')?.split(',').filter(Boolean),
           }),
@@ -168,27 +168,27 @@ export function observabilityModule(): StationModule {
       }
 
       // ── incident bundle ────────────────────────────────────────────────────
-      // GET /incident?dock&from&to[&format=md] — ONE self-contained bundle for a
+      // GET /incident?bot&from&to[&format=md] — ONE self-contained bundle for a
       // time window: every conv event, every turn (full Session/Turn/Step detail),
       // the perception snapshots, on one timeline. The paste-to-an-LLM debugging
       // artifact: "here is exactly what happened on every component".
       if (subPath === '/incident' && req.method === 'GET') {
         const u = new URL(req.url ?? '/', 'http://x');
-        const dock = u.searchParams.get('dock') ?? undefined;
+        const bot = u.searchParams.get('bot') ?? undefined;
         const to = num(u, 'to') ?? Date.now();
         const from = num(u, 'from') ?? to - 15 * 60_000;
-        const events = convEventLog().query({ dock, from, to, limit: 10_000 });
+        const events = convEventLog().query({ bot, from, to, limit: 10_000 });
         const turns = store.turnsInWindow(from, to)
-          .filter((t) => !dock || t.source === dock)
+          .filter((t) => !bot || t.source === bot)
           .map(({ turn, source }) => ({ ...turn, source }));
         // snapshots come from perception — imported lazily so observability never
         // depends on perception at module load (perception already imports obs).
         let snapshots: unknown[] = [];
         try {
           const { getSnapshotsApi } = await import('../perception/index.js');
-          snapshots = getSnapshotsApi()?.inWindow(new Date(from).toISOString(), new Date(to).toISOString(), dock) ?? [];
+          snapshots = getSnapshotsApi()?.inWindow(new Date(from).toISOString(), new Date(to).toISOString(), bot) ?? [];
         } catch { /* perception absent (tests) — bundle without snapshots */ }
-        const bundle = { dock: dock ?? 'all', from, to, generatedAt: Date.now(), events, turns, snapshots };
+        const bundle = { bot: bot ?? 'all', from, to, generatedAt: Date.now(), events, turns, snapshots };
         if (u.searchParams.get('format') === 'md') {
           res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' });
           res.end(renderIncidentMarkdown(bundle));
@@ -211,7 +211,7 @@ export function observabilityModule(): StationModule {
         return true;
       }
 
-      // GET /turn-image?f=<dock>/<turnId>.jpg — the input frame a vision turn's
+      // GET /turn-image?f=<bot>/<turnId>.jpg — the input frame a vision turn's
       // model actually saw (saved by the session; the request ring strips bytes).
       if (subPath === '/turn-image' && req.method === 'GET') {
         const u = new URL(req.url ?? '/', 'http://x');
@@ -232,7 +232,7 @@ export function observabilityModule(): StationModule {
       }
 
       // Cost rollups (the Cost tab). Window defaults to the last 7 days.
-      // groupBy: source (dock) | kind (user vs task) | model | day.
+      // groupBy: source (bot) | kind (user vs task) | model | day.
       if (subPath === '/cost/summary' && req.method === 'GET') {
         const u = new URL(req.url ?? '', 'http://x');
         const { from, to } = costWindow(u);

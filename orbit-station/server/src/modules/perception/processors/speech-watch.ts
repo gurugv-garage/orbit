@@ -31,7 +31,7 @@ import type { RtpPacket } from 'werift';
 import type { MediaKind } from '../../media/tap.js';
 import type { StreamContext, StreamProcessor } from '../processor.js';
 import { makeSnapshot, type SnapshotStore } from '../snapshots.js';
-import { dockConditions } from '../../../core/conditions.js';
+import { botConditions } from '../../../core/conditions.js';
 import { recordConvEvent } from '../../observability/conv-events.js';
 import { UtteranceDetector, SAMPLE_RATE } from './vad-endpoint.js';
 import type { EnrichContext, EnrichResult } from './audio-enricher.js';
@@ -48,9 +48,9 @@ const ENRICH_SAVE_BUDGET_BYTES = Number(process.env.PERCEPTION_ENRICH_SAVE_MB ??
  *  can LISTEN and tell whether the enricher's text matches the audio (Gemini/prompt) or the audio
  *  itself is garbled (STT/mic) or misaligned (a bug). Filename encodes the window start + voiced%.
  *  Self-bounded: keeps the newest ~ENRICH_SAVE_BUDGET_BYTES (default 100 MB), pruning oldest. */
-function saveEnrichWav(dockId: string, pcm: Int16Array, startedAtMs: number, voicedPct: number): void {
+function saveEnrichWav(botId: string, pcm: Int16Array, startedAtMs: number, voicedPct: number): void {
   try {
-    const dir = dataPath('enrich-audio', dockId);
+    const dir = dataPath('enrich-audio', botId);
     mkdirSync(dir, { recursive: true });
     const db = pcm.length * 2;
     writeFileSync(`${dir}/${startedAtMs}_v${voicedPct}.wav`,
@@ -78,8 +78,8 @@ function wavHeader(dataBytes: number): Buffer {
  *  keep the clip). The path is THE shared contract between the writer (here), the
  *  enroll clip-copy (voice/service.ts) and the HTTP reader (perception/index.ts) —
  *  ABSOLUTE, under the shared station data root (core/data-dir.ts). */
-export function utteranceWavPath(dockId: string, startedAtMs: number): string {
-  return dataPath('utterance-audio', dockId, `${startedAtMs}.wav`);
+export function utteranceWavPath(botId: string, startedAtMs: number): string {
+  return dataPath('utterance-audio', botId, `${startedAtMs}.wav`);
 }
 const UTTER_SAVE_BUDGET_BYTES = Number(process.env.PERCEPTION_UTTER_SAVE_MB ?? 200) * 1024 * 1024;
 // Prune every Nth save, not every save — readdir+stat-per-file on each utterance
@@ -87,12 +87,12 @@ const UTTER_SAVE_BUDGET_BYTES = Number(process.env.PERCEPTION_UTTER_SAVE_MB ?? 2
 // budget only drifts by ~N clip sizes between prunes).
 const UTTER_PRUNE_EVERY = 20;
 let utterSavesSincePrune = 0;
-function saveUtteranceWav(dockId: string, pcm: Int16Array, startedAtMs: number): boolean {
+function saveUtteranceWav(botId: string, pcm: Int16Array, startedAtMs: number): boolean {
   try {
-    const dir = dataPath('utterance-audio', dockId);
+    const dir = dataPath('utterance-audio', botId);
     mkdirSync(dir, { recursive: true });
     const db = pcm.length * 2;
-    writeFileSync(utteranceWavPath(dockId, startedAtMs),
+    writeFileSync(utteranceWavPath(botId, startedAtMs),
       Buffer.concat([wavHeader(db), Buffer.from(pcm.buffer, pcm.byteOffset, db)]));
     if (++utterSavesSincePrune >= UTTER_PRUNE_EVERY) {
       utterSavesSincePrune = 0;
@@ -112,13 +112,13 @@ const SIDECAR_URL = process.env.PERCEPTION_SIDECAR_URL ?? 'http://127.0.0.1:8078
 
 // ADDRESSED CLASSIFIER (observe-only shadow tap — docs/findings/should-respond-gate).
 // A tiny frozen-LM + linear-head sidecar scores each utterance for "was this spoken
-// TO the dock?" (addressed vs overheard room chatter). The score is STAMPED onto the
+// TO the bot?" (addressed vs overheard room chatter). The score is STAMPED onto the
 // speech record (payload.addressed) so we can watch/calibrate it live; it does NOT
 // gate anything yet. Off unless the sidecar URL is reachable — a failed/absent call
 // just leaves the field off (best-effort, never blocks or breaks the STT path).
 const ADDRESSED_URL = process.env.ADDRESSED_SIDECAR_URL ?? 'http://127.0.0.1:8081';
 const ADDRESSED_ON = process.env.ADDRESSED_CLASSIFIER !== '0'; // default on; set 0 to disable
-/** Score P(addressed to the dock) for one utterance given recent conversation
+/** Score P(addressed to the bot) for one utterance given recent conversation
  *  context. Returns null on any error/timeout so the caller simply omits the field. */
 async function classifyAddressed(
   text: string,
@@ -136,8 +136,8 @@ async function classifyAddressed(
     return typeof j.addressed === 'number' ? j.addressed : null;
   } catch { return null; }
 }
-/** A1.4: the echo-gate (drop audio while the dock speaks) is OFF by default — the
- *  A1 AEC fix cancels the dock's own voice, and the gate would block voice
+/** A1.4: the echo-gate (drop audio while the bot speaks) is OFF by default — the
+ *  A1 AEC fix cancels the bot's own voice, and the gate would block voice
  *  barge-in. Set STT_ECHO_GATE=1 to re-enable on a device with weak AEC. */
 const ECHO_GATE = process.env.STT_ECHO_GATE === '1';
 
@@ -158,7 +158,7 @@ const ECHO_GATE = process.env.STT_ECHO_GATE === '1';
 // and real-speech voiced-fraction distributions OVERLAP at idle (phantoms 5-32%,
 // median 10%; real far-field speech 2-33% — full sentences at 5-9%), so no single
 // threshold separates them. But the COST asymmetry does:
-//   • dock SPEAKING → TTS echo residual is the phantom factory and parakeet
+//   • bot SPEAKING → TTS echo residual is the phantom factory and parakeet
 //     transcribes echo into real-ish words the text gates can't catch → keep the
 //     strict floor (MIN_VOICED_PCT, 35).
 //   • otherwise (idle/listening/thinking) → no echo source; a phantom that
@@ -181,7 +181,7 @@ const MIN_VOICED_PCT_IDLE = Number(process.env.STT_MIN_VOICED_PCT_IDLE ?? 10);
 // --------------------------------------------------------------------------- //
 // SPEECH-DENSITY GATE (AEC-residue backstop) — measured 2026-07-23.
 // --------------------------------------------------------------------------- //
-// The dock's own TTS is CANCELLED by the phone's AEC, but what survives is a
+// The bot's own TTS is CANCELLED by the phone's AEC, but what survives is a
 // rhythmically speech-shaped, phonetically destroyed residue. The VAD sees energy
 // above SILENCE_RMS and holds the utterance open for 19-25s; parakeet (a
 // transducer that cannot decline) is handed that mush and emits the shortest
@@ -252,7 +252,7 @@ const HALLUCINATION_PHRASES = new Set([
 ]);
 
 // Short backchannels ("yeah", "mm hmm", "oh", "aww", "one sec") are AMBIGUOUS: a real
-// confident "yeah" is a valid answer to the dock's question, but the same token from
+// confident "yeah" is a valid answer to the bot's question, but the same token from
 // near-silence is a hallucination. So these are dropped as a turn ONLY when the engine
 // is also UNSURE (lowConfidence) — a voiced, confident "yeah" still becomes a turn.
 // (Under Parakeet, "unsure" can only come from the text heuristics — no metrics.)
@@ -264,10 +264,10 @@ export function isLowConfBackchannel(text: string, lowConfidence: boolean): bool
   return SOFT_BACKCHANNELS.has(text.toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ').trim());
 }
 
-/** The dock's listening on/off BEEP (a ToneGenerator blip) isn't an AEC reference
+/** The bot's listening on/off BEEP (a ToneGenerator blip) isn't an AEC reference
  *  (only TTS is rendered through the WebRTC loopback), so the mic hears it and
  *  the STT engine transcribes it as "beep"/"beep beep". Drop a transcript that is ONLY
- *  beep tokens so it never becomes an agent turn (the dock was replying to its own
+ *  beep tokens so it never becomes an agent turn (the bot was replying to its own
  *  beep). A real sentence that merely CONTAINS "beep" still passes. */
 function isBeepArtifact(text: string): boolean {
   const norm = text.toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -277,7 +277,7 @@ function isBeepArtifact(text: string): boolean {
 
 /** A transcript with no actual WORDS — pure punctuation / whitespace / a stray token
  *  like "!", ".", "?!". The STT engine emits these on a brief unvoiced blip. They carry zero
- *  content, so they must NEVER become an agent turn (observed: a lone "!" → the dock
+ *  content, so they must NEVER become an agent turn (observed: a lone "!" → the bot
  *  replied "Is there something you'd like to tell me?"). Kept as a snapshot upstream;
  *  just never addressed. Threshold <2 alphanumerics (so "!" / "." / "" are out, but a
  *  real one-letter token like "I" / a quiet "ok" still passes via the word filters). */
@@ -335,7 +335,7 @@ async function sidecarSttModel(): Promise<string> {
 
 /** Result of one transcribe attempt. We DISTINGUISH "the sidecar is unreachable/
  *  errored" from "the sidecar ran but heard nothing" — the former is a fault the
- *  user should be told about (the dock is deaf), the latter is just silence. */
+ *  user should be told about (the bot is deaf), the latter is just silence. */
 type TranscribeResult =
   | { ok: true; transcription: Transcription | null }   // ran; maybe empty (silence)
   | { ok: false; error: string };                        // sidecar unreachable / errored
@@ -374,7 +374,7 @@ async function transcribe(pcm: Int16Array, embed = false): Promise<TranscribeRes
       },
     };
   } catch (e) {
-    // ECONNREFUSED (sidecar not running) / timeout / DNS — the dock is DEAF.
+    // ECONNREFUSED (sidecar not running) / timeout / DNS — the bot is DEAF.
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
@@ -430,7 +430,7 @@ const GARBAGE_NOSPEECH = Number(process.env.STT_GARBAGE_NOSPEECH ?? 0.6); // Whi
 
 export type ConfTier = 'good' | 'shaky' | 'garbage';
 // Parakeet tiering on the engine's OWN token confidence (calibrated 2026-07-14 on
-// n=75 real dock utterances): junk fragments scored <0.75, word-salad 0.75–0.85,
+// n=75 real bot utterances): junk fragments scored <0.75, word-salad 0.75–0.85,
 // real speech 0.85+, clean 0.95+. Conservative defaults — garbage only for the
 // clearly-non-transcribable tail; the mixed band is TAGGED shaky, never dropped.
 const CONF_GARBAGE = Number(process.env.STT_CONF_GARBAGE ?? 0.72);
@@ -469,7 +469,7 @@ function isRepetitionLoop(text: string): boolean {
 interface StreamState {
   ctx: StreamContext;
   detector: UtteranceDetector;
-  /** echo-gate: true while we're dropping audio because the dock is speaking. */
+  /** echo-gate: true while we're dropping audio because the bot is speaking. */
   muted: boolean;
   /** diagnostics: whether any RTP has arrived + a packet counter. */
   rtpSeen?: boolean;
@@ -480,12 +480,12 @@ interface StreamState {
 
 /** A final transcript + its utterance window, handed to the A1.2 transcript hook. */
 export interface FinalTranscriptEvent {
-  dockId: string;
+  botId: string;
   streamId: string;
   text: string;
   startedAt: number;
   endedAt: number;
-  /** correlation id minted at segmentation (`<dockId>:<audioStartMs>`) — follows
+  /** correlation id minted at segmentation (`<botId>:<audioStartMs>`) — follows
    *  this audio segment through snapshot → admit trace → turn trigger → obs. */
   utteranceId?: string;
   /** wall-clock the transcript COMMITTED (vs endedAt = when the sound stopped) —
@@ -504,11 +504,11 @@ export interface FinalTranscriptEvent {
   voice?: import('../voice/service.js').VoiceLabel;
 }
 
-/** A LIVE interim (partial) transcript emitted mid-utterance for the dock UI. seq is
+/** A LIVE interim (partial) transcript emitted mid-utterance for the bot UI. seq is
  *  monotonic PER UTTERANCE (resets each new utterance) so the client can drop a stale
  *  out-of-order arrival. isFinal is always false here (the final goes via onFinal). */
 export interface InterimTranscriptEvent {
-  dockId: string;
+  botId: string;
   streamId: string;
   text: string;
   /** the in-progress utterance's start (ms epoch) — pairs an interim with its final. */
@@ -522,31 +522,31 @@ export function speechWatchProcessor(
   /** A1.2: called once per endpointed final utterance (text + window), so the
    *  brain can decide via the addressed latch whether it becomes an agent turn. */
   onFinal?: (e: FinalTranscriptEvent) => void,
-  /** A1.2 echo-gate (2c.1 Tier 2): true while the dock's OWN TTS is playing. We
-   *  drop audio then so the station never transcribes the dock's own voice (the
+  /** A1.2 echo-gate (2c.1 Tier 2): true while the bot's OWN TTS is playing. We
+   *  drop audio then so the station never transcribes the bot's own voice (the
    *  self-transcribe feedback loop). Defaults to never-speaking. */
-  isSpeaking?: (dockId: string) => boolean,
-  /** LIVE INTERIMS: emitted mid-utterance for the dock caption UI. Undefined = no
+  isSpeaking?: (botId: string) => boolean,
+  /** LIVE INTERIMS: emitted mid-utterance for the bot caption UI. Undefined = no
    *  interims (default). Best-effort, decoupled from the authoritative final path. */
   onInterim?: (e: InterimTranscriptEvent) => void,
   /** The listening gate for interims: re-transcribe mid-utterance ONLY while this
-   *  returns true for the dock (i.e. the dock is in a listening/followup turn). Undefined
+   *  returns true for the bot (i.e. the bot is in a listening/followup turn). Undefined
    *  ⇒ interims never fire. Keeps the cost bounded to active turns, not ambient speech. */
-  isListening?: (dockId: string) => boolean,
+  isListening?: (botId: string) => boolean,
   /** AUDIO ENRICHER (the merged path): given a batch window's PCM + context, return diarized,
    *  context-aware SEGMENTS (accurate transcript + source/kind/salience/addressed). When wired,
    *  it REPLACES the two `backgroundAudio` calls: it lands the authoritative durable records
    *  (one per segment); parakeet then stays live-only. Undefined ⇒ the legacy backgroundAudio
    *  path is used instead. */
-  enrich?: (pcm: Int16Array, sampleRate: number, dockId: string, context: EnrichContext) => Promise<EnrichResult>,
+  enrich?: (pcm: Int16Array, sampleRate: number, botId: string, context: EnrichContext) => Promise<EnrichResult>,
   /** Context for the enricher: recent authoritative transcript + who's present (for name
    *  spelling / continuity). Pulled live from the store/grounding by the caller. */
-  enrichContext?: (dockId: string) => EnrichContext,
+  enrichContext?: (botId: string) => EnrichContext,
   /** An addressed in-room speech segment observed by the enricher → the brain's WAKE FALLBACK
    *  (the interpreter heard the robot's name the local STT garbled). Fired SYNCHRONOUSLY the moment
    *  the enricher's result lands — no queue/batch between detection and this call. Observation
    *  only; the brain's addressed latch is the sole authority on whether it becomes a turn. */
-  onEnrichAddressed?: (e: { dockId: string; text: string; conf: number; directive: string }) => void,
+  onEnrichAddressed?: (e: { botId: string; text: string; conf: number; directive: string }) => void,
   /** Register a detector's enrich-path gate so console toggles (speech / non-speech triggers)
    *  apply live. Called once per detector with its `setEnrichPaths`; returns an unregister fn the
    *  stream teardown calls. Undefined ⇒ paths stay at the detector's defaults (speech on/non-speech
@@ -558,8 +558,8 @@ export function speechWatchProcessor(
   voiceId?: import('../voice/service.js').VoiceIdService,
   /** SPEECH ONSET (barge-in "polite pause"): fired once per utterance after
    *  ~ONSET_SUSTAIN_MS of sustained voice — long before the endpoint/transcript.
-   *  The brain holds the dock's TTS on it when the dock is mid-reply. */
-  onSpeechStart?: (e: { dockId: string; at: number }) => void,
+   *  The brain holds the bot's TTS on it when the bot is mid-reply. */
+  onSpeechStart?: (e: { botId: string; at: number }) => void,
 ): StreamProcessor & {
   /** Force-commit any in-progress utterance on EVERY stream now, awaiting the
    *  transcription. Used by the Summarize flush so a mid-sentence is captured. */
@@ -591,7 +591,7 @@ export function speechWatchProcessor(
         return;
       }
       // DIAG: detector attach. (Re-enabled to debug the post-restart no-STT race.)
-      console.log(`[speech-watch] onStreamStart: dock=${ctx.dockId} streamId=${ctx.streamId} — speech detector attached`);
+      console.log(`[speech-watch] onStreamStart: bot=${ctx.botId} streamId=${ctx.streamId} — speech detector attached`);
       // Each completed (or force-flushed) utterance → one transcription → snapshot.
       // Returns a Promise so flushNow() can await the commit before summarizing.
       const commit = async (pcm: Int16Array, startedAt: Date, endedAt: Date): Promise<void> => {
@@ -602,7 +602,7 @@ export function speechWatchProcessor(
         // Correlation id for this audio segment — every downstream trace (snapshot,
         // conv event, admit decision, turn trigger) carries it, so an utterance can
         // be followed end-to-end. The startedAtMs half doubles as the clip WAV key.
-        const utteranceId = `${ctx.dockId}:${startedAt.getTime()}`;
+        const utteranceId = `${ctx.botId}:${startedAt.getTime()}`;
         // VOICED-FRACTION GATE (measured 2026-07-23): a mostly-silent clip is
         // near-certainly parakeet hallucinating on AEC-residual — it has no
         // no-speech probability to decline. Drop it BEFORE the sidecar call (saves
@@ -612,7 +612,7 @@ export function speechWatchProcessor(
         // still-unfixed risk of dropping a "stop"/"wait" barge spoken over TTS.
         // STT_MIN_VOICED_PCT=0 disables.
         if (MIN_VOICED_PCT > 0) {
-          const speaking = isSpeaking?.(ctx.dockId) ?? false;
+          const speaking = isSpeaking?.(ctx.botId) ?? false;
           const floor = speaking ? MIN_VOICED_PCT : MIN_VOICED_PCT_IDLE;
           const vpct = voicedFractionPct(pcm);
           if (vpct < floor) {
@@ -623,9 +623,9 @@ export function speechWatchProcessor(
             // event so the dropped clip can be played back later. Deliberately NO
             // snapshot: ambient drops run ~4/min and empty speech rows would flood
             // every snapshot consumer (grounding/summarizer/classifier context).
-            const clip = saveUtteranceWav(ctx.dockId, pcm, startedAt.getTime());
+            const clip = saveUtteranceWav(ctx.botId, pcm, startedAt.getTime());
             recordConvEvent({
-              dockId: ctx.dockId, lane: 'perception', type: 'stt:drop', verdict: 'voiced-fraction',
+              botId: ctx.botId, lane: 'perception', type: 'stt:drop', verdict: 'voiced-fraction',
               utteranceId, audioStartAt: startedAt.getTime(), audioEndAt: endedAt.getTime(),
               detail: { voicedPct: vpct, floorPct: floor, speaking, durS: Number(durS.toFixed(1)), clip },
             });
@@ -641,20 +641,20 @@ export function speechWatchProcessor(
         // feels — it also includes the endpoint-silence wait + queue + round-trip.
         const sttDoneAt = Date.now();
         if (!res.ok) {
-          // The sidecar is unreachable/errored → the dock is DEAF. Record it so the
+          // The sidecar is unreachable/errored → the bot is DEAF. Record it so the
           // brain can tell the user the real reason when they next try to talk
           // (generic ambient-error channel — core/conditions.ts).
-          dockConditions.report(ctx.dockId, 'stt_unreachable',
+          botConditions.report(ctx.botId, 'stt_unreachable',
             "I can't hear you right now — my speech recognition service isn't running. "
             + 'Please start the STT sidecar on the station.');
           recordConvEvent({
-            dockId: ctx.dockId, lane: 'perception', type: 'stt:unreachable', verdict: res.error,
+            botId: ctx.botId, lane: 'perception', type: 'stt:unreachable', verdict: res.error,
             utteranceId, audioStartAt: startedAt.getTime(), audioEndAt: endedAt.getTime(),
           });
           return;
         }
         // The sidecar answered → clear any prior deaf condition (recovered).
-        dockConditions.clear(ctx.dockId, 'stt_unreachable');
+        botConditions.clear(ctx.botId, 'stt_unreachable');
         const tr = res.transcription;
         // SPEECH-vs-NONSPEECH signal for the enricher batch: parakeet is the authority, but a
         // far-field ROOM flickers the RMS VAD and parakeet emits SPURIOUS one/two-char artifacts on
@@ -670,7 +670,7 @@ export function speechWatchProcessor(
           // the VAD endpointed a voiced span but the engine heard NOTHING — worth a
           // trace (it's a "tapped but no reply" shape the old pipeline hid).
           recordConvEvent({
-            dockId: ctx.dockId, lane: 'perception', type: 'stt:empty',
+            botId: ctx.botId, lane: 'perception', type: 'stt:empty',
             utteranceId, audioStartAt: startedAt.getTime(), audioEndAt: endedAt.getTime(), sttFinalAt: sttDoneAt,
           });
           return;
@@ -684,14 +684,14 @@ export function speechWatchProcessor(
         // Label the utterance's voice + feed the enroll ring. Soft path: no
         // embedding (flag off / short clip / old sidecar) → no voice field.
         const voice = wantEmbed && tr.embedding
-          ? voiceId!.handleUtterance(ctx.dockId, tr.embedding, tr.text, startedAt.getTime(), durS)
+          ? voiceId!.handleUtterance(ctx.botId, tr.embedding, tr.text, startedAt.getTime(), durS)
           : undefined;
         // Keep the utterance's audio (bounded dump) so the console can play the row
         // and enrollment can retain the clip. `clip:true` tells the UI a ▶ exists.
-        const clip = saveUtteranceWav(ctx.dockId, pcm, startedAt.getTime());
+        const clip = saveUtteranceWav(ctx.botId, pcm, startedAt.getTime());
         const rec = makeSnapshot({
-          dockId: ctx.dockId,
-          source: { id: ctx.streamId, kind: 'speech', device: 'dock-webrtc', host: 'station' },
+          botId: ctx.botId,
+          source: { id: ctx.streamId, kind: 'speech', device: 'bot-webrtc', host: 'station' },
           model: { name: tr.model, endpoint: SIDECAR_URL },
           from: startedAt, to: endedAt,
           payload: {
@@ -716,7 +716,7 @@ export function speechWatchProcessor(
           },
         });
         store.add(rec);
-        // ADDRESSED CLASSIFIER (observe-only): score "was this spoken TO the dock?"
+        // ADDRESSED CLASSIFIER (observe-only): score "was this spoken TO the bot?"
         // OUT OF BAND — fire-and-forget so it never delays the STT/brain path. Build
         // recent conversation context from the last few speech records (the same
         // shape the classifier trained on), score, then patch payload.addressedP (a
@@ -742,10 +742,10 @@ export function speechWatchProcessor(
         ctx.emit({ kind: 'transcript', source: 'speech-watch', payload: { text: tr.text, isFinal: true }, confidence: conf });
         // A1.2: hand the final transcript + its utterance window to the brain's
         // addressed latch so a tapped utterance can become an agent turn — UNLESS
-        // it's the dock's own listening beep ("beep beep") or an STT silence-
+        // it's the bot's own listening beep ("beep beep") or an STT silence-
         // hallucination ("Thank you" / "Yeah" / "Okay" / "you" emitted from near-
         // silence). Both still land as snapshots above for the record, but neither
-        // may become an agent turn — otherwise the dock answers things no one said
+        // may become an agent turn — otherwise the bot answers things no one said
         // (the "Thank you" → "You're very welcome!" phantom reply).
         // SPEECH-DENSITY (see MIN_WORDS_PER_VOICED_S): sustained voiced audio that
         // produced almost no words is AEC residue the engine hallucinated over,
@@ -764,7 +764,7 @@ export function speechWatchProcessor(
         // Conv-event either way: a FINAL that reached the brain, or the explicit
         // withheld reason (the snapshot alone never said WHY it wasn't a turn).
         recordConvEvent({
-          dockId: ctx.dockId, lane: 'perception',
+          botId: ctx.botId, lane: 'perception',
           type: withheld ? 'stt:withheld' : 'stt:final',
           ...(withheld ? { verdict: withheld } : {}),
           text: tr.text, utteranceId,
@@ -774,7 +774,7 @@ export function speechWatchProcessor(
         });
         if (!withheld) {
           onFinal?.({
-            dockId: ctx.dockId, streamId: ctx.streamId, text: tr.text,
+            botId: ctx.botId, streamId: ctx.streamId, text: tr.text,
             startedAt: startedAt.getTime(), endedAt: endedAt.getTime(), lowConfidence, confTier: tier,
             utteranceId, sttFinalAt: sttDoneAt,
             avgLogprob: tr.avgLogprob, noSpeechProb: tr.noSpeechProb, compressionRatio: tr.compressionRatio,
@@ -789,27 +789,27 @@ export function speechWatchProcessor(
           // the acoustic barge-onset itself, at the SOURCE — whether or not the
           // brain acts on it (mode/cooldown/self-motion may all skip the hold).
           recordConvEvent({
-            dockId: ctx.dockId, lane: 'perception', type: 'vad:onset',
+            botId: ctx.botId, lane: 'perception', type: 'vad:onset',
             audioStartAt: startedAt.getTime(),
           });
-          onSpeechStart({ dockId: ctx.dockId, at: startedAt.getTime() });
+          onSpeechStart({ botId: ctx.botId, at: startedAt.getTime() });
         };
       }
-      // DUAL SILENCE FLOOR: while the dock speaks, raise the endpointer's silence
+      // DUAL SILENCE FLOOR: while the bot speaks, raise the endpointer's silence
       // floor so an interruption can endpoint DURING the reply instead of after it
       // (see SILENCE_RMS_SPEAKING). Same signal the voiced-fraction gate uses.
-      if (isSpeaking) detector.isSpeaking = () => isSpeaking(ctx.dockId);
+      if (isSpeaking) detector.isSpeaking = () => isSpeaking(ctx.botId);
       // gate deaths BEFORE transcription — previously fully invisible.
       detector.onDrop = ({ reason, voicedMs, startedAt }) => {
         recordConvEvent({
-          dockId: ctx.dockId, lane: 'perception', type: 'stt:drop', verdict: reason,
-          utteranceId: `${ctx.dockId}:${startedAt}`, audioStartAt: startedAt,
+          botId: ctx.botId, lane: 'perception', type: 'stt:drop', verdict: reason,
+          utteranceId: `${ctx.botId}:${startedAt}`, audioStartAt: startedAt,
           detail: { voicedMs },
         });
       };
       detector.onDecodeTrouble = (fails, ok) => {
         recordConvEvent({
-          dockId: ctx.dockId, lane: 'perception', type: 'audio:decode-fail',
+          botId: ctx.botId, lane: 'perception', type: 'audio:decode-fail',
           detail: { fails, ok, streamId: ctx.streamId },
         });
       };
@@ -850,9 +850,9 @@ export function speechWatchProcessor(
           }
           // DEBUG: dump the exact WAV the enricher receives (PERCEPTION_ENRICH_SAVE=1), so we can
           // LISTEN and confirm whether the enricher's text matches the actual audio or hallucinates.
-          if (process.env.PERCEPTION_ENRICH_SAVE === '1') { void saveEnrichWav(ctx.dockId, windowPcm, startedAtMs, voicedPct); }
-          const context = enrichContext?.(ctx.dockId) ?? {};
-          void enrich(windowPcm, SAMPLE_RATE, ctx.dockId, context)
+          if (process.env.PERCEPTION_ENRICH_SAVE === '1') { void saveEnrichWav(ctx.botId, windowPcm, startedAtMs, voicedPct); }
+          const context = enrichContext?.(ctx.botId) ?? {};
+          void enrich(windowPcm, SAMPLE_RATE, ctx.botId, context)
             .then(({ segments: segs, meta }) => {
               // FIRED but produced NOTHING — Gemini 429/timeout/malformed (enrichAudio returns []),
               // OR everything was filtered. If parakeet DID hear speech here, this is a "parakeet has
@@ -865,7 +865,7 @@ export function speechWatchProcessor(
               // the enricher identifying "spoken to orbit" and the wake. Fires per addressed segment.
               for (const seg of segs) {
                 if (seg.addressedToRobot && seg.source === 'speech') {
-                  onEnrichAddressed?.({ dockId: ctx.dockId, text: seg.text, conf: seg.addressConf ?? 0.7, directive: seg.directive ?? '' });
+                  onEnrichAddressed?.({ botId: ctx.botId, text: seg.text, conf: seg.addressConf ?? 0.7, directive: seg.directive ?? '' });
                 }
               }
               // ONE RECORD PER LLM CALL. The call took ONE audio clip (this batch window) and produced
@@ -887,8 +887,8 @@ export function speechWatchProcessor(
               // the FIRST addressed segment's directive/conf, for the summarizer/brain convenience roll-up.
               const addr = segs.find((s) => s.addressedToRobot && s.source === 'speech');
               store.add(makeSnapshot({
-                dockId: ctx.dockId,
-                source: { id: ctx.streamId, kind: 'enriched', device: 'dock-webrtc', host: 'station' },
+                botId: ctx.botId,
+                source: { id: ctx.streamId, kind: 'enriched', device: 'bot-webrtc', host: 'station' },
                 model: { name: 'audio-enricher', endpoint: 'gemini' },
                 from: new Date(startedAtMs), to: new Date(windowEndMs), // the REAL clip window
                 payload: {
@@ -941,7 +941,7 @@ export function speechWatchProcessor(
       if (onInterim && isListening) {
         let lastStartMs = 0; // detect a new utterance (startedAt changes) → reset seq
         let seq = 0;
-        detector.shouldInterim = () => isListening(ctx.dockId);
+        detector.shouldInterim = () => isListening(ctx.botId);
         detector.onInterim = async (pcm, startedAt) => {
           const startMs = startedAt.getTime();
           if (startMs !== lastStartMs) { lastStartMs = startMs; seq = 0; }
@@ -949,7 +949,7 @@ export function speechWatchProcessor(
           if (!res.ok || !res.transcription) return;
           const text = res.transcription.text.trim();
           if (!text) return; // don't emit an empty interim (flicker)
-          onInterim({ dockId: ctx.dockId, streamId: ctx.streamId, text, startedAt: startMs, seq: seq++ });
+          onInterim({ botId: ctx.botId, streamId: ctx.streamId, text, startedAt: startMs, seq: seq++ });
         };
       }
       detector.start();
@@ -972,13 +972,13 @@ export function speechWatchProcessor(
         }
         return;
       }
-      // Echo-gate (2c.1 Tier 2): drop audio while the dock's own TTS plays so we
+      // Echo-gate (2c.1 Tier 2): drop audio while the bot's own TTS plays so we
       // don't transcribe ourselves. NOW DEFAULT-OFF: the A1 AEC fix (TTS rendered
-      // through WebRTC → software AEC) cancels the dock's voice at the source, so
+      // through WebRTC → software AEC) cancels the bot's voice at the source, so
       // this mute is redundant AND blocks voice barge-in (A1.4) — it deafens the
-      // station exactly when the user might talk over the dock. Kept behind a flag
+      // station exactly when the user might talk over the bot. Kept behind a flag
       // (STT_ECHO_GATE=1) as a one-line fallback for a device whose AEC is weaker.
-      if (ECHO_GATE && isSpeaking?.(st.ctx.dockId)) {
+      if (ECHO_GATE && isSpeaking?.(st.ctx.botId)) {
         if (!st.muted) { st.detector.reset(); st.muted = true; }
         return;
       }

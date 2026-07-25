@@ -1,5 +1,5 @@
 /**
- * Per-dock Skills (docs/decision-traces/server-brain-selfmod.md §1a):
+ * Per-bot Skills (docs/decision-traces/server-brain-selfmod.md §1a):
  *  - install/list/remove round-trip + path-containment guard + bad-frontmatter
  *    rejection (the REST helpers);
  *  - an installed skill reaches the MODEL: its name+description ride the system
@@ -17,14 +17,14 @@ import {
 } from '@earendil-works/pi-ai';
 import { Bus, type BusMessage } from '../../core/bus.js';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
-import { Directory } from '../docks/directory.js';
+import { Directory } from '../bots/directory.js';
 import { MotionExecutor } from '../bodylink/motion.js';
 import { RpcBroker } from './rpc.js';
 import { SessionStore } from './store.js';
-import { DockBrainSession, type SessionDeps } from './session.js';
-import { installDockSkill, listDockSkills, removeDockSkill, loadDockSkills } from './skills.js';
+import { BotBrainSession, type SessionDeps } from './session.js';
+import { installBotSkill, listBotSkills, removeBotSkill, loadBotSkills } from './skills.js';
 
-const DOCK = 'skill-bot';
+const BOT = 'skill-bot';
 
 const TEA = `---
 name: tea-brewing
@@ -46,33 +46,33 @@ function assistant(text: string): AssistantMessage {
 test('install → list → remove round-trip + rejects bad frontmatter + lane guard', async () => {
   const root = mkdtempSync(join(tmpdir(), 'skills-test-'));
 
-  const name = await installDockSkill(root, DOCK, TEA);
+  const name = await installBotSkill(root, BOT, TEA);
   assert.equal(name, 'tea-brewing');
 
-  const list = await listDockSkills(root, DOCK);
+  const list = await listBotSkills(root, BOT);
   assert.equal(list.length, 1);
   assert.equal(list[0]!.name, 'tea-brewing');
   assert.match(list[0]!.description, /brew tea/i);
 
   // bad frontmatter (no name/description) → throws, nothing lingers
-  await assert.rejects(() => installDockSkill(root, DOCK, 'just text, no frontmatter'));
-  assert.equal((await listDockSkills(root, DOCK)).length, 1);
+  await assert.rejects(() => installBotSkill(root, BOT, 'just text, no frontmatter'));
+  assert.equal((await listBotSkills(root, BOT)).length, 1);
 
-  // another dock never sees this dock's skill (tenancy = folder)
-  assert.equal((await listDockSkills(root, 'other-dock')).length, 0);
+  // another bot never sees this bot's skill (tenancy = folder)
+  assert.equal((await listBotSkills(root, 'other-bot')).length, 0);
 
   // remove
-  assert.equal(await removeDockSkill(root, DOCK, 'tea-brewing'), true);
-  assert.equal((await listDockSkills(root, DOCK)).length, 0);
+  assert.equal(await removeBotSkill(root, BOT, 'tea-brewing'), true);
+  assert.equal((await listBotSkills(root, BOT)).length, 0);
   // removing a missing skill is a clean false
-  assert.equal(await removeDockSkill(root, DOCK, 'tea-brewing'), false);
+  assert.equal(await removeBotSkill(root, BOT, 'tea-brewing'), false);
 });
 
-test('loadDockSkills builds the prompt block + invoke_skill tool returns the body', async () => {
+test('loadBotSkills builds the prompt block + invoke_skill tool returns the body', async () => {
   const root = mkdtempSync(join(tmpdir(), 'skills-load-'));
-  await installDockSkill(root, DOCK, TEA);
+  await installBotSkill(root, BOT, TEA);
 
-  const loaded = await loadDockSkills(root, DOCK);
+  const loaded = await loadBotSkills(root, BOT);
   assert.match(loaded.promptBlock, /tea-brewing/);
   assert.match(loaded.promptBlock, /invoke_skill/);
   assert.ok(loaded.tool, 'invoke_skill tool present');
@@ -90,7 +90,7 @@ test('loadDockSkills builds the prompt block + invoke_skill tool returns the bod
 
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-hw-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-hw-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -98,7 +98,7 @@ function phonePeer(): RosterEntry {
 
 test('an installed skill rides the turn system prompt + adds the invoke_skill tool', async () => {
   const storeRoot = mkdtempSync(join(tmpdir(), 'skills-turn-'));
-  await installDockSkill(storeRoot, DOCK, TEA);
+  await installBotSkill(storeRoot, BOT, TEA);
 
   const bus = new Bus();
   const roster = [phonePeer()];
@@ -122,7 +122,7 @@ test('an installed skill rides the turn system prompt + adds the invoke_skill to
     }) as never,
   };
 
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
   await session.handleTurnRequest({ turnId: 't1', trigger: { kind: 'user', text: 'how do I make tea?' } });
 
   assert.ok(ctxs.length >= 1, 'streamFn was called');

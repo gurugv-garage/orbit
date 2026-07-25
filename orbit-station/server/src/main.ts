@@ -4,7 +4,7 @@
  * One process: HTTP(S) server (browser UI + REST/ingest) + one WebSocket hub
  * (device/browser peers) + an in-process bus that ties the modules together.
  * Since the server-brain cutover (docs/decision-traces/server-brain-impl.md) this process is
- * also the dock's BRAIN (pi agent sessions) and the body's single master
+ * also the bot's BRAIN (pi agent sessions) and the body's single master
  * (motion executor) — the station is the one WebSocket server in the system.
  */
 
@@ -28,9 +28,9 @@ import { buildVideoRecorder } from './modules/perception/record/recorder.js';
 import { captureModule } from './modules/capture/index.js';
 import { slackModule } from './modules/slack/index.js';
 import { benchModule } from './modules/bench/index.js';
-import { docksModule } from './modules/docks/index.js';
-import { Directory } from './modules/docks/directory.js';
-import { BindingStore } from './modules/docks/bindings.js';
+import { botsModule } from './modules/bots/index.js';
+import { Directory } from './modules/bots/directory.js';
+import { BindingStore } from './modules/bots/bindings.js';
 import { brainModule, getBrainAccess, getWakeApi, getConductorAccess } from './modules/brain/index.js';
 import { conductorModule } from './modules/conductor/index.js';
 import { dataModule } from './modules/data/index.js';
@@ -43,7 +43,7 @@ import {
   getPerceptionGrounding, getSnapshotsApi, getMemoryApi, getGateApi, getPerceiveStore,
 } from './modules/perception/index.js';
 import { otaModule } from './modules/ota/index.js';
-import { egoModule, introspectDock } from './modules/ego/index.js';
+import { egoModule, introspectBot } from './modules/ego/index.js';
 import { stationModule } from './modules/station.js';
 import { senseModule } from './modules/sense/index.js';
 
@@ -78,13 +78,13 @@ async function main() {
   // Shared building blocks wired here (modules otherwise touch only the bus):
   //  - ConfigStore: one sqlite handle; config module owns writes, the brain
   //    reads effective values in-process.
-  //  - Directory: dock composition + capability addressing (docks module
+  //  - Directory: bot composition + capability addressing (bots module
   //    publishes it; brain/bodylink/media resolve through it).
   //  - MotionExecutor: the body's single master (brain tools + console).
   //  - PerceptionProcessingHub: the SFU's media tap (perception processors).
   const configStore = new ConfigStore();
-  // deviceId→dock bindings: the station-owned source of truth for which dock a
-  // device belongs to (docs/modules/runtime-dock-binding.md).
+  // deviceId→bot bindings: the station-owned source of truth for which bot a
+  // device belongs to (docs/modules/runtime-bot-binding.md).
   const bindings = new BindingStore();
   let perceptionProcessingHub: PerceptionProcessingHub | undefined;
   // SFU streamId→published-label lookup (set once the media module's SFU exists),
@@ -106,8 +106,8 @@ async function main() {
   // Roster-dependent wiring (needs the hub).
   const directory = new Directory(() => hub.roster());
   const motion = new MotionExecutor(bus, directory);
-  // resolveDock(streamId): the stable identity a snapshot is grouped under.
-  //  1. a dock WS peer → its dock name (e.g. 'anne-bot');
+  // resolveBot(streamId): the stable identity a snapshot is grouped under.
+  //  1. a bot WS peer → its bot name (e.g. 'anne-bot');
   //  2. else the SFU producer's published label (a browser stream → 'console-perception');
   //  3. else the raw streamId (last resort — an unlabelled/ephemeral source).
   // Without (2) a browser stream landed under its random WS id (ui-xxxxx), so the
@@ -115,21 +115,21 @@ async function main() {
   perceptionProcessingHub = new PerceptionProcessingHub(
     bus,
     (streamId) =>
-      hub.roster().find((p) => p.id === streamId)?.dock
+      hub.roster().find((p) => p.id === streamId)?.bot
         ?? labelOf?.(streamId)
         ?? streamId,
-    // dockReady: gate out UNCLAIMED *device* streams (a dock device peer with no
-    // dock binding), so perception never files snapshots under a raw ws id. A
+    // botReady: gate out UNCLAIMED *device* streams (a bot device peer with no
+    // bot binding), so perception never files snapshots under a raw ws id. A
     // browser console stream (role 'browser', e.g. the Perception studio publishing
     // this laptop) is NOT a device — it's always ready, else its mic/cam never gets
     // STT/vision. A stream with no matching roster peer is ready too.
-    // (docs/modules/runtime-dock-binding.md)
+    // (docs/modules/runtime-bot-binding.md)
     (streamId) => {
       const peer = hub.roster().find((p) => p.id === streamId);
-      return !peer || peer.role === 'browser' || !!peer.dock;
+      return !peer || peer.role === 'browser' || !!peer.bot;
     },
   );
-  // record_video: capture a dock's live SFU stream to a WebM clip (under data/recordings/).
+  // record_video: capture a bot's live SFU stream to a WebM clip (under data/recordings/).
   const recordingsDir = fileURLToPath(new URL('../data/recordings', import.meta.url));
   const videoRecorder = buildVideoRecorder(perceptionProcessingHub, recordingsDir);
   const captureDir = fileURLToPath(new URL('../data/captures', import.meta.url));
@@ -142,12 +142,12 @@ async function main() {
   // own latency, so a call that STARTED while moving is still recognised as self-motion —
   // measured 2026-07-09: at 1200ms most probes landed post-settle (pans finish fast).
   const selfMotionWindow = Number(process.env.VISION_SELFMOTION_WINDOW_MS ?? 2500);
-  setCameraMoving((dock) => motion.recentlyMoved(dock, selfMotionWindow));
+  setCameraMoving((bot) => motion.recentlyMoved(bot, selfMotionWindow));
   // AUDIT: every servo command (accepted or rejected) → perception's bodymotion timeline.
-  // Dock-keyed, camera-independent — the log of who moved the body, from where, to where,
+  // Bot-keyed, camera-independent — the log of who moved the body, from where, to where,
   // and what got blocked by priority. Keeps bodylink decoupled from perception (main bridges).
   motion.setCmdSink(bodyCmdSink(), (instanceId) => getBrainAccess()?.taskName(instanceId));
-  modules.push(docksModule(directory, () => hub, bindings));
+  modules.push(botsModule(directory, () => hub, bindings));
   modules.push(bodylinkModule({ directory, motion, getHub: () => hub }));
 
   // ── SESSION CONTEXT: the one source-of-truth wiring ────────────────────────
@@ -155,28 +155,28 @@ async function main() {
   // feedback flow + the agent's inspect_observability tool) reach all the live
   // station state — configs, versions, models, perception, gate/addressed,
   // grounding — whether snapshotted onto the session or pulled on demand.
-  const firmwareBuild = (dock: string): number | string | undefined =>
-    hub.roster().find((p) => p.dock === dock && p.kind === 'dock-body-fw')?.build ?? undefined;
-  const provenanceFor = (dock: string): Provenance => ({
+  const firmwareBuild = (bot: string): number | string | undefined =>
+    hub.roster().find((p) => p.bot === bot && p.kind === 'dock-body-fw')?.build ?? undefined;
+  const provenanceFor = (bot: string): Provenance => ({
     station: stationProvenance(),
-    firmware: { build: firmwareBuild(dock) },
-    models: { ...(getBrainAccess()?.models(dock) ?? {}), perception: perceptionModelsInPlay() },
+    firmware: { build: firmwareBuild(bot) },
+    models: { ...(getBrainAccess()?.models(bot) ?? {}), perception: perceptionModelsInPlay() },
   });
   const contextSources: ContextSources = {
-    provenance: (dock) => provenanceFor(dock),
-    config: (dock) => { void dock; return brainConfigSnapshot(configStore); },
-    models: (dock) => ({ ...(getBrainAccess()?.models(dock) ?? {}), perception: perceptionModelsInPlay() }),
-    profile: async (dock) => getBrainAccess()?.profile(dock),
-    snapshots: (fromIso, toIso, dock) => getSnapshotsApi()?.inWindow(fromIso, toIso, dock) ?? [],
+    provenance: (bot) => provenanceFor(bot),
+    config: (bot) => { void bot; return brainConfigSnapshot(configStore); },
+    models: (bot) => ({ ...(getBrainAccess()?.models(bot) ?? {}), perception: perceptionModelsInPlay() }),
+    profile: async (bot) => getBrainAccess()?.profile(bot),
+    snapshots: (fromIso, toIso, bot) => getSnapshotsApi()?.inWindow(fromIso, toIso, bot) ?? [],
     gateDecisions: (limit) => getGateApi()?.recentDecisions(limit) ?? [],
-    addressed: (dock) => getBrainAccess()?.addressed(dock) ?? [],
-    grounding: (dock) => getPerceptionGrounding()?.forDock(dock),
+    addressed: (bot) => getBrainAccess()?.addressed(bot) ?? [],
+    grounding: (bot) => getPerceptionGrounding()?.forBot(bot),
   };
   // the brain enriches each session on turn end via this composer (instrumented
   // for EVERY session, not just when feedback is flagged).
-  const enrichSession = async (dock: string, sessionId: string, span?: { from: number; to: number }) => {
-    const patch = await composeEnrichment(dock, contextSources, span);
-    getObsAccess()?.enrich(sessionId, dock, patch);
+  const enrichSession = async (bot: string, sessionId: string, span?: { from: number; to: number }) => {
+    const patch = await composeEnrichment(bot, contextSources, span);
+    getObsAccess()?.enrich(sessionId, bot, patch);
   };
 
   modules.push(brainModule({
@@ -196,67 +196,67 @@ async function main() {
     obs: {
       session: (sessionId) => getObsAccess()?.get(sessionId),
       health: (turns) => healthSummary(turns),
-      provenance: (dock) => provenanceFor(dock),
+      provenance: (bot) => provenanceFor(bot),
     },
     // exact-request capture (obs request ring): what each LLM step sent.
     recordRequest: (sessionId, turnId, stepIndex, json) =>
       getObsAccess()?.recordRequest(sessionId, turnId, stepIndex, json),
   }));
-  // conductor: one cheap per-dock governor that arms/runs the conducted things —
+  // conductor: one cheap per-bot governor that arms/runs the conducted things —
   // BEHAVIOURS (faceFollow's body-grant gate is a task; wakeUp is a hardcoded in-brain
   // reaction) and TASKS (faceFollow) — by tunable rules. Reads the brain's conversation
   // mode + task ops (ConductorAccess), the body lease holder (motion), and the WakeApi;
   // tunings from the `conductor` config key. Pushed after brain so its accessors exist.
   modules.push(conductorModule({
-    // Conduct only docks with at least one ONLINE component — no point arming things on a
-    // phantom/offline dock (and faceFollow needs the body/phone present anyway).
-    docks: () => directory.docks().filter((d) => d.components.some((c) => c.online)).map((d) => d.name),
+    // Conduct only bots with at least one ONLINE component — no point arming things on a
+    // phantom/offline bot (and faceFollow needs the body/phone present anyway).
+    bots: () => directory.bots().filter((d) => d.components.some((c) => c.online)).map((d) => d.name),
     config: () => configStore.get('conductor')?.value as Record<string, Record<string, Record<string, unknown>>> | undefined,
-    convMode: (dock) => getConductorAccess()?.convMode(dock) ?? null,
-    tasks: (dock) => getConductorAccess()?.listTasks(dock) ?? [],
-    startTask: (dock, taskName, params) => { getConductorAccess()?.startTask(dock, taskName, params); },
-    stopTask: (dock, instanceId) => { getConductorAccess()?.stopTask(dock, instanceId); },
-    bodyHolder: (dock) => motion.bodyHolder(dock) ?? null,
-    bodyOnline: (dock) => motion.isOnline(dock),
+    convMode: (bot) => getConductorAccess()?.convMode(bot) ?? null,
+    tasks: (bot) => getConductorAccess()?.listTasks(bot) ?? [],
+    startTask: (bot, taskName, params) => { getConductorAccess()?.startTask(bot, taskName, params); },
+    stopTask: (bot, instanceId) => { getConductorAccess()?.stopTask(bot, instanceId); },
+    bodyHolder: (bot) => motion.bodyHolder(bot) ?? null,
+    bodyOnline: (bot) => motion.isOnline(bot),
     // phone (face) WS-online → gates body-driving conducted things. Its absence stands the
-    // dock down: non-bgTask things go off + their tasks are killed (nobody to perform for,
-    // no perception source). A dock that has no phone slot at all reads as present (no gate).
-    phoneOnline: (dock) => {
-      const d = directory.docks().find((x) => x.name === dock);
+    // bot down: non-bgTask things go off + their tasks are killed (nobody to perform for,
+    // no perception source). A bot that has no phone slot at all reads as present (no gate).
+    phoneOnline: (bot) => {
+      const d = directory.bots().find((x) => x.name === bot);
       const phone = d?.components.find((c) => c.component === 'phone');
       return phone ? phone.online : true;
     },
-    setWake: (dock, cfg) => { getWakeApi()?.setWakeConfig(dock, cfg); },
+    setWake: (bot, cfg) => { getWakeApi()?.setWakeConfig(bot, cfg); },
     // someone visible RIGHT NOW: the on-device MLKit perceive stream (~1 Hz), fresh within
     // 5 s. Drives faceFollow's presence gate (attention-director v1) — a stale frame or no
-    // perceive stream reads as absent, which only makes the dock stiller, never wrong.
-    present: (dock) => {
+    // perceive stream reads as absent, which only makes the bot stiller, never wrong.
+    present: (bot) => {
       const store = getPerceiveStore();
-      const entry = store?.latest(dock);
+      const entry = store?.latest(bot);
       if (!store || !entry || Date.now() - entry.ts > 5_000) return false;
       return store.toFollowFaces(entry).length > 0;
     },
-    // IDLE INTROSPECTION (ego.md §3.2): the conductor fires one when the dock's been idle a
-    // while. The ego module assembles the dock's recent experience + owns the trace cooldown.
-    introspect: (dock, trigger) => introspectDock(dock, trigger),
+    // IDLE INTROSPECTION (ego.md §3.2): the conductor fires one when the bot's been idle a
+    // while. The ego module assembles the bot's recent experience + owns the trace cooldown.
+    introspect: (bot, trigger) => introspectBot(bot, trigger),
   }));
   // feedback: a THIN layer over the enriched obs session — read the session's
   // stored context, add the user's words + a fresh static snapshot, write MD.
   modules.push(feedbackModule({
-    dockOf: (peerId) => getBrainAccess()?.dockOf(peerId),
+    botOf: (peerId) => getBrainAccess()?.botOf(peerId),
     getTrace: (sessionId) => getObsAccess()?.get(sessionId),
     health: (turns) => healthSummary(turns),
-    openSessionId: (dock) => getBrainAccess()?.openSessionId(dock),
-    getSession: (dock, sessionId) => getBrainAccess()?.sessionDump(dock, sessionId) ?? {},
+    openSessionId: (bot) => getBrainAccess()?.openSessionId(bot),
+    getSession: (bot, sessionId) => getBrainAccess()?.sessionDump(bot, sessionId) ?? {},
     sessionContext: contextSources,
-    provenance: (dock) => provenanceFor(dock),
-    memory: (dock, limit) => getMemoryApi()?.recent(dock, limit) ?? [],
+    provenance: (bot) => provenanceFor(bot),
+    memory: (bot, limit) => getMemoryApi()?.recent(bot, limit) ?? [],
     constants: () => feedbackConstants(),
   }));
-  // capture-judging harness: record a dock's A/V + snapshots for replay/judging.
+  // capture-judging harness: record a bot's A/V + snapshots for replay/judging.
   modules.push(captureModule({ getHub: () => perceptionProcessingHub!, directory, dir: captureDir }));
   modules.push(otaModule(() => hub));   // OTA: version-compare against live roster
-  modules.push(egoModule());            // per-dock ego document + introspection + trace
+  modules.push(egoModule());            // per-bot ego document + introspection + trace
   modules.push(dataModule());           // local storage inventory (on-demand disk scan)
   modules.push(senseModule(server));    // sense-node POC: binary camera/mic ingest at /sense
   // station meta module needs the registry + hub; add it last.
@@ -272,7 +272,7 @@ async function main() {
     console.log(`  UI      ${scheme}://localhost:${PORT}/`);
     console.log(`  WS      ${wss}://localhost:${PORT}/ws`);
     if (lan) {
-      // What the dock app + ESP32 connect to. Android emulator: use 10.0.2.2.
+      // What the bot app + ESP32 connect to. Android emulator: use 10.0.2.2.
       console.log(`  LAN     ${wss}://${lan}:${PORT}/ws      ← ESP32 + phone`);
       console.log(`  emulator ${wss}://10.0.2.2:${PORT}/ws   ← Android AVD`);
     }
@@ -339,7 +339,7 @@ function perceptionModelsInPlay(): Array<{ name: string; endpoint: string }> {
   return [...seen.values()];
 }
 
-/** The dock's effective brain config (the `brain*` keys) as a flat snapshot. */
+/** The bot's effective brain config (the `brain*` keys) as a flat snapshot. */
 function brainConfigSnapshot(configStore: ConfigStore): Record<string, unknown> {
   const all = configStore.export();
   const out: Record<string, unknown> = {};

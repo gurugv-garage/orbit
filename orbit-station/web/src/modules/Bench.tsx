@@ -1,5 +1,5 @@
 /**
- * Benchmarks — runs the dock-LLM suite against the live brain code and shows
+ * Benchmarks — runs the bot-LLM suite against the live brain code and shows
  * the results. Replaces the old iframe'd static viewer with a native console
  * view: a run bar (live progress), per-model summary, and a capability-grouped
  * matrix where each cell is a compact pass%+quality badge that expands to the

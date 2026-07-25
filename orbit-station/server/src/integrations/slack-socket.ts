@@ -1,5 +1,5 @@
 /**
- * Slack Socket Mode client — the INBOUND half (the dock hearing Slack).
+ * Slack Socket Mode client — the INBOUND half (the bot hearing Slack).
  *
  * Slack delivers events two ways: an Events-API webhook (needs a public HTTPS
  * URL) or **Socket Mode** (the app opens an OUTBOUND WebSocket to Slack). The
@@ -203,7 +203,7 @@ export class SlackSocket {
  *
  * Drops: non-message/non-mention events, edits/joins/deletes (any `subtype`),
  * and — crucially — the bot's OWN messages (by `bot_id` or matching user id), so
- * the dock never reacts to what it itself just posted.
+ * the bot never reacts to what it itself just posted.
  */
 export function classifyEvent(event: any, botUserId?: string): SlackEvent | null {
   if (!event || typeof event !== 'object') return null;

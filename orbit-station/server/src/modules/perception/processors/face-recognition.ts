@@ -3,10 +3,10 @@
  * VP8 stream to ~1 fps frames (FrameGrabber → ffmpeg), embeds the most prominent
  * face (FaceRecognizer), matches it against the shared Gallery, and emits an
  * `identity` result (name, or null when a face is present but unrecognized). The
- * state module debounces + fuses this into the dock's world-state and the prompt.
+ * state module debounces + fuses this into the bot's world-state and the prompt.
  *
  * It also backs enrollment: `enrollCurrent(streamId, name)` grabs the current
- * frame for that dock, embeds it, and adds it to the gallery — "name the face on
+ * frame for that bot, embeds it, and adds it to the gallery — "name the face on
  * screen", driven from the console.
  *
  * Cadence: recognize ~once/sec; emit `identity` only on CHANGE (enter / change /
@@ -59,8 +59,8 @@ export function faceRecognitionProcessor(gallery: Gallery): StreamProcessor & {
   void loadFaceModels(); // warm the models at construction
 
   // PULL-ONLY: no background recognition loop. The grabber keeps the latest frame
-  // decoded; recognition happens only when the dock asks (recognizeCurrent ←
-  // recollect_face / the STT-start trigger). The dock caches the result.
+  // decoded; recognition happens only when the bot asks (recognizeCurrent ←
+  // recollect_face / the STT-start trigger). The bot caches the result.
 
   return {
     id: 'face-recognition',
@@ -93,7 +93,7 @@ export function faceRecognitionProcessor(gallery: Gallery): StreamProcessor & {
      */
     async enrollCurrent(streamId, name) {
       const s = streams.get(streamId);
-      if (!s) return { ok: false, reason: 'dock not streaming' };
+      if (!s) return { ok: false, reason: 'bot not streaming' };
       const jpeg = s.grabber.latest();
       if (!jpeg) return { ok: false, reason: 'no frame yet' };
       const descriptor = await describeFace(jpeg);
@@ -103,7 +103,7 @@ export function faceRecognitionProcessor(gallery: Gallery): StreamProcessor & {
     },
 
     /**
-     * Fresh, authoritative recognition of the dock's CURRENT frame — backs
+     * Fresh, authoritative recognition of the bot's CURRENT frame — backs
      * recollect_face. Recomputes on demand (doesn't read the cached hint), so the
      * agent always gets the truth when it asks. null name = a face but no match;
      * `noFace` = nothing recognizable in frame.

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useConnected } from './lib/useStation';
-import { DockStatus } from './components/DockStatus';
+import { BotStatus } from './components/BotStatus';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Overview } from './modules/Overview';
-import { Docks } from './modules/Docks';
+import { Bots } from './modules/Bots';
 import { Observability } from './modules/Observability';
 import { Timeline } from './modules/Timeline';
 import { Brain } from './modules/Brain';
@@ -27,7 +27,7 @@ interface ViewDef { id: string; label: string; ico: string; el: React.ReactNode;
 
 const VIEWS: ViewDef[] = [
   { id: 'overview', label: 'Overview', ico: '◎', el: <Overview /> },
-  { id: 'docks', label: 'Docks', ico: '🛰', el: <Docks /> },
+  { id: 'bots', label: 'Bots', ico: '🛰', el: <Bots /> },
   { id: 'observability', label: 'Observability', ico: '📡', el: <Observability /> },
   { id: 'timeline', label: 'Timeline', ico: '🧵', el: <Timeline /> },
   { id: 'cost', label: 'Cost', ico: '💰', el: <Cost /> },
@@ -90,9 +90,9 @@ export function App() {
               </li>
             ))}
           </ul>
-          <div className="side-docks-wrap">
-            <div className="side-section-label">Docks</div>
-            <DockStatus />
+          <div className="side-bots-wrap">
+            <div className="side-section-label">Bots</div>
+            <BotStatus />
           </div>
           <div className="side-foot">
             <span className={`dot ${connected ? 'on' : 'off'}`} />

@@ -22,7 +22,7 @@ export interface BusMessage {
    */
   to?: string;
   /**
-   * Optional target ADDRESS (dock + component slot) — the preferred way for
+   * Optional target ADDRESS (bot + component slot) — the preferred way for
    * modules to direct a frame. Resolved against the live roster at fan-out
    * time by the hub, so reconnects/hardware swaps need nothing special on
    * the send path. If both `to` and `toAddr` are set, a peer matching either
@@ -32,7 +32,7 @@ export interface BusMessage {
   /**
    * Optional target ROLE — every peer of this role receives it, resolved
    * against the live roster at fan-out time. For frames that are inherently
-   * multi-dock (a console watching every dock's body) rather than addressed to
+   * multi-bot (a console watching every bot's body) rather than addressed to
    * one device. Deliberately NOT part of `isDirected`: role-scoped frames stay
    * sheddable under backpressure, like the broadcast they replace.
    */

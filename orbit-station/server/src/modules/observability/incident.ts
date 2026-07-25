@@ -10,7 +10,7 @@ import type { StoredConvEvent } from './conv-events.js';
 import type { TurnRecord } from './types.js';
 
 interface IncidentBundle {
-  dock: string;
+  bot: string;
   from: number;
   to: number;
   generatedAt: number;
@@ -67,7 +67,7 @@ function turnBlock(turn: TurnRecord & { source: string }): string {
 
 export function renderIncidentMarkdown(b: IncidentBundle): string {
   const out: string[] = [];
-  out.push(`# Incident bundle — dock ${b.dock}`);
+  out.push(`# Incident bundle — bot ${b.bot}`);
   out.push(`Window ${new Date(b.from).toISOString()} → ${new Date(b.to).toISOString()} (times below are IST HH:MM:SS.mmm).`);
   out.push('');
   out.push('Sources: `conv_events` (every gate verdict/state transition across phone, perception,');

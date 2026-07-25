@@ -1,7 +1,7 @@
 /**
  * UX-health metric tests (node:test) — pure TurnRecord in, metrics out. These
  * encode the failure modes mined from the live obs data, so a regression in
- * the dock's turn pipeline shows up here / on /api/observability/health.
+ * the bot's turn pipeline shows up here / on /api/observability/health.
  *
  *   npm test --workspace server
  */

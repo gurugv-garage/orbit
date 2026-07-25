@@ -30,7 +30,7 @@ function geminiKey(): string | undefined {
  *  memory curator) without standing up their own client. Throws if no key / on a
  *  non-OK response; `purpose` tags the spend in the Cost tab. */
 export async function geminiText(
-  prompt: string, dockId: string, purpose = 'curate', model = MODEL,
+  prompt: string, botId: string, purpose = 'curate', model = MODEL,
 ): Promise<string> {
   const key = geminiKey();
   if (!key) throw new Error('no GEMINI_API_KEY');
@@ -41,7 +41,7 @@ export async function geminiText(
   });
   const data = (await r.json()) as any;
   if (!r.ok) throw new Error(`gemini ${r.status}: ${JSON.stringify(data).slice(0, 200)}`);
-  reportGeminiCost(dockId, model, purpose, data?.usageMetadata, Date.now());
+  reportGeminiCost(botId, model, purpose, data?.usageMetadata, Date.now());
   return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
 }
 
@@ -50,7 +50,7 @@ export async function geminiText(
  *  flash-lite, thinking OFF — per-frame verdicts are "look and answer", not
  *  reasoning (the web_search cost lesson). `purpose` tags the Cost tab. */
 export async function geminiVision(
-  prompt: string, jpegB64: string, dockId: string, purpose = 'visual-judge',
+  prompt: string, jpegB64: string, botId: string, purpose = 'visual-judge',
   model = process.env.VS_VLM_MODEL ?? 'gemini-3.1-flash-lite',
 ): Promise<string> {
   const key = geminiKey();
@@ -68,7 +68,7 @@ export async function geminiVision(
   });
   const data = (await r.json()) as any;
   if (!r.ok) throw new Error(`gemini ${r.status}: ${JSON.stringify(data).slice(0, 200)}`);
-  reportGeminiCost(dockId, model, purpose, data?.usageMetadata, Date.now());
+  reportGeminiCost(botId, model, purpose, data?.usageMetadata, Date.now());
   return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
 }
 
@@ -76,7 +76,7 @@ export async function geminiVision(
  *  uses per frame — the model may call the function (e.g. identify_faces) on
  *  the SAME photo before answering. At most 3 hops; returns the final text. */
 export async function geminiVisionAgent(
-  prompt: string, jpegB64: string, dockId: string,
+  prompt: string, jpegB64: string, botId: string,
   fn: { name: string; description: string; parameters: object; run: (args: unknown) => Promise<string> },
   purpose = 'visual-judge', model = process.env.VS_VLM_MODEL ?? 'gemini-3.1-flash-lite',
 ): Promise<string> {
@@ -98,7 +98,7 @@ export async function geminiVisionAgent(
     });
     const data = (await r.json()) as any;
     if (!r.ok) throw new Error(`gemini ${r.status}: ${JSON.stringify(data).slice(0, 200)}`);
-    reportGeminiCost(dockId, model, purpose, data?.usageMetadata, Date.now());
+    reportGeminiCost(botId, model, purpose, data?.usageMetadata, Date.now());
     const parts: any[] = data?.candidates?.[0]?.content?.parts ?? [];
     const call = parts.find((p) => p?.functionCall);
     if (!call) return parts.map((p) => p?.text ?? '').join(' ').trim();
@@ -393,9 +393,9 @@ export async function summarize(
     const data = (await r.json()) as any;
     if (!r.ok) { result.error = `gemini ${r.status}: ${JSON.stringify(data).slice(0, 200)}`; return result; }
     // Record this summarizer call's spend in the Cost tab (all records share one
-    // dock — it's the rollup `source`). Best-effort; skipped if usage is absent.
-    const dockId = records[0]?.dockId;
-    if (dockId) reportGeminiCost(dockId, model, 'summary', data?.usageMetadata, Date.now());
+    // bot — it's the rollup `source`). Best-effort; skipped if usage is absent.
+    const botId = records[0]?.botId;
+    if (botId) reportGeminiCost(botId, model, 'summary', data?.usageMetadata, Date.now());
     result.summary = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '(empty)';
   } catch (e) {
     result.error = (e as Error).message;

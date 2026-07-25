@@ -1,7 +1,7 @@
 /**
- * The dock's tool **schemas + catalogs** — the JSON the model sees and the
+ * The bot's tool **schemas + catalogs** — the JSON the model sees and the
  * valid value sets — with NO execution. Ported from the app's
- * `DockToolSchemas.kt` (deleted at cutover); THIS is now the single copy of
+ * `BotToolSchemas.kt` (deleted at cutover); THIS is now the single copy of
  * the model-facing tool surface. Execution lives in tools.ts.
  *
  * Schemas are plain JSON Schema objects (what every provider serializes);
@@ -14,8 +14,8 @@ export const FACES = [
 ] as const;
 
 /**
- * The dock's selectable face appearances ("skins"). Each is a distinct look AND
- * voice on the phone. Keep in sync with FaceRegistry on the dock app
+ * The bot's selectable face appearances ("skins"). Each is a distinct look AND
+ * voice on the phone. Keep in sync with FaceRegistry on the bot app
  * (bot-desk-d1/.../ui/face/FaceRegistry.kt) and the `faceStyle` config enum.
  */
 export const FACE_STYLES = [
@@ -45,7 +45,7 @@ export const DEGREE_LIMITS: Record<string, [number, number]> = {
 /**
  * Convert an absolute angle for a part to a servo pulse width (µs): clamp to
  * the part's limits, then map on the universal ±90° = 500–2500µs scale.
- * (Ported from DockToolSchemas.degreesToUs — the conversion lives at the
+ * (Ported from BotToolSchemas.degreesToUs — the conversion lives at the
  * station now, next to the motion executor that uses it.)
  */
 export function degreesToUs(part: string, degrees: number): number {
@@ -67,7 +67,7 @@ export const setFaceSchema = {
     },
     // The model is the ONE setter that knows its own reason, and that reason used
     // to be thrown away at the exact moment it existed — so asked "why do you look
-    // sad?" a turn later, the dock invented an answer. Captured here, it comes back
+    // sad?" a turn later, the bot invented an answer. Captured here, it comes back
     // in the next turn's state line and is answered from the record.
     reason: {
       type: 'string',
@@ -248,7 +248,7 @@ export const takePhotoSchema = {
   type: 'object',
   properties: {
     caption: { type: 'string', description: 'an optional caption to show / post with the photo' },
-    slackChannel: { type: 'string', description: 'a Slack channel id (Cxxxx) or #name to send the photo to; omit to just show it on the dock (or use the default channel)' },
+    slackChannel: { type: 'string', description: 'a Slack channel id (Cxxxx) or #name to send the photo to; omit to just show it on the bot (or use the default channel)' },
     from_shot: { type: 'string', description: 'OPTIONAL: send a specific saved view instead of a fresh capture. Pass the found-view handle from a recent visual_search result — this sends the EXACT frame where the target was found, so "find X then send a photo of it" shows what you found, not a new (possibly changed) view.' },
   },
 } as const;
@@ -267,7 +267,7 @@ export const capturePhotoSchema = {
   properties: {
     secondsAgo: { type: 'number', description: 'how many seconds back to grab the frame from (0 = right now; up to ~60s of recent history is kept). Use this to capture the MOMENT you just noticed something, not the live frame after it passed.' },
     caption: { type: 'string', description: 'an optional caption to show / post with the photo' },
-    slackChannel: { type: 'string', description: 'a Slack channel id (Cxxxx) or #name to send the photo to; omit to just show it on the dock (or use the default channel)' },
+    slackChannel: { type: 'string', description: 'a Slack channel id (Cxxxx) or #name to send the photo to; omit to just show it on the bot (or use the default channel)' },
   },
 } as const;
 
@@ -485,7 +485,7 @@ export const RESEARCH_RECENT_DESC =
 export const TAKE_PHOTO_DESC =
   'Produce a PHOTO (an image artifact) with your camera right now and share it. ' +
   'Use when the user wants the PICTURE itself — "take/snap a photo", "send a pic", "show me on Slack". ' +
-  'With a Slack channel (or a configured default) it posts the photo there; otherwise it shows it on the dock. ' +
+  'With a Slack channel (or a configured default) it posts the photo there; otherwise it shows it on the bot. ' +
   'This is immediate — it returns the moment the photo is captured. ' +
   'NOT for answering "what do you see?" — to DESCRIBE the live moment in words, use force_get_current instead.';
 export const CAPTURE_PHOTO_DESC =
@@ -493,7 +493,7 @@ export const CAPTURE_PHOTO_DESC =
   'The station keeps ~60s of recent camera frames, so if you just noticed something (a gesture, an ' +
   'expression, something held up) you can grab the frame from when it happened instead of the live ' +
   'frame after the moment passed. secondsAgo=0 is the same as take_photo (right now). With a Slack ' +
-  'channel (or default) it posts there, otherwise it shows on the dock. ' +
+  'channel (or default) it posts there, otherwise it shows on the bot. ' +
   'NOT for answering "what did I see?" in words — use visual_query for that.';
 export const VISUAL_QUERY_DESC =
   'ASK a question about what the camera saw — at a chosen MOMENT. The station keeps ~60s of recent ' +
@@ -506,7 +506,7 @@ export const RECORD_VIDEO_DESC =
   'Record a SHORT video clip from your camera for a few seconds (1–30s, default 5). ' +
   'Use when the user asks you to record / take a video or capture a clip of what you see. ' +
   "This KICKS OFF the recording and returns immediately — you don't wait for it. When the clip is ready " +
-  "it's sent automatically (to Slack if a channel/default is set, else shown on the dock), so just confirm " +
+  "it's sent automatically (to Slack if a channel/default is set, else shown on the bot), so just confirm " +
   "you've started recording and that you'll share it when it's done.";
 export const SEND_TO_SLACK_DESC =
   'Send a message to a Slack CHANNEL. Use when the user asks you to post / send / message something to Slack. ' +
@@ -530,20 +530,20 @@ export const SEND_TO_WHATSAPP_DESC =
   'Note: a reply is free within 24h of their last message; an unprompted message outside that window may ' +
   'be rejected (needs a pre-approved template) — if so, say the message could not be delivered.';
 export const SET_FACE_DESC =
-  "Set the dock's facial expression to match the mood of what you're saying. " +
+  "Set the bot's facial expression to match the mood of what you're saying. " +
   'The body also acts out the mood automatically — a sleepy face droops the head, excited does a happy ' +
   "wiggle, love a dreamy tilt, surprised a snap-back, etc. — so you usually DON'T need a separate `move` " +
   'for emotion; use `move` only for deliberate, literal motions (nod yes, look left, point). ' +
   'ALWAYS pass `reason` — you are the only one who knows why you chose this face, and you will be ' +
   'shown it next turn if they ask why you look that way.';
 export const SET_FACE_STYLE_DESC =
-  "Change the dock's WHOLE face appearance and voice — its persona skin, not just its mood. " +
+  "Change the bot's WHOLE face appearance and voice — its persona skin, not just its mood. " +
   'Use ONLY when the user asks you to become / look like / sound like something (e.g. "be a puppy", ' +
   '"turn into Darth Vader", "go back to normal"). aurora = the default friendly face; puppy = a cute dog; ' +
   'vader = Darth Vader (low, slow voice); robot, ghost, owl, dragon. This persists until changed. ' +
   'For ordinary moods within the current face, use `set_face`, not this.';
 export const SET_ZOOM_DESC =
-  "Zoom the dock's camera to look closer — use it to read something small the user holds up, " +
+  "Zoom the bot's camera to look closer — use it to read something small the user holds up, " +
   'or to inspect the user / an object in more detail. `ratio` is an absolute factor: 1.0 = normal ' +
   '(no zoom, full frame), 2.0 = twice as close, etc. Set 1.0 to zoom back out to normal. The value ' +
   'is clamped to the range this camera supports; the result tells you the actual ratio applied.';

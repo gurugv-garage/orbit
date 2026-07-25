@@ -2,7 +2,7 @@
  * # lease-probe — the MOCK FOLLOWER that validates the actuator lease (the keystone).
  *
  * Not a real behaviour — a deliberately trivial body-holder used ONCE to prove the lease on
- * the real dock before faceFollow is retrofitted onto it (facefollow decision trace §5 step 2,
+ * the real bot before faceFollow is retrofitted onto it (facefollow decision trace §5 step 2,
  * "the make-or-break test"). It:
  *   - acquires the body at faceFollow priority (30),
  *   - pans the `foot` slowly back and forth while HOLDING the lease, renewing each tick,

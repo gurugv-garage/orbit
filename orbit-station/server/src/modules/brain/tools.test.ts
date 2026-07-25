@@ -1,14 +1,14 @@
 /**
  * force_get_current (docs/perception-to-brain.md 3.2) — the perception PULL tool:
  *  - offered only when the grounding facade is wired (getGrounding present);
- *  - flushes + summarizes the live moment via forceCurrent(dock, streamId);
- *  - passes the dock's live streamId from the turn context;
+ *  - flushes + summarizes the live moment via forceCurrent(bot, streamId);
+ *  - passes the bot's live streamId from the turn context;
  *  - surfaces a summarizer error as a thrown tool error (the model narrates it).
  * No LLM, no perception module — a mock PerceptionGroundingApi.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDockTools, buildMemoryTools, type ToolDeps } from './tools.js';
+import { buildBotTools, buildMemoryTools, type ToolDeps } from './tools.js';
 import type { PerceptionGroundingApi, MemoryApi } from '../perception/index.js';
 import type { MemoryRow } from '../perception/memory/store.js';
 
@@ -18,7 +18,7 @@ const text = (r: { content: readonly unknown[] }) =>
 /** Minimal ToolDeps — only what force_get_current touches; the rest are stubs. */
 function deps(over: Partial<ToolDeps> = {}): ToolDeps {
   return {
-    dock: 'desk-1',
+    bot: 'desk-1',
     rpc: {} as never,
     motion: {} as never,
     getFaces: () => undefined,
@@ -29,7 +29,7 @@ function deps(over: Partial<ToolDeps> = {}): ToolDeps {
 }
 
 function toolMap(d: ToolDeps) {
-  return new Map(buildDockTools(d).map((t) => [t.name, t]));
+  return new Map(buildBotTools(d).map((t) => [t.name, t]));
 }
 
 test('force_get_current is NOT offered without a grounding facade', () => {
@@ -38,11 +38,11 @@ test('force_get_current is NOT offered without a grounding facade', () => {
 });
 
 test('force_get_current flushes+summarizes the live moment and reports it', async () => {
-  let calledWith: { dock?: string; streamId?: string } = {};
+  let calledWith: { bot?: string; streamId?: string } = {};
   const grounding: PerceptionGroundingApi = {
-    forDock: () => undefined,
-    async forceCurrent(dock, streamId) {
-      calledWith = { dock, streamId };
+    forBot: () => undefined,
+    async forceCurrent(bot, streamId) {
+      calledWith = { bot, streamId };
       return {
         summary: 'Guru is holding a coffee mug and looking at the screen.',
         window: { from: '2026-06-16T14:30:00+05:30', to: '2026-06-16T14:31:00+05:30' },
@@ -53,8 +53,8 @@ test('force_get_current flushes+summarizes the live moment and reports it', asyn
   assert.ok(t.has('force_get_current'), 'tool offered when grounding is wired');
 
   const r = await t.get('force_get_current')!.execute('c1', {} as never);
-  // passed the dock + the turn's live streamId
-  assert.deepEqual(calledWith, { dock: 'desk-1', streamId: 'cam-0' });
+  // passed the bot + the turn's live streamId
+  assert.deepEqual(calledWith, { bot: 'desk-1', streamId: 'cam-0' });
   // reports the fresh summary with the IST window clock
   assert.match(text(r), /Right now \(14:30:00–14:31:00 IST\)/);
   assert.match(text(r), /coffee mug/);
@@ -62,7 +62,7 @@ test('force_get_current flushes+summarizes the live moment and reports it', asyn
 
 test('force_get_current surfaces a summarizer error as a thrown tool error', async () => {
   const grounding: PerceptionGroundingApi = {
-    forDock: () => undefined,
+    forBot: () => undefined,
     async forceCurrent() {
       return { summary: '', error: 'gemini 503: overloaded', window: { from: 'a', to: 'b' } };
     },
@@ -89,7 +89,7 @@ test('force_get_current throws cleanly if perception vanished at call time', asy
 
 function mkRow(over: Partial<MemoryRow> = {}): MemoryRow {
   return {
-    id: 'abcd1234-5678-90ab-cdef-111122223333', dockId: 'desk-1', type: 'preference',
+    id: 'abcd1234-5678-90ab-cdef-111122223333', botId: 'desk-1', type: 'preference',
     subject: 'guru', claim: 'prefers tea', valueJson: null, confidence: 0.8,
     derivation: 'observed', status: 'active', createdAt: 1_000, validFrom: 1_000,
     validTo: null, supersedes: null, ...over,
@@ -119,7 +119,7 @@ test('recall_memory passes filters through and renders rows with ids', async () 
   const r = await memTools(api).get('recall_memory')!.execute('c', { query: 'about guru', type: 'preference' } as never);
   assert.equal(calls.recall.query, 'about guru');
   assert.equal(calls.recall.type, 'preference');
-  assert.equal(calls.recall.dockId, 'desk-1');
+  assert.equal(calls.recall.botId, 'desk-1');
   assert.match(text(r), /prefers tea/);
   assert.match(text(r), /\[abcd1234\]/); // 8-char id shown for follow-up tools
 });
@@ -179,7 +179,7 @@ test('memory tools throw cleanly when the facade is unavailable', async () => {
 
 function fakeMotion(log: string[]) {
   return {
-    runStepsAwaited(_dock: string, _steps: unknown, _source: string) {
+    runStepsAwaited(_bot: string, _steps: unknown, _source: string) {
       log.push('dispatch');
       return { status: 'moving: foot→30°', done: Promise.resolve().then(() => { log.push('done'); }) };
     },

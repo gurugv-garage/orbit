@@ -46,10 +46,10 @@ interface Snapshot {
     audioKind?: string; salience?: string; summary?: string; trigger?: string;
     // vision: the model's structured "what changed vs the previous window" field.
     change?: string;
-    // audio: dock-directed intent observed in the clip + the model's self-reported
+    // audio: bot-directed intent observed in the clip + the model's self-reported
     // confidences (a vibe, not a probability — but shown so nothing is hidden).
     addressedToRobot?: boolean; directive?: string;
-    // addressedP: the LIVE local classifier's P(spoken to the dock), 0..1 (observe-
+    // addressedP: the LIVE local classifier's P(spoken to the bot), 0..1 (observe-
     // only shadow tap — docs/findings/should-respond-gate). Distinct from the
     // enricher's boolean addressedToRobot; shown side-by-side as a fast cross-check.
     addressedP?: number;
@@ -170,10 +170,10 @@ interface SummaryResult {
   window?: { from: string; to: string }; // exact IST bounds the server filtered on
 }
 
-/** One dock's on-disk perception history extent — from GET /api/perception/docks. Lets the console
- *  OFFER an offline dock as a source and bound its time-range picker (mirrors retention.ts DockHistory). */
-interface DockHistory {
-  dock: string;
+/** One bot's on-disk perception history extent — from GET /api/perception/bots. Lets the console
+ *  OFFER an offline bot as a source and bound its time-range picker (mirrors retention.ts BotHistory). */
+interface BotHistory {
+  bot: string;
   from: string | null; to: string | null; lastSeen: string | null;
   hasSummaries: boolean; days: number; bytes?: number; // bytes = on-disk size (vision frames dominate)
 }
@@ -219,7 +219,7 @@ interface VoicePerson { name: string; samples: { index: number; text?: string; c
 /** A recent fingerprinted utterance offered for enrollment ("which lines were you?"). */
 interface VoiceRecent { id: number; text: string; durS: number }
 
-/** GET /api/perception/:dockId/perceive — the latest on-device MLKit face-track frame
+/** GET /api/perception/:botId/perceive — the latest on-device MLKit face-track frame
  *  (the `perceive` stream, §7). `payload` mirrors the wire envelope; we read a glance. */
 interface PerceiveFrame {
   ts: number;
@@ -255,44 +255,44 @@ export function PerceptionStudio() {
   const [micLevel, setMicLevel] = useState(0);
   const [resolution, setResolution] = useState<320 | 512>(512);
   const [snaps, setSnaps] = useState<Snapshot[]>([]);
-  // Which SINGLE source the tab is scoped to: a dock/stream label (e.g. 'dock-redmi'
+  // Which SINGLE source the tab is scoped to: a bot/stream label (e.g. 'dock-redmi'
   // = a phone, 'console-perception' = this browser's cam/mic). One stream at a time —
   // to watch several at once, open multiple browser tabs with ?src=… . Empty until a
-  // default is picked (first live dock, else this browser). Survives refresh via the
+  // default is picked (first live bot, else this browser). Survives refresh via the
   // URL. The processors always run on EVERY live stream; this just focuses the view.
   const [source, setSource] = useState<string>(() => hashParam('src') ?? '');
   const [producers, setProducers] = useState<{ streamId: string; label: string; tracks: { audio: boolean; video: boolean } }[]>([]);
-  // Docks with PERSISTED history on disk (§7c) — the offline sources the console can review even
+  // Bots with PERSISTED history on disk (§7c) — the offline sources the console can review even
   // when nothing is live-streaming. Merged with `producers` below to build the selector, so an
-  // offline dock is still selectable. Polled slowly (history changes slowly). [] until loaded.
-  const [histDocks, setHistDocks] = useState<DockHistory[]>([]);
+  // offline bot is still selectable. Polled slowly (history changes slowly). [] until loaded.
+  const [histBots, setHistBots] = useState<BotHistory[]>([]);
   // When the selected source is OFFLINE (history mode), the pinned window we're reviewing. null =
-  // the dock's full retained span (the default the /history route fills in). Set by the range picker.
+  // the bot's full retained span (the default the /history route fills in). Set by the range picker.
   const [histWindow, setHistWindow] = useState<{ from: string; to: string } | null>(null);
-  // "Load earlier" for a LIVE dock: when on, the persisted history is fetched and merged BEHIND the
-  // live ring, so a live dock's timeline reaches back past the ~1000-record ring into its on-disk
+  // "Load earlier" for a LIVE bot: when on, the persisted history is fetched and merged BEHIND the
+  // live ring, so a live bot's timeline reaches back past the ~1000-record ring into its on-disk
   // past — without leaving live mode (the video tile / enroll / flush stay). Off by default (the
   // resting live view is just "now"). Holds the fetched older records; [] when off / none.
   const [showLiveHistory, setShowLiveHistory] = useState(false);
   const [liveHistSnaps, setLiveHistSnaps] = useState<Snapshot[]>([]);
 
-  // The SOURCE SELECTOR = live producers ∪ docks-with-history, deduped by dock label. A dock that
+  // The SOURCE SELECTOR = live producers ∪ bots-with-history, deduped by bot label. A bot that
   // is BOTH live and has history shows once, marked live. Live-first, then history by recency.
   // (Declared before the effects that read the derived mode below.)
   const liveLabels = useMemo(
     () => new Set(producers.filter((p) => p.label !== STREAM_ID).map((p) => p.label)), [producers]);
   const sourceList = useMemo(() => {
     const live = producers.filter((p) => p.label !== STREAM_ID)
-      .map((p) => ({ label: p.label, live: true, tracks: p.tracks, hist: histDocks.find((h) => h.dock === p.label) }));
-    const historyOnly = histDocks.filter((h) => !liveLabels.has(h.dock))
-      .map((h) => ({ label: h.dock, live: false, tracks: { audio: false, video: false }, hist: h }));
+      .map((p) => ({ label: p.label, live: true, tracks: p.tracks, hist: histBots.find((h) => h.bot === p.label) }));
+    const historyOnly = histBots.filter((h) => !liveLabels.has(h.bot))
+      .map((h) => ({ label: h.bot, live: false, tracks: { audio: false, video: false }, hist: h }));
     return [...live, ...historyOnly];
-  }, [producers, histDocks, liveLabels]);
+  }, [producers, histBots, liveLabels]);
   // Is the currently-selected source LIVE (an active producer / the browser) or OFFLINE (history)?
   // Everything live-only (the video tile, enroll, flush-NOW, perceive) keys off this.
   const sourceIsLive = source === STREAM_ID || liveLabels.has(source);
   const historyMode = !!source && !sourceIsLive;
-  const selectedHist = historyMode ? histDocks.find((h) => h.dock === source) : undefined;
+  const selectedHist = historyMode ? histBots.find((h) => h.bot === source) : undefined;
   // Timeline filter: the set of view-kinds currently HIDDEN (a checkbox per type,
   // data-driven — any kind present can be toggled, incl. future ones). Empty = all on.
   // Initialized from the URL so filters survive refreshes.
@@ -323,11 +323,11 @@ export function PerceptionStudio() {
   const [voiceMsg, setVoiceMsg] = useState('');
   // LIVE STT — pushed on the `perception` bus the instant the STT processor emits
   // (final on VAD endpoint, + interims during a turn), so the studio shows speech in
-  // REAL TIME instead of waiting for the 1.5s snapshot poll. Keyed by dockId.
-  const [liveStt, setLiveStt] = useState<{ dockId: string; text: string; isFinal: boolean; ts: number; conf?: number } | null>(null);
-  // LIVE on-device FACE-TRACK (the `perceive` stream, §7) for the selected dock — the
+  // REAL TIME instead of waiting for the 1.5s snapshot poll. Keyed by botId.
+  const [liveStt, setLiveStt] = useState<{ botId: string; text: string; isFinal: boolean; ts: number; conf?: number } | null>(null);
+  // LIVE on-device FACE-TRACK (the `perceive` stream, §7) for the selected bot — the
   // fast MLKit signal faceFollow steers on. Polled (not bus-pushed) since it's a glance,
-  // not a log. Null = nothing arrived (or this source is the browser, not a dock).
+  // not a log. Null = nothing arrived (or this source is the browser, not a bot).
   const [perceive, setPerceive] = useState<PerceiveFrame | null>(null);
   // Timeline image lightbox: the base64 frame currently viewed at original size (null = closed).
   // Any timeline thumbnail (gap sample, reused frames, filmstrip) opens it; Esc / click closes.
@@ -381,12 +381,12 @@ export function PerceptionStudio() {
       .then(setEnricher).catch(() => {});
   }, []);
 
-  // LIVE on-device face-track for the selected dock (the `perceive` stream): poll ~1 Hz
-  // (it arrives ~1 Hz, deduped on the phone). Only for a real dock source — the browser
+  // LIVE on-device face-track for the selected bot (the `perceive` stream): poll ~1 Hz
+  // (it arrives ~1 Hz, deduped on the phone). Only for a real bot source — the browser
   // console stream has no on-device MLKit pass. Clears when the source changes.
   useEffect(() => {
     setPerceive(null);
-    if (!source || source === STREAM_ID || !sourceIsLive) return; // no live face-track for an offline dock
+    if (!source || source === STREAM_ID || !sourceIsLive) return; // no live face-track for an offline bot
     let alive = true;
     const tick = () => api.get<PerceiveFrame>(`/perception/${encodeURIComponent(source)}/perceive`)
       .then((r) => { if (alive) setPerceive(r.payload ? r : null); }).catch(() => {});
@@ -402,7 +402,7 @@ export function PerceptionStudio() {
       .catch(() => {});
   }, []);
   useEffect(loadGallery, [loadGallery]);
-  // Known-voices gallery + the recent fingerprinted utterances of the SELECTED dock
+  // Known-voices gallery + the recent fingerprinted utterances of the SELECTED bot
   // (the enroll pick-list). Recent refreshes on panel open + manual ⟳.
   const loadVoiceGallery = useCallback(() => {
     api.get<{ people?: VoicePerson[] }>('/perception/voice/gallery')
@@ -412,7 +412,7 @@ export function PerceptionStudio() {
   useEffect(loadVoiceGallery, [loadVoiceGallery]);
   const loadVoiceRecent = useCallback(() => {
     if (!source || source === STREAM_ID) { setVoiceRecent([]); return; }
-    api.get<{ recent?: VoiceRecent[] }>(`/perception/voice/recent?dock=${encodeURIComponent(source)}`)
+    api.get<{ recent?: VoiceRecent[] }>(`/perception/voice/recent?bot=${encodeURIComponent(source)}`)
       .then((r) => setVoiceRecent(r.recent ?? []))
       .catch(() => {});
   }, [source]);
@@ -422,7 +422,7 @@ export function PerceptionStudio() {
     if (!name || !voiceSel.size) return;
     try {
       const r = await api.post<{ ok: boolean; enrolled: number }>('/perception/voice/enroll',
-        { dock: source, name, ids: [...voiceSel] });
+        { bot: source, name, ids: [...voiceSel] });
       setVoiceMsg(r.ok ? `✓ enrolled ${r.enrolled} utterance${r.enrolled === 1 ? '' : 's'} as ${name}` : '✗ enroll failed');
       setVoiceSel(new Set());
       loadVoiceGallery();
@@ -444,7 +444,7 @@ export function PerceptionStudio() {
     try {
       const id = new Date(snap.interval.from).getTime();
       const r = await api.post<{ ok: boolean; enrolled: number; duplicates: number }>('/perception/voice/enroll',
-        { dock: source, name, ids: [id] });
+        { bot: source, name, ids: [id] });
       // duplicates = this exact clip was already in the profile — honest label, not "✓ enrolled".
       if (r.ok) { setRowEnrolled((prev) => new Map(prev).set(rowKey, r.enrolled > 0 ? name : `${name} (already known)`)); loadVoiceGallery(); }
       else window.alert('Could not enroll — this utterance is no longer in the enroll buffer (only the last ~20 fingerprinted utterances can be named). Speak again and name the fresh row.');
@@ -522,15 +522,15 @@ export function PerceptionStudio() {
     if (!source) { setSnaps([]); return; } // no source picked yet
     let alive = true;
     // OFFLINE: read the persisted timeline from disk once (history doesn't move) for the pinned
-    // window (or the dock's full retained span if none picked). LIVE: poll the in-memory ring.
+    // window (or the bot's full retained span if none picked). LIVE: poll the in-memory ring.
     if (historyMode) {
-      const qs = new URLSearchParams({ dock: source });
+      const qs = new URLSearchParams({ bot: source });
       if (histWindow) { qs.set('from', histWindow.from); qs.set('to', histWindow.to); }
       api.get<{ records: Snapshot[] }>(`/perception/history?${qs.toString()}`)
         .then((r) => { if (alive) setSnaps(r.records ?? []); }).catch(() => { if (alive) setSnaps([]); });
       return () => { alive = false; };
     }
-    const q = `limit=400&dock=${encodeURIComponent(source)}`;
+    const q = `limit=400&bot=${encodeURIComponent(source)}`;
     const load = () => api.get<Snapshot[]>(`/perception/snapshots?${q}`)
       .then((r) => { if (alive) setSnaps(r); }).catch(() => {});
     load();
@@ -538,21 +538,21 @@ export function PerceptionStudio() {
     return () => { alive = false; clearInterval(t); };
   }, [activeTake, source, historyMode, histWindow]);
 
-  // LIVE + "load earlier": fetch the dock's persisted history ONCE (it's the past — doesn't move)
+  // LIVE + "load earlier": fetch the bot's persisted history ONCE (it's the past — doesn't move)
   // when the toggle is on, to merge behind the ring below. Cleared when off / source changes / take.
   useEffect(() => {
     if (!showLiveHistory || historyMode || activeTake || !source || source === STREAM_ID) {
       setLiveHistSnaps([]); return;
     }
     let alive = true;
-    api.get<{ records: Snapshot[] }>(`/perception/history?dock=${encodeURIComponent(source)}`)
+    api.get<{ records: Snapshot[] }>(`/perception/history?bot=${encodeURIComponent(source)}`)
       .then((r) => { if (alive) setLiveHistSnaps(r.records ?? []); }).catch(() => { if (alive) setLiveHistSnaps([]); });
     return () => { alive = false; };
   }, [showLiveHistory, historyMode, activeTake, source]);
-  // Reset the live-history toggle when the source changes (a new dock, fetch afresh on demand).
+  // Reset the live-history toggle when the source changes (a new bot, fetch afresh on demand).
   useEffect(() => { setShowLiveHistory(false); }, [source]);
 
-  // Poll the live producers (the sources to choose from): every dock streaming +
+  // Poll the live producers (the sources to choose from): every bot streaming +
   // this console's own browser stream if started. (perception-pipeline §1a)
   useEffect(() => {
     let alive = true;
@@ -563,29 +563,29 @@ export function PerceptionStudio() {
     return () => { alive = false; clearInterval(t); };
   }, []);
 
-  // Poll the docks with PERSISTED history (the OFFLINE sources). Slow — history changes slowly and
+  // Poll the bots with PERSISTED history (the OFFLINE sources). Slow — history changes slowly and
   // this only gates what's selectable, not the live feed. (perception-pipeline §7c)
   useEffect(() => {
     let alive = true;
-    const load = () => api.get<DockHistory[]>('/perception/docks')
-      .then((r) => { if (alive) setHistDocks(Array.isArray(r) ? r : []); }).catch(() => {});
+    const load = () => api.get<BotHistory[]>('/perception/bots')
+      .then((r) => { if (alive) setHistBots(Array.isArray(r) ? r : []); }).catch(() => {});
     load();
     const t = setInterval(load, 15_000);
     return () => { alive = false; clearInterval(t); };
   }, []);
 
   // Default the source once sources are known (no ?src= in the URL): prefer the first live remote
-  // dock, else this browser if it's streaming, else the most-recent dock with history. So the
+  // bot, else this browser if it's streaming, else the most-recent bot with history. So the
   // console is useful even with nothing live right now. Single-stream view — no 'all'.
   useEffect(() => {
     if (source) return;
-    const dock = producers.find((p) => p.label !== STREAM_ID);
-    if (dock) setSource(dock.label);
+    const bot = producers.find((p) => p.label !== STREAM_ID);
+    if (bot) setSource(bot.label);
     else if (producers.some((p) => p.label === STREAM_ID)) setSource(STREAM_ID);
-    else if (histDocks.length) setSource(histDocks[0]!.dock); // most-recently-seen (server-sorted)
-  }, [producers, histDocks, source]);
+    else if (histBots.length) setSource(histBots[0]!.bot); // most-recently-seen (server-sorted)
+  }, [producers, histBots, source]);
 
-  // Reset the history window when the source changes (a new dock has a different span).
+  // Reset the history window when the source changes (a new bot has a different span).
   useEffect(() => { setHistWindow(null); }, [source]);
 
   // Poll sidecar health (every 4s — a /health ping each; cheap).
@@ -688,10 +688,10 @@ export function PerceptionStudio() {
   useStationEvents('perception', useCallback((e) => {
     if (e.kind === 'enroll-result') { loadGallery(); loadVoiceGallery(); return; }
     if (e.kind !== 'transcript') return;
-    const r = e.payload as { dockId?: string; ts?: number; confidence?: number; payload?: { text?: string; isFinal?: boolean } } | null;
+    const r = e.payload as { botId?: string; ts?: number; confidence?: number; payload?: { text?: string; isFinal?: boolean } } | null;
     const text = r?.payload?.text?.trim();
-    if (!r?.dockId || !text) return;
-    setLiveStt({ dockId: r.dockId, text, isFinal: !!r.payload?.isFinal, ts: r.ts ?? 0, conf: r.confidence });
+    if (!r?.botId || !text) return;
+    setLiveStt({ botId: r.botId, text, isFinal: !!r.payload?.isFinal, ts: r.ts ?? 0, conf: r.confidence });
   }, [loadGallery, loadVoiceGallery]));
 
   // SFU's producer-answer/ice for our one producer PC.
@@ -754,14 +754,14 @@ export function PerceptionStudio() {
           { name: activeTake, withKeyframes: sumKeyframes, maxKeyframes: 6, model: sumModel });
       } else if (historyMode) {
         // OFFLINE: nothing to flush (no live stream). Summarize the pinned history window (or the
-        // dock's full retained span). The server's summarize route falls back to on-disk records
-        // for an offline dock, so this re-narrates persisted history through the same summarizer.
+        // bot's full retained span). The server's summarize route falls back to on-disk records
+        // for an offline bot, so this re-narrates persisted history through the same summarizer.
         setSumPhase('thinking');
         const from = histWindow?.from ?? selectedHist?.from ?? istIso(sumWindow);
         const to = histWindow?.to ?? selectedHist?.to ?? istIso(0);
         setPinnedWindow({ from, to });
         r = await api.post<SummaryResult>('/perception/snapshots/summarize',
-          { fromIso: from, toIso: to, withKeyframes: sumKeyframes, maxKeyframes: 6, model: sumModel, dock: source });
+          { fromIso: from, toIso: to, withKeyframes: sumKeyframes, maxKeyframes: 6, model: sumModel, bot: source });
       } else {
         // 1) FLUSH the in-flight tail: force-commit the open utterance + a fresh
         //    one-shot vision analysis, so the freshest moment ("right now") is in
@@ -776,7 +776,7 @@ export function PerceptionStudio() {
         const to = istIso(0), from = istIso(sumWindow);
         setPinnedWindow({ from, to });
         r = await api.post<SummaryResult>('/perception/snapshots/summarize',
-          { fromIso: from, toIso: to, withKeyframes: sumKeyframes, maxKeyframes: 6, model: sumModel, dock: source });
+          { fromIso: from, toIso: to, withKeyframes: sumKeyframes, maxKeyframes: 6, model: sumModel, bot: source });
       }
       setSumResult(r);
     } catch (e) { setSumResult({ summary: '', error: String(e), model: '', withKeyframes: false,
@@ -832,7 +832,7 @@ export function PerceptionStudio() {
     setTimeout(() => setEnrollMsg(''), 3000);
   }, [enrollName, snaps, loadGallery]);
 
-  // The remote dock currently in view (undefined for 'this browser' → local preview,
+  // The remote bot currently in view (undefined for 'this browser' → local preview,
   // or if the selected source isn't producing right now). Single stream — one tile.
   const selectedProducer = source && source !== STREAM_ID
     ? producers.find((p) => p.label === source) : undefined;
@@ -847,10 +847,10 @@ export function PerceptionStudio() {
   const seenKeys = new Set<string>();
   const merged = (liveHistSnaps.length ? [...snaps, ...liveHistSnaps] : snaps)
     .filter((r) => { const k = recKey(r); if (seenKeys.has(k)) return false; seenKeys.add(k); return true; });
-  // Per-row ORIGIN: in "load earlier" mode a live dock's timeline mixes ring rows (live) with
+  // Per-row ORIGIN: in "load earlier" mode a live bot's timeline mixes ring rows (live) with
   // rows fetched from disk (liveHistSnaps) merged behind them. Keys that came ONLY from the disk
   // fetch mark the from-disk rows, so each row can show a small live-vs-history indicator bar.
-  // (A whole offline dock is uniformly history; a live dock without "load earlier" is uniformly live.)
+  // (A whole offline bot is uniformly history; a live bot without "load earlier" is uniformly live.)
   const liveHistKeys = new Set(liveHistSnaps.map(recKey));
   const rowIsHistory = (r: Snapshot) => historyMode || liveHistKeys.has(recKey(r));
   const ordered = [...merged].sort((a, b) =>
@@ -952,8 +952,8 @@ export function PerceptionStudio() {
           row, not three stacked panels. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
         padding: '6px 10px', background: '#0b0e16', border: '1px solid #1c2233', borderRadius: 10 }}>
-        {/* SOURCE chips — one stream at a time. LIVE producers + docks with persisted HISTORY
-            (offline, reviewable). A live dock is marked ●; a history-only dock 🕓 with its span.
+        {/* SOURCE chips — one stream at a time. LIVE producers + bots with persisted HISTORY
+            (offline, reviewable). A live bot is marked ●; a history-only bot 🕓 with its span.
             (Watch several → open more tabs with ?src=… ; there is no merged 'all' view.) */}
         {sourceList.map((s) => (
           <SourceChip key={s.label} active={source === s.label} onClick={() => setSource(s.label)}
@@ -972,7 +972,7 @@ export function PerceptionStudio() {
         </SourceChip>
         {historyMode &&
           <span style={{ fontSize: 11, color: '#ffc454' }}
-            title="This dock isn't streaming now — showing its persisted perception history">🕓 offline · history</span>}
+            title="This bot isn't streaming now — showing its persisted perception history">🕓 offline · history</span>}
 
         {/* secondary controls, pushed right — compact, small font, each labeled */}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11 }}>
@@ -992,7 +992,7 @@ export function PerceptionStudio() {
           </button>
           {/* KNOWN VOICES — voice fingerprints: enroll by naming recent utterances */}
           <button onClick={() => setShowVoices((v) => !v)}
-            title="Enrolled voices — speak to the dock, then name your recent utterances"
+            title="Enrolled voices — speak to the bot, then name your recent utterances"
             style={{ padding: '4px 10px', borderRadius: 8, fontSize: 11, cursor: 'pointer',
               background: showVoices ? '#1e3a5f' : '#13243a', color: '#cfe', border: '1px solid #2c4a6f' }}>
             🎙 voices ({voiceGallery.length}) {showVoices ? '▾' : '▸'}
@@ -1270,10 +1270,10 @@ export function PerceptionStudio() {
           gallery={voiceGallery} recent={voiceRecent} sel={voiceSel} setSel={setVoiceSel}
           onRefresh={loadVoiceRecent} onForget={forgetVoice} onRemoveSample={removeVoiceSample}
           enrollName={voiceEnrollName} setEnrollName={setVoiceEnrollName} onEnroll={enrollVoice} msg={voiceMsg}
-          isDock={!!source && source !== STREAM_ID} />
+          isBot={!!source && source !== STREAM_ID} />
       )}
 
-      {/* VIDEO + ● NOW side by side — the live tile (selected dock, or this browser's
+      {/* VIDEO + ● NOW side by side — the live tile (selected bot, or this browser's
           own publish preview) on the left; the live per-stream read on the right.
           Collapsible via the ⛶ toggle in the Snapshots header (zero extra vertical space). */}
       {!collapseTop && (
@@ -1304,21 +1304,21 @@ export function PerceptionStudio() {
             {/* enrollment moved to the 👤 faces control up top */}
           </div>
         ) : selectedProducer ? (
-          // a dock: its recvonly live tile (video + per-tile audio + enroll)
+          // a bot: its recvonly live tile (video + per-tile audio + enroll)
           <div style={{ width: 420, maxWidth: '100%' }}>
             <LiveTile streamId={selectedProducer.streamId} label={selectedProducer.label} />
           </div>
         ) : historyMode ? (
-          // OFFLINE dock: no live video. Show a history card — the dock's retained span + a
+          // OFFLINE bot: no live video. Show a history card — the bot's retained span + a
           // time-range picker that pins the window the timeline + Summarize read from disk.
           <div style={{ width: 420, maxWidth: '100%', background: '#0b0e16', border: '1px solid #1c2233',
             borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 13, color: '#ffc454' }}>🕓 {source} — offline (persisted history)</div>
             <div style={{ fontSize: 11, color: '#7a8699', lineHeight: 1.5 }}>
               {selectedHist?.lastSeen
-                ? <>last seen <b style={{ color: '#aeb9cc' }}>{selectedHist.lastSeen.slice(0, 16).replace('T', ' ')}</b> · {selectedHist.days} day{selectedHist.days === 1 ? '' : 's'} of records{selectedHist.hasSummaries ? ' · + hourly digests' : ''}{selectedHist.bytes != null ? <> · <span title="On-disk size of this dock's raw records + hourly digests. Vision records carry the frames qwen saw (inputImages/reusedFromB64) — ~99% of the bytes are those JPEGs. Raw is trimmed after PERCEPTION_RETAIN_MS (6h default), so this reflects the live tail, not unbounded growth.">{selectedHist.bytes >= 1e9 ? `${(selectedHist.bytes / 1e9).toFixed(1)} GB` : selectedHist.bytes >= 1e6 ? `${Math.round(selectedHist.bytes / 1e6)} MB` : `${Math.max(1, Math.round(selectedHist.bytes / 1e3))} KB`} on disk</span></> : null}</>
+                ? <>last seen <b style={{ color: '#aeb9cc' }}>{selectedHist.lastSeen.slice(0, 16).replace('T', ' ')}</b> · {selectedHist.days} day{selectedHist.days === 1 ? '' : 's'} of records{selectedHist.hasSummaries ? ' · + hourly digests' : ''}{selectedHist.bytes != null ? <> · <span title="On-disk size of this bot's raw records + hourly digests. Vision records carry the frames qwen saw (inputImages/reusedFromB64) — ~99% of the bytes are those JPEGs. Raw is trimmed after PERCEPTION_RETAIN_MS (6h default), so this reflects the live tail, not unbounded growth.">{selectedHist.bytes >= 1e9 ? `${(selectedHist.bytes / 1e9).toFixed(1)} GB` : selectedHist.bytes >= 1e6 ? `${Math.round(selectedHist.bytes / 1e6)} MB` : `${Math.max(1, Math.round(selectedHist.bytes / 1e3))} KB`} on disk</span></> : null}</>
                 : 'compressed hourly digests only (raw records aged out)'}
-              <br />No live video — reviewing what this dock perceived. Older spans show as 🔊 hourly summaries.
+              <br />No live video — reviewing what this bot perceived. Older spans show as 🔊 hourly summaries.
             </div>
             <HistoryRange hist={selectedHist} value={histWindow} onChange={setHistWindow} />
           </div>
@@ -1332,7 +1332,7 @@ export function PerceptionStudio() {
         {/* NOW — the live at-a-glance: latest result per active stream, beside the
             video. liveStt is the REAL-TIME STT push (no poll wait) for this source. */}
         <div style={{ flex: 1, minWidth: 280 }}>
-          <LiveNow snaps={ordered} liveStt={liveStt && liveStt.dockId === source ? liveStt : null} />
+          <LiveNow snaps={ordered} liveStt={liveStt && liveStt.botId === source ? liveStt : null} />
           {/* On-device face-track (the `perceive` stream, §7) — the fast MLKit signal
               faceFollow steers on. A glance: count + the primary face's pose + the
               frame-level emotion/gesture/identity/zoom. */}
@@ -1365,12 +1365,12 @@ export function PerceptionStudio() {
               </button> · IST
               {source && <span style={{ opacity: 0.6 }}> · {source === STREAM_ID ? '🖥 this browser' : `📱 ${source}`}</span>}
             </div>
-            {/* LOAD EARLIER — a LIVE dock's timeline is just the ring (now). Toggle to merge its
+            {/* LOAD EARLIER — a LIVE bot's timeline is just the ring (now). Toggle to merge its
                 on-disk persisted history behind the ring, so it reaches back into its past too.
-                Only for a live remote dock (offline already shows history; the browser has none). */}
+                Only for a live remote bot (offline already shows history; the browser has none). */}
             {sourceIsLive && source !== STREAM_ID && (
               <button onClick={() => setShowLiveHistory((v) => !v)}
-                title={showLiveHistory ? 'Hide persisted history — show just the live ring (now)' : 'Load this dock’s persisted history and merge it behind the live feed'}
+                title={showLiveHistory ? 'Hide persisted history — show just the live ring (now)' : 'Load this bot’s persisted history and merge it behind the live feed'}
                 style={{ padding: '3px 9px', borderRadius: 6, fontSize: 11, cursor: 'pointer',
                   background: showLiveHistory ? '#2563eb' : '#10141f', color: showLiveHistory ? '#fff' : '#9ab',
                   border: `1px solid ${showLiveHistory ? '#2563eb' : '#1c2233'}` }}>
@@ -1460,7 +1460,7 @@ export function PerceptionStudio() {
               const rowKey = `${s.interval.from}|${s.interval.to}|${s.source.id}|${viewKind}|${(p as { gap?: boolean }).gap ? 'gap' : ''}`;
               // ORIGIN INDICATOR: a thin left bar marks each row's source — amber = replayed from
               // DISK history, teal = LIVE (from the ring). Only meaningful when the two are mixed
-              // (a live dock with "load earlier" on, or a wholly-offline dock); a plain live view is
+              // (a live bot with "load earlier" on, or a wholly-offline bot); a plain live view is
               // all-teal and reads as no bar to speak of. Applied as a left border on the row.
               const isHistoryRow = rowIsHistory(s);
               const originBar = {
@@ -1573,7 +1573,7 @@ export function PerceptionStudio() {
                         📺 media
                       </span>
                     )}
-                    {/* ADDRESSED-P — the LIVE local classifier's P(spoken to the dock).
+                    {/* ADDRESSED-P — the LIVE local classifier's P(spoken to the bot).
                         Observe-only shadow tap (docs/findings/should-respond-gate): a
                         fast frozen-LM + linear head, NOT a gate. Green=addressed,
                         red=overheard. Sits next to the enricher's addressed badge as a
@@ -1583,7 +1583,7 @@ export function PerceptionStudio() {
                       const col = a >= 0.6 ? '#7ec8ff' : a >= 0.35 ? '#ffd9a0' : '#ff8a8a';
                       const bd = a >= 0.6 ? '#2c4a6f' : a >= 0.35 ? '#5a4a20' : '#7a2c2c';
                       return (
-                        <span title={`local classifier: ${Math.round(a * 100)}% addressed-to-dock (observe-only shadow tap — NOT a gate)`}
+                        <span title={`local classifier: ${Math.round(a * 100)}% addressed-to-bot (observe-only shadow tap — NOT a gate)`}
                           style={{ marginRight: 5, fontSize: 10, fontWeight: 700, color: col, border: `1px solid ${bd}`, borderRadius: 4, padding: '0 5px' }}>
                           📩 {Math.round(a * 100)}%
                         </span>
@@ -1656,7 +1656,7 @@ export function PerceptionStudio() {
                         as <startedAtMs>.wav → served by /utterance-audio) + the four-timestamp
                         story: spoken window (interval), how long the sidecar took (inferMs), and
                         the spoken-end → transcript-ready lag (sttDoneAt − interval.to) the user
-                        actually feels. Only on the live STT lane, only when a source dock is set. */}
+                        actually feels. Only on the live STT lane, only when a source bot is set. */}
                     {viewKind === 'stt' && source && source !== STREAM_ID && (() => {
                       const startedMs = Date.parse(s.interval.from);
                       const spokeEndMs = Date.parse(s.interval.to);
@@ -2372,7 +2372,7 @@ function EnrichedRow({ snap, source, rowIsHistory, istTime, secs }: {
 /** NOW — compact live read: the latest result per active stream. STT and the audio
  *  read shown separately (audio shows the acoustic kind). Data-driven: any present kind
  *  (incl. future ones) gets a line; nothing present → a waiting hint. */
-/** A glance at the dock's latest on-device face-track (the `perceive` stream, §7) — the
+/** A glance at the bot's latest on-device face-track (the `perceive` stream, §7) — the
  *  fast MLKit signal faceFollow steers on: face count + the primary face's NDC pose, and
  *  the frame-level emotion/gesture/identity/zoom. Live state, not the snapshot log. */
 function PerceiveGlance({ frame }: { frame: PerceiveFrame }) {
@@ -2510,7 +2510,7 @@ function KnownFaces({ gallery, open, onToggle, onForget, onRemoveSample, onClean
       </div>
 
       {gallery.length === 0
-        ? <div className="empty">No one enrolled yet. Name the face on screen above, or tell the dock "remember I'm &lt;name&gt;".</div>
+        ? <div className="empty">No one enrolled yet. Name the face on screen above, or tell the bot "remember I'm &lt;name&gt;".</div>
         : (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
           {gallery.map((p) => {
@@ -2576,14 +2576,14 @@ function KnownFaces({ gallery, open, onToggle, onForget, onRemoveSample, onClean
   );
 }
 
-/** KNOWN VOICES — voice fingerprints. Enrollment = NAMING recent utterances the dock
+/** KNOWN VOICES — voice fingerprints. Enrollment = NAMING recent utterances the bot
  *  already fingerprinted (speak a few lines, tick the ones that were you, name them) —
  *  same channel as matching, so the profile matches how it'll be used. */
-function KnownVoices({ gallery, recent, sel, setSel, onRefresh, onForget, onRemoveSample, enrollName, setEnrollName, onEnroll, msg, isDock }: {
+function KnownVoices({ gallery, recent, sel, setSel, onRefresh, onForget, onRemoveSample, enrollName, setEnrollName, onEnroll, msg, isBot }: {
   gallery: VoicePerson[]; recent: VoiceRecent[]; sel: Set<number>; setSel: (s: Set<number>) => void;
   onRefresh: () => void; onForget: (n: string) => void; onRemoveSample: (n: string, i: number) => void;
   enrollName: string; setEnrollName: (s: string) => void; onEnroll: () => void; msg: string;
-  isDock: boolean;
+  isBot: boolean;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   // ▶ enrolled-sample clips: which clip is playing + one shared <audio>.
@@ -2609,12 +2609,12 @@ function KnownVoices({ gallery, recent, sel, setSel, onRefresh, onForget, onRemo
         <div className="side-section-label">🎙 Known voices ({gallery.length})</div>
         <input value={enrollName} onChange={(e) => setEnrollName(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') onEnroll(); }}
-          placeholder={isDock ? 'whose voice are the ticked lines?' : 'select a dock first'}
-          disabled={!isDock}
-          style={{ width: 220, background: '#0b0e16', color: '#cfe', border: '1px solid #1c2233', borderRadius: 6, padding: '4px 8px', fontSize: 12, opacity: isDock ? 1 : 0.5 }} />
-        <button onClick={onEnroll} disabled={!isDock || !enrollName.trim() || !sel.size}
+          placeholder={isBot ? 'whose voice are the ticked lines?' : 'select a bot first'}
+          disabled={!isBot}
+          style={{ width: 220, background: '#0b0e16', color: '#cfe', border: '1px solid #1c2233', borderRadius: 6, padding: '4px 8px', fontSize: 12, opacity: isBot ? 1 : 0.5 }} />
+        <button onClick={onEnroll} disabled={!isBot || !enrollName.trim() || !sel.size}
           style={{ padding: '4px 12px', borderRadius: 6, fontSize: 12, background: '#13243a', color: '#cfe', border: '1px solid #1c2233',
-            cursor: isDock && enrollName.trim() && sel.size ? 'pointer' : 'default', opacity: isDock && enrollName.trim() && sel.size ? 1 : 0.5 }}>
+            cursor: isBot && enrollName.trim() && sel.size ? 'pointer' : 'default', opacity: isBot && enrollName.trim() && sel.size ? 1 : 0.5 }}>
           🪪 Enroll {sel.size ? `(${sel.size})` : ''}
         </button>
         <button onClick={onRefresh} title="Refresh the recent-utterances list"
@@ -2622,10 +2622,10 @@ function KnownVoices({ gallery, recent, sel, setSel, onRefresh, onForget, onRemo
         {msg && <span style={{ fontSize: 12, color: msg.startsWith('✓') ? '#6f6' : '#f88' }}>{msg}</span>}
       </div>
 
-      {/* the pick-list: recent fingerprinted utterances of the selected dock. */}
-      {isDock && (
+      {/* the pick-list: recent fingerprinted utterances of the selected bot. */}
+      {isBot && (
         recent.length === 0
-          ? <div className="empty">No fingerprinted utterances yet — speak a few full sentences near the dock, then ⟳.</div>
+          ? <div className="empty">No fingerprinted utterances yet — speak a few full sentences near the bot, then ⟳.</div>
           : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 180, overflow: 'auto' }}>
             {recent.map((u) => (
@@ -2680,7 +2680,7 @@ function KnownVoices({ gallery, recent, sel, setSel, onRefresh, onForget, onRemo
   );
 }
 
-/** A source-selector pill (the top dock chips). */
+/** A source-selector pill (the top bot chips). */
 function SourceChip({ active, onClick, title, children }: {
   active: boolean; onClick: () => void; title?: string; children: React.ReactNode;
 }) {
@@ -2694,15 +2694,15 @@ function SourceChip({ active, onClick, title, children }: {
   );
 }
 
-/** OFFLINE history time-range picker. Presets bounded by the dock's retained span (`hist.from/to`).
+/** OFFLINE history time-range picker. Presets bounded by the bot's retained span (`hist.from/to`).
  *  `null` value = the full span (the /history default). Emits explicit {from,to} for narrower picks. */
 function HistoryRange({ hist, value, onChange }: {
-  hist?: DockHistory; value: { from: string; to: string } | null;
+  hist?: BotHistory; value: { from: string; to: string } | null;
   onChange: (w: { from: string; to: string } | null) => void;
 }) {
   const to = hist?.to ?? istIso(0);
-  // A preset's `from` is clamped to the dock's earliest retained record — asking for "last 6h" on a
-  // dock with only 2h of history just shows those 2h, never an empty window.
+  // A preset's `from` is clamped to the bot's earliest retained record — asking for "last 6h" on a
+  // bot with only 2h of history just shows those 2h, never an empty window.
   const clampFrom = (msBack: number): string => {
     const want = new Date(new Date(to.replace('+05:30', 'Z')).getTime() - msBack).toISOString().replace('Z', '+05:30');
     return hist?.from && want < hist.from ? hist.from : want;

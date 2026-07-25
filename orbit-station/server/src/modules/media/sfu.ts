@@ -1,8 +1,8 @@
 /**
- * The SFU engine — werift wrapper. Each dock publishes its own A/V stream
- * (keyed by `streamId` = dock name); we ingest every stream and forward its live
+ * The SFU engine — werift wrapper. Each bot publishes its own A/V stream
+ * (keyed by `streamId` = bot name); we ingest every stream and forward its live
  * tracks onto a fresh PeerConnection per (browser, stream) the viewer selects.
- * Multiple docks stream concurrently; a browser can watch several at once. All
+ * Multiple bots stream concurrently; a browser can watch several at once. All
  * werift specifics live here behind a tiny surface so the engine can be swapped
  * (e.g. mediasoup) without touching the module/signaling.
  *
@@ -10,12 +10,12 @@
  *   - ingestPc.onTrack → egressPc.addTrack(track) relays RTP end-to-end
  *   - MediaStreamTrack carries inbound RTP straight to the outbound sender
  *
- * Threading: forwarding is RTP rewrite + SRTP only (no transcode); at the dock's
- * envelope (~60 pkt/s in) this is <1% of a core even across many docks/viewers.
+ * Threading: forwarding is RTP rewrite + SRTP only (no transcode); at the bot's
+ * envelope (~60 pkt/s in) this is <1% of a core even across many bots/viewers.
  *
  * Routing: signaling carries `streamId` so a browser addresses a specific stream.
- * The `streamId` is the PRODUCER'S UNIQUE PEER ID (the dock app's appId), so two
- * phones flashed with the same dock name never collide; the dock name rides along
+ * The `streamId` is the PRODUCER'S UNIQUE PEER ID (the bot app's appId), so two
+ * phones flashed with the same bot name never collide; the bot name rides along
  * as a display `label` only. A producer is keyed by its peer id; a viewer by
  * `${browserId}|${streamId}`.
  */
@@ -35,7 +35,7 @@ export interface SfuSignal {
 interface Producer {
   /** the producer's unique peer id — also THE streamId. */
   streamId: string;
-  /** friendly display name (the dock name); may repeat across producers. */
+  /** friendly display name (the bot name); may repeat across producers. */
   label: string;
   pc: RTCPeerConnection;
   audio?: MediaStreamTrack;
@@ -44,7 +44,7 @@ interface Producer {
   pli?: ReturnType<typeof setInterval>;
 }
 
-/** how often the SFU asks the dock for a fresh keyframe (RTCP PLI). */
+/** how often the SFU asks the bot for a fresh keyframe (RTCP PLI). */
 const KEYFRAME_REQUEST_MS = 2000;
 
 interface Viewer {
@@ -59,7 +59,7 @@ const ICE_SERVERS = process.env.STUN_URL
 
 // Pin WebRTC media to a fixed UDP port range so a remote-VM firewall can allow
 // exactly it (otherwise werift picks random ephemeral ports — unfirewallable).
-// One UDP port is taken per PeerConnection (1 per dock producer + 1 per browser
+// One UDP port is taken per PeerConnection (1 per bot producer + 1 per browser
 // viewer), so size the range to peak concurrency. Unset → ephemeral (LAN default).
 // e.g. ICE_PORT_RANGE=40000-40100
 const ICE_PORT_RANGE: [number, number] | undefined = process.env.ICE_PORT_RANGE
@@ -88,16 +88,16 @@ export class Sfu {
     this.#tap = opts.tap;
   }
 
-  // ── producers (the docks) ──────────────────────────────────────────────────
+  // ── producers (the bots) ──────────────────────────────────────────────────
 
-  async onProducerOffer(dockId: string, payload: Record<string, unknown> | null): Promise<void> {
+  async onProducerOffer(botId: string, payload: Record<string, unknown> | null): Promise<void> {
     const sdp = payload?.sdp as string | undefined;
     if (!sdp) return;
-    // The streamId IS the producer's unique peer id — never collides across docks.
-    const streamId = dockId;
+    // The streamId IS the producer's unique peer id — never collides across bots.
+    const streamId = botId;
     const label = (payload?.label as string | undefined)
-      ?? (payload?.streamId as string | undefined) // back-compat: old docks sent dock name here
-      ?? dockId;
+      ?? (payload?.streamId as string | undefined) // back-compat: old bots sent bot name here
+      ?? botId;
 
     // Same peer re-offering (reconnect / restart) → replace just its producer.
     if (this.#producers.has(streamId)) this.#closeProducer(streamId);
@@ -107,14 +107,14 @@ export class Sfu {
     this.#producers.set(streamId, producer);
 
     pc.onIceCandidate.subscribe((c) => {
-      if (c) this.#signal('producer-ice', { streamId, candidate: c.toJSON() }, dockId);
+      if (c) this.#signal('producer-ice', { streamId, candidate: c.toJSON() }, botId);
     });
 
     pc.onTrack.subscribe((track) => {
       if (track.kind === 'audio') producer.audio = track;
       else if (track.kind === 'video') {
         producer.video = track;
-        // Request keyframes periodically (RTCP PLI). The dock only sends a
+        // Request keyframes periodically (RTCP PLI). The bot only sends a
         // keyframe at connect; without fresh keyframes the decoded P-frames smear
         // into garbage under any packet loss (the "corrupted frame" recognition
         // saw). A PLI forces a clean keyframe so the decoder re-syncs — keeping
@@ -132,20 +132,20 @@ export class Sfu {
     await pc.setRemoteDescription({ type: 'offer', sdp });
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    this.#signal('producer-answer', { streamId, sdp: pc.localDescription?.sdp }, dockId);
+    this.#signal('producer-answer', { streamId, sdp: pc.localDescription?.sdp }, botId);
   }
 
-  onProducerIce(dockId: string, payload: Record<string, unknown> | null): void {
-    const producer = this.#producers.get(dockId); // streamId === dockId
+  onProducerIce(botId: string, payload: Record<string, unknown> | null): void {
+    const producer = this.#producers.get(botId); // streamId === botId
     const candidate = payload?.candidate as RTCIceCandidateInit | undefined;
     if (producer && candidate) void producer.pc.addIceCandidate(candidate);
   }
 
-  // ── viewers (browsers, later other docks) ──────────────────────────────────
+  // ── viewers (browsers, later other bots) ──────────────────────────────────
 
   onViewerReady(browserId: string, payload: Record<string, unknown> | null): void {
     const streamId = payload?.streamId as string | undefined;
-    if (!streamId) return; // a browser must name the dock it wants to watch
+    if (!streamId) return; // a browser must name the bot it wants to watch
     const key = vkey(browserId, streamId);
     if (this.#viewers.has(key)) return;
     if (!this.#hasTracks(streamId)) {
@@ -271,7 +271,7 @@ export class Sfu {
   }
 
   /**
-   * Ask the dock for a fresh keyframe (RTCP PLI) every KEYFRAME_REQUEST_MS, so the
+   * Ask the bot for a fresh keyframe (RTCP PLI) every KEYFRAME_REQUEST_MS, so the
    * decoder re-syncs and the processor's frames stay sharp (P-frames smear under
    * loss without periodic keyframes). Finds the receiver carrying this track and
    * PLIs its ssrc.
@@ -300,7 +300,7 @@ export class Sfu {
     void p.pc.close();
     this.#producers.delete(streamId);
     // Tear down everyone watching this stream — their tracks are gone. The UI
-    // re-`viewer-ready`s if the dock comes back.
+    // re-`viewer-ready`s if the bot comes back.
     for (const v of this.#viewersOf(streamId)) this.#dropViewer(v.browserId, v.streamId);
   }
 }

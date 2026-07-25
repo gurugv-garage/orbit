@@ -1,7 +1,7 @@
 /**
- * Media module — an in-process WebRTC **SFU**. The dock app publishes ONE live
+ * Media module — an in-process WebRTC **SFU**. The bot app publishes ONE live
  * A/V stream (AEC'd mic + camera) to the station; this module ingests it and
- * fans it out to N browser viewers (and later other docks). It is the small
+ * fans it out to N browser viewers (and later other bots). It is the small
  * first step of the "media brain" that PLAN.md §5 defers to a sidecar — kept
  * light (pure-TS werift) and isolated so it can move out of process unchanged.
  *
@@ -13,13 +13,13 @@
  *
  * Signaling rides the existing /ws on the `media` topic (generic publish/event):
  *
- *   dock → SFU:   producer-offer {streamId, sdp}   producer-ice {candidate}
- *   SFU → dock:   producer-answer {streamId, sdp}   producer-ice {candidate}   (directed `to: dockId`)
+ *   bot → SFU:   producer-offer {streamId, sdp}   producer-ice {candidate}
+ *   SFU → bot:   producer-answer {streamId, sdp}   producer-ice {candidate}   (directed `to: botId`)
  *   browser→SFU:  viewer-ready {}   viewer-answer {sdp}   viewer-ice {candidate}
  *   SFU→browser:  viewer-offer {streamId, sdp}   viewer-ice {candidate}        (directed `to: browserId`)
  *   any → SFU:    bye {role}
  *
- * Media itself flows over the WebRTC/SRTP transports directly (dock↔SFU, SFU↔
+ * Media itself flows over the WebRTC/SRTP transports directly (bot↔SFU, SFU↔
  * browser) — only signaling is on the bus. The SFU is NOT a WS peer; it talks to
  * the bus in-process and the hub relays (honoring the directed `to` field).
  */
@@ -39,7 +39,7 @@ import { tapFromEnv, type MediaTap } from './tap.js';
 export function mediaModule(
   getTap?: () => MediaTap | undefined,
   // Called once the SFU exists, handing back a stable streamId→label lookup so
-  // other modules (perception's resolveDock) can give a browser stream a stable
+  // other modules (perception's resolveBot) can give a browser stream a stable
   // identity (its published label) instead of its ephemeral WS peer id.
   onSfuReady?: (labelOf: (streamId: string) => string | undefined) => void,
 ): StationModule {
@@ -48,7 +48,7 @@ export function mediaModule(
   return {
     name: 'media',
     topic: 'media',
-    description: 'WebRTC live A/V SFU (dock → station → viewers)',
+    description: 'WebRTC live A/V SFU (bot → station → viewers)',
 
     init(bus: Bus) {
       // Processing tap: the perception module's PerceptionProcessingHub if wired (main.ts),
@@ -58,7 +58,7 @@ export function mediaModule(
       const tap = getTap?.() ?? tapFromEnv() ?? undefined;
 
       // The SFU emits signaling by publishing directed `media` frames; the hub
-      // delivers each to the addressed peer (dock or browser).
+      // delivers each to the addressed peer (bot or browser).
       sfu = new Sfu({
         signal: (kind, payload, to) =>
           bus.publish({ topic: 'media', kind, payload, source: 'station', to }),
@@ -80,7 +80,7 @@ export function mediaModule(
         }
       });
 
-      // Browsers (and docks) don't always send `bye` — reap on disconnect.
+      // Browsers (and bots) don't always send `bye` — reap on disconnect.
       bus.on('station', (msg) => {
         if (msg.kind !== 'peer-left') return;
         const id = (msg.payload as { id?: string } | null)?.id;

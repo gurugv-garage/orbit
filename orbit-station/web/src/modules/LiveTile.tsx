@@ -1,9 +1,9 @@
 /**
- * LiveTile — one dock's live A/V tile: a recvonly RTCPeerConnection + <video>,
+ * LiveTile — one bot's live A/V tile: a recvonly RTCPeerConnection + <video>,
  * signaled over the `media` topic, with a per-tile audio toggle (audio is OFF by
  * default — the phone mic ↔ laptop speakers form a feedback loop) and an "enroll
  * the face on screen" button. Extracted from the old Live Wall (LiveStream.tsx)
- * so the Perception view can show the selected dock's live stream inline. See the
+ * so the Perception view can show the selected bot's live stream inline. See the
  * SFU in orbit-station/server/src/modules/media.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -22,11 +22,11 @@ export function LiveTile({ streamId, label }: { streamId: string; label: string 
   const [live, setLive] = useState(false);
   const [audioOn, setAudioOn] = useState(false);
   // Whether video frames are actually decoding. A producer can be advertised with
-  // video:true yet send no RTP (a half-dead/idle dock stream) — the PC still
+  // video:true yet send no RTP (a half-dead/idle bot stream) — the PC still
   // connects, so 'connecting…' clears but the picture stays black. We poll
   // getStats for advancing frames/packets and surface a clear overlay so it's
-  // obvious it's the dock, not the viewer: distinguish "audio only (no camera)"
-  // from "nothing flowing" — an audio-only dock is working, just has no picture.
+  // obvious it's the bot, not the viewer: distinguish "audio only (no camera)"
+  // from "nothing flowing" — an audio-only bot is working, just has no picture.
   const [videoFlowing, setVideoFlowing] = useState(false);
   const [audioFlowing, setAudioFlowing] = useState(false);
 
@@ -80,7 +80,7 @@ export function LiveTile({ streamId, label }: { streamId: string; label: string 
 
   // Poll inbound stats: a track is "flowing" only if its counter keeps advancing
   // (video → framesDecoded, audio → packetsReceived). Reset whenever the streamId
-  // changes (new tile). Tracked separately so audio-only docks read as working.
+  // changes (new tile). Tracked separately so audio-only bots read as working.
   useEffect(() => {
     setVideoFlowing(false); setAudioFlowing(false);
     let lastV = -1, lastA = -1, alive = true;
@@ -142,7 +142,7 @@ export function LiveTile({ streamId, label }: { streamId: string; label: string 
       {/* Audio is OFF by default (mic↔speaker feedback). Explicit per-tile enable. */}
       <button
         onClick={() => setAudioOn((a) => !a)}
-        title={audioOn ? 'Mute audio' : 'Enable audio (may echo if near the dock)'}
+        title={audioOn ? 'Mute audio' : 'Enable audio (may echo if near the bot)'}
         style={{ position: 'absolute', bottom: 6, left: 6, padding: '4px 8px' }}
       >
         {audioOn ? '🔊 Audio on' : '🔇 Enable audio'}

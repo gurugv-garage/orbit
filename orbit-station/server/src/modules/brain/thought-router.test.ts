@@ -1,7 +1,7 @@
 /**
  * ThoughtRouter — the pure routing decision (docs/perception-to-brain.md 2.2).
  * Exhaustive truth table: every session state × staleness × settle-gap cell.
- * No LLM, no dock, no clock — `now` is injected, so each case is deterministic.
+ * No LLM, no bot, no clock — `now` is injected, so each case is deterministic.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

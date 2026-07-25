@@ -163,7 +163,7 @@ export interface EnrichMeta {
 export interface EnrichResult { segments: EnrichSegment[]; meta: EnrichMeta }
 
 export async function enrichAudio(
-  pcm: Int16Array, sampleRate: number, model: string, context?: EnrichContext, dockId?: string,
+  pcm: Int16Array, sampleRate: number, model: string, context?: EnrichContext, botId?: string,
 ): Promise<EnrichResult> {
   const windowMs = Math.round(pcm.length / (sampleRate / 1000));
   let prompt = ENRICH_PROMPT_BASE;
@@ -215,7 +215,7 @@ export async function enrichAudio(
     // so the row's token count matches what the cost tab charges.
     meta.outputTokens = (um?.candidatesTokenCount ?? 0) + (um?.thoughtsTokenCount ?? 0);
     meta.totalTokens = um?.totalTokenCount;
-    if (dockId) reportGeminiCost(dockId, model, 'audio-enricher', data.usageMetadata, Date.now());
+    if (botId) reportGeminiCost(botId, model, 'audio-enricher', data.usageMetadata, Date.now());
     const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
     let raw: Array<Record<string, unknown>>;
     try { raw = (JSON.parse(txt).segments ?? []) as Array<Record<string, unknown>>; }

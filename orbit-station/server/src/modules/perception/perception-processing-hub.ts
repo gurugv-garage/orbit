@@ -5,10 +5,10 @@
  * many consumers), AND it subscribes to the bus for WS-origin facts. It fans both,
  * source-filtered, to a runtime registry of StreamProcessors, and routes each
  * processor's emitted PerceptionResult onto the `perception` topic (directed to the
- * dock + an undirected copy the console panel/state aggregator consume).
+ * bot + an undirected copy the console panel/state aggregator consume).
  *
- * Decoupling: the hub takes a bus (publish/subscribe) and a `resolveDock(streamId)`
- * (peer id → dock name, from the live roster) — it never imports another module.
+ * Decoupling: the hub takes a bus (publish/subscribe) and a `resolveBot(streamId)`
+ * (peer id → bot name, from the live roster) — it never imports another module.
  * mediaModule is handed this hub as its tap (see main.ts), preserving media's
  * portability.
  *
@@ -28,7 +28,7 @@ import {
 } from './processor.js';
 
 /**
- * Which `client`-topic messages become fact channels. The dock publishes client
+ * Which `client`-topic messages become fact channels. The bot publishes client
  * facts on the `client` topic (kind = the fact name); we expose them as channel
  * `client.<kind>`. Other processors' outputs are delivered directly (not via the
  * bus) for latency, so this map is just the external (WS) → channel bridge.
@@ -48,12 +48,12 @@ interface Registered {
 
 export class PerceptionProcessingHub implements MediaTap {
   #bus: Bus;
-  #resolveDock: (streamId: string) => string;
-  /** Gate (docs/modules/runtime-dock-binding.md): false ⇒ this stream's
-   *  source is an UNCLAIMED device (a roster peer with no dock binding), so we
+  #resolveBot: (streamId: string) => string;
+  /** Gate (docs/modules/runtime-bot-binding.md): false ⇒ this stream's
+   *  source is an UNCLAIMED device (a roster peer with no bot binding), so we
    *  must NOT start processors — their snapshots would be filed under a raw ws
-   *  id and split the dock's timeline. Browser/label streams aren't gated. */
-  #dockReady: (streamId: string) => boolean;
+   *  id and split the bot's timeline. Browser/label streams aren't gated. */
+  #botReady: (streamId: string) => boolean;
   #procs: Registered[] = [];
   /** active producer streamIds → their media kinds seen (for late registration). */
   #active = new Map<string, Set<MediaKind>>();
@@ -63,22 +63,22 @@ export class PerceptionProcessingHub implements MediaTap {
 
   constructor(
     bus: Bus,
-    resolveDock: (streamId: string) => string,
-    dockReady?: (streamId: string) => boolean,
+    resolveBot: (streamId: string) => string,
+    botReady?: (streamId: string) => boolean,
   ) {
     this.#bus = bus;
-    this.#resolveDock = resolveDock;
-    this.#dockReady = dockReady ?? (() => true);
+    this.#resolveBot = resolveBot;
+    this.#botReady = botReady ?? (() => true);
     // WS facts → channel items, fanned to interested processors.
     this.#bus.on(CLIENT_TOPIC, (m) => this.#onClientFact(m));
   }
 
-  /** The dock a stream/peer id is grouped under — the same mapping snapshots use
-   *  (peer→dock from the roster, else the SFU label, else the raw id). Exposed so a
-   *  module can resolve a WS frame's `source` peer to its dock (e.g. the `perceive`
-   *  stream files its live face-track under the dock, not the raw ws id). */
-  resolveDock(streamId: string): string {
-    return this.#resolveDock(streamId);
+  /** The bot a stream/peer id is grouped under — the same mapping snapshots use
+   *  (peer→bot from the roster, else the SFU label, else the raw id). Exposed so a
+   *  module can resolve a WS frame's `source` peer to its bot (e.g. the `perceive`
+   *  stream files its live face-track under the bot, not the raw ws id). */
+  resolveBot(streamId: string): string {
+    return this.#resolveBot(streamId);
   }
 
   // ── registry (runtime add/remove — dynamic watchers) ───────────────────────
@@ -158,7 +158,7 @@ export class PerceptionProcessingHub implements MediaTap {
     if (!channel) return;
     const streamId = m.source;
     const item: ChannelItem = {
-      channel, source: streamId, dockId: this.#resolveDock(streamId), ts: m.ts, payload: m.payload,
+      channel, source: streamId, botId: this.#resolveBot(streamId), ts: m.ts, payload: m.payload,
     };
     for (const reg of this.#procs) {
       if (!wantsSource(reg.p, streamId)) continue;
@@ -174,16 +174,16 @@ export class PerceptionProcessingHub implements MediaTap {
   #startOn(reg: Registered, streamId: string): void {
     if (reg.ctx.has(streamId)) return;
     // Unclaimed device → don't start; processors begin once it's claimed and a
-    // fresh track/fact arrives (docs/modules/runtime-dock-binding.md).
-    if (!this.#dockReady(streamId)) return;
-    const dockId = this.#resolveDock(streamId);
+    // fresh track/fact arrives (docs/modules/runtime-bot-binding.md).
+    if (!this.#botReady(streamId)) return;
+    const botId = this.#resolveBot(streamId);
     const ctx: StreamContext = {
       streamId,
-      dockId,
-      emit: (r) => this.#publishResult(makeResult({ ...r, streamId, dockId })),
+      botId,
+      emit: (r) => this.#publishResult(makeResult({ ...r, streamId, botId })),
       publish: (channel, payload) => {
         // a processor's output is itself a fact other processors can consume.
-        const item: ChannelItem = { channel, source: streamId, dockId, ts: Date.now(), payload };
+        const item: ChannelItem = { channel, source: streamId, botId, ts: Date.now(), payload };
         for (const other of this.#procs) {
           if (other === reg) continue;
           if (!wantsSource(other.p, streamId) || !other.p.channels.includes(channel)) continue;
@@ -196,8 +196,8 @@ export class PerceptionProcessingHub implements MediaTap {
   }
 
   #publishResult(r: PerceptionResult): void {
-    // directed to the dock (its agent re-grounds) ...
-    this.#bus.publish({ topic: 'perception', kind: r.kind, payload: r, source: 'station', to: r.dockId });
+    // directed to the bot (its agent re-grounds) ...
+    this.#bus.publish({ topic: 'perception', kind: r.kind, payload: r, source: 'station', to: r.botId });
     // ... and an undirected copy for the state aggregator + console panel.
     this.#bus.publish({ topic: 'perception', kind: r.kind, payload: r, source: 'station' });
   }

@@ -1,7 +1,7 @@
 /**
  * fake-phone — drives the SERVER BRAIN end-to-end with no hardware.
  *
- * Connects two peers of one dock ("smoke-brain"): a phone (voice/face/camera)
+ * Connects two peers of one bot ("smoke-brain"): a phone (voice/face/camera)
  * and a body (servo). Streams transcript partials (pre-warm), sends a
  * turn-request, ANSWERS every tool-call instantly (the fire-and-forget
  * contract), and prints a per-turn latency waterfall:
@@ -15,15 +15,15 @@
  *     npm run smoke:brain -- "look up and say hi"
  *
  * SMOKE_HOLD=1 keeps the peers connected after the turn (instead of exiting),
- * so the dock stays "online" as a headless target — e.g. for the obs console's
- * ▶ replay (POST /api/brain/<dock>/replay), which needs a live voice peer.
+ * so the bot stays "online" as a headless target — e.g. for the obs console's
+ * ▶ replay (POST /api/brain/<bot>/replay), which needs a live voice peer.
  */
 
 import { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
 
 const URL = process.env.STATION_WS ?? 'ws://localhost:8099/ws';
-const DOCK = process.env.SMOKE_DOCK ?? 'smoke-brain';
+const BOT = process.env.SMOKE_BOT ?? 'smoke-brain';
 const HOLD = process.env.SMOKE_HOLD === '1';
 const UTTERANCE = process.argv[2] ?? 'hello there! give me a happy wiggle';
 
@@ -35,9 +35,9 @@ function connect(opts: {
     const ws = new WebSocket(URL, { rejectUnauthorized: false });
     ws.on('open', () => {
       ws.send(JSON.stringify({
-        t: 'hello', role: 'device', id: opts.id, dock: DOCK,
+        t: 'hello', role: 'device', id: opts.id, bot: BOT,
         component: opts.component, kind: opts.kind, caps: opts.caps,
-        label: `${DOCK} ${opts.component} (fake)`,
+        label: `${BOT} ${opts.component} (fake)`,
       }));
       ws.send(JSON.stringify({ t: 'subscribe', topics: opts.topics }));
       // deterministic brain-status handshake (hello after subscribe)
@@ -91,7 +91,7 @@ async function main() {
 
   // body: receives set_target commands, echoes applied (the BodyLink contract)
   await connect({
-    id: `${DOCK}-esp32`, component: 'body', kind: 'dock-body-fw', caps: ['servo'],
+    id: `${BOT}-esp32`, component: 'body', kind: 'dock-body-fw', caps: ['servo'],
     topics: ['bodylink'],
     onEvent: (ws, kind, payload) => {
       if (kind === 'command') {
@@ -105,7 +105,7 @@ async function main() {
 
   // phone: the brain's conversational surface
   const phone = await connect({
-    id: `${DOCK}-phone`, component: 'phone', kind: 'dock-android-app',
+    id: `${BOT}-phone`, component: 'phone', kind: 'dock-android-app',
     caps: ['voice', 'face', 'camera'],
     topics: ['agent', 'station', 'bodylink'],
     onEvent: (ws, kind, payload, topic) => {
@@ -116,7 +116,7 @@ async function main() {
       }
       if (kind === 'tool-call') {
         console.log(`${at()}  [phone] tool-call    ${payload.name} ${JSON.stringify(payload.args)}`);
-        // confirm (code/file mutation gate): a real dock shows UI + acks the
+        // confirm (code/file mutation gate): a real bot shows UI + acks the
         // user's choice. The fake auto-APPROVES when CONFIRM_APPROVE=1 so the
         // self-mod write path is testable end-to-end (default = no, fail-safe).
         const content = payload.name === 'confirm'
@@ -152,7 +152,7 @@ async function main() {
           setTimeout(() => {
             pub(ws, 'agent', 'speech-status', { turnId: payload.turnId, speaking: false });
             if (HOLD) {
-              // stay connected as a live dock (replay target); reset per-turn stats
+              // stay connected as a live bot (replay target); reset per-turn stats
               console.log('\n  SMOKE_HOLD: peers staying up — ▶ replay away (ctrl-c to quit)');
               firstSpeakAt = 0; speakCount = 0; turnStartedAt = Date.now();
             } else {

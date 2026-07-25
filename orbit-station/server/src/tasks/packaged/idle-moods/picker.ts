@@ -36,7 +36,7 @@ export interface MoodCfg {
 }
 
 export interface PickInput {
-  /** ms since the dock last perceived a salient HAPPENING; null = perception cold
+  /** ms since the bot last perceived a salient HAPPENING; null = perception cold
    *  (treat as no recent event — reactive bits stay ineligible). */
   msSinceSalient: number | null;
   hourLocal: number;

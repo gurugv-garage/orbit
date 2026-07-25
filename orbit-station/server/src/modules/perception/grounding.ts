@@ -22,9 +22,9 @@ import { isoIst } from './snapshots.js';
 import { stitch } from './summarizer.js';
 
 /** A produced summary, cached for grounding. `window` is the IST range it covered;
- *  `computedAt` is wall-clock ms (for staleness). One per dock. */
+ *  `computedAt` is wall-clock ms (for staleness). One per bot. */
 export interface LastSummary {
-  dockId: string;
+  botId: string;
   text: string;
   window: { from: string; to: string }; // IST ISO
   computedAt: number;                    // Date.now() when produced
@@ -61,7 +61,7 @@ function tailLines(stitched: string, max: number): string {
 }
 
 export interface GroundingInput {
-  /** the most recent cached summary for this dock, or null if none produced yet. */
+  /** the most recent cached summary for this bot, or null if none produced yet. */
   last: LastSummary | null;
   /** ALL recent snapshot records (ascending). The builder slices what it needs:
    *  records AFTER the summary's window (the "since then" tail), or a recent
@@ -108,14 +108,14 @@ export function isSalient(r: SnapshotRecord): boolean {
     case 'vision': return !!p.text?.trim();   // change-gated → a committed record is a change
     case 'identity': return true;     // STATE stream: compact, real presence transitions
     // 'bodymotion' is the robot's OWN motion, not a world event — deliberately NOT salient
-    // (it never wakes the dock; matches the salient-pulse exclusion in index.ts). Falls through.
+    // (it never wakes the bot; matches the salient-pulse exclusion in index.ts). Falls through.
     default: return false;            // bodymotion + unknown kinds (incl. 'summary') stay out
   }
 }
 
 /**
  * Build the grounding block, or null when there's genuinely nothing to say (no
- * summary AND no recent records — a cold dock). Pure: same inputs → same string.
+ * summary AND no recent records — a cold bot). Pure: same inputs → same string.
  */
 export function buildGrounding(input: GroundingInput): string | null {
   const { last, recent, now, nowIso } = input;
@@ -138,7 +138,7 @@ export function buildGrounding(input: GroundingInput): string | null {
   // No summary yet: ground on the recent raw window alone.
   const cutoff = isoIst(new Date(now - RAW_FALLBACK_MS));
   const window = sift(recent.filter((r) => r.interval.from >= cutoff));
-  if (window.length === 0) return null; // cold dock — nothing perceived (or nothing salient)
+  if (window.length === 0) return null; // cold bot — nothing perceived (or nothing salient)
   const tail = tailLines(stitch(window), MAX_RAW_LINES);
   const from = clock(window[0]!.interval.from);
   return `Perception — recent (${from}–${clock(nowIso)} IST${coherent ? ', salient events' : ', raw — no summary yet'}):\n${tail}`;

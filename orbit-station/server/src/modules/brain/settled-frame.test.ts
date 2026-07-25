@@ -3,7 +3,7 @@
  * The bug it fixes: after the body turns to face someone, latest() still holds the PRE-TURN
  * frame (the grabber decodes ~1-2 fps), so the tool photographed the old view (the "empty
  * balcony after finding Guru" bug). This proves the frame-selection decision deterministically
- * with an injected clock — no real timers, no live dock.
+ * with an injected clock — no real timers, no live bot.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

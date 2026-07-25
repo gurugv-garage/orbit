@@ -3,7 +3,7 @@
  * (gitignored runtime data, mirrors `.data/brain/`). One MD per feedback, with
  * YAML frontmatter (same convention as Skills / the memory system). No DB.
  *
- * Layout:  .data/feedback/<createdAt>-<dock>-<sessionId>-<short>.md
+ * Layout:  .data/feedback/<createdAt>-<bot>-<sessionId>-<short>.md
  * The filename sorts chronologically (ISO timestamp prefix) so a plain dir
  * listing is newest-last; the console reverses it.
  */
@@ -73,7 +73,7 @@ export class FeedbackStore {
   }
 
   /** Full MD content + parsed meta for one feedback, BY its frontmatter id.
-   *  Filenames are the human-readable key (timestamp-dock-session-id), so we
+   *  Filenames are the human-readable key (timestamp-bot-session-id), so we
    *  resolve the id → file by scanning (the feedback set is small). */
   get(id: string): StoredFeedback | undefined {
     const file = this.#fileFor(id);
@@ -116,7 +116,7 @@ export class FeedbackStore {
   }
 }
 
-/** Keep ids filesystem-safe (they're built from dock/session names). */
+/** Keep ids filesystem-safe (they're built from bot/session names). */
 function safe(id: string): string {
   return id.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
@@ -141,7 +141,7 @@ function parseFrontmatter(id: string, content: string): FeedbackMeta {
   }
   return {
     id: fields.id || id,
-    dock: fields.dock || '?',
+    bot: fields.bot || '?',
     sessionId: fields.sessionId || undefined,
     turnId: fields.turnId || undefined,
     createdAt: fields.createdAt || '',

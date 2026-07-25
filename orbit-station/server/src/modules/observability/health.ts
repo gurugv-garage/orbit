@@ -90,7 +90,7 @@ export interface HealthSummary {
   midTurnSpeechDrops: number;
   unfinishedTurns: number;
   /** input tokens of the LAST step seen (prompt growth watch); undefined until
-   *  the dock ships usage. */
+   *  the bot ships usage. */
   lastInputTokens?: number;
   inputTokens: Percentiles;
 }

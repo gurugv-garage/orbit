@@ -9,7 +9,7 @@
  *
  * This helper closes that gap. Given a Gemini response's `usageMetadata`, it
  * computes a list-price cost from a small price table and ingests a SYNTHETIC
- * one-step Turn (TurnStart → StepEnd[usage] → TurnEnd) under the owning dock. The
+ * one-step Turn (TurnStart → StepEnd[usage] → TurnEnd) under the owning bot. The
  * existing `costRollup` then sums it like any brain step — no schema or UI change.
  *
  * Pricing: Gemini returns only token counts, and AUDIO input is priced higher than
@@ -93,29 +93,29 @@ function turnId(label: string): string {
 
 /**
  * Record one perception Gemini call as a synthetic Turn so it shows up in the Cost
- * tab. `dockId` is the owning dock (the rollup's `source`). `label` (e.g. 'audio-enricher')
+ * tab. `botId` is the owning bot (the rollup's `source`). `label` (e.g. 'audio-enricher')
  * is suffixed onto the model name so the by-model view separates perception spend
  * from brain turns. Best-effort: never throws into the caller (a missing obs
  * module, or a response with no usage, is silently skipped).
  */
 export function reportGeminiCost(
-  dockId: string, model: string, label: string, usage: GeminiUsage | undefined, ts: number,
+  botId: string, model: string, label: string, usage: GeminiUsage | undefined, ts: number,
 ): void {
   if (!usage || usage.promptTokenCount == null) return; // no usage → nothing to bill
   const obs = getObsAccess();
   if (!obs) return;
   const { inputTokens, outputTokens, cost } = geminiCost(model, usage);
-  const sessionId = `perception:${dockId}`;     // one rolling session per dock
+  const sessionId = `perception:${botId}`;     // one rolling session per bot
   const id = turnId(label);
-  const base = { sessionId, source: dockId, turnId: id };
+  const base = { sessionId, source: botId, turnId: id };
   const ev = (over: Partial<AgentEventDto>): AgentEventDto =>
     ({ ...base, seq: 0, kind: 'TurnStart', ts, ...over } as AgentEventDto);
   // model name carries the call's role so the by-model breakdown is self-describing.
   const labeledModel = `${model.replace(/^models\//, '')} (${label})`;
   // trigger.text carries the role tag (e.g. 'audio-enricher') so the Cost tab's use-case
   // axis can classify it without parsing the model-name suffix.
-  obs.ingest(ev({ kind: 'TurnStart', data: { trigger: { kind: 'perception', text: label } } }), dockId);
-  obs.ingest(ev({ kind: 'StepStart' }), dockId);
-  obs.ingest(ev({ kind: 'StepEnd', data: { model: labeledModel, usage: { inputTokens, outputTokens, cost } } }), dockId);
-  obs.ingest(ev({ kind: 'TurnEnd' }), dockId);
+  obs.ingest(ev({ kind: 'TurnStart', data: { trigger: { kind: 'perception', text: label } } }), botId);
+  obs.ingest(ev({ kind: 'StepStart' }), botId);
+  obs.ingest(ev({ kind: 'StepEnd', data: { model: labeledModel, usage: { inputTokens, outputTokens, cost } } }), botId);
+  obs.ingest(ev({ kind: 'TurnEnd' }), botId);
 }

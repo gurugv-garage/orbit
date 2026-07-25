@@ -1,6 +1,6 @@
 /**
  * Autonomous (task) turn injection — docs/tasks.md §7a, §11.B.
- *  - enqueueAutonomousTurn makes the dock speak unprompted, with autonomous:true
+ *  - enqueueAutonomousTurn makes the bot speak unprompted, with autonomous:true
  *    on the accepted turn-status and trigger.kind:'task' on the obs TurnStart;
  *  - a queued task turn WAITS for an in-flight user turn (users never starved);
  *  - a user turn-request supersedes a running task turn (cancelled, then the user
@@ -20,17 +20,17 @@ import {
 } from '@earendil-works/pi-ai';
 import { Bus, type BusMessage } from '../../core/bus.js';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
-import { Directory } from '../docks/directory.js';
+import { Directory } from '../bots/directory.js';
 import { MotionExecutor } from '../bodylink/motion.js';
 import { RpcBroker } from './rpc.js';
 import { SessionStore } from './store.js';
-import { DockBrainSession, type SessionDeps } from './session.js';
+import { BotBrainSession, type SessionDeps } from './session.js';
 
-const DOCK = 'auto-bot';
+const BOT = 'auto-bot';
 
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-hw-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-hw-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -96,7 +96,7 @@ function makeSession(scripts: Script[], config: Record<string, unknown> = {}) {
       return stream;
     }) as never,
   };
-  return { session: new DockBrainSession(DOCK, deps), frames, obs };
+  return { session: new BotBrainSession(BOT, deps), frames, obs };
 }
 
 const speakText = (frames: BusMessage[]) =>
@@ -290,7 +290,7 @@ test('a self-thought DEFERS while TTS is playing (speaking) and through the foll
   for (let i = 0; i < 8; i++) await tick();
   assert.deepEqual(speakText(frames), [], 'held while our own TTS plays');
 
-  // TTS drains → the dock enters the FOLLOWUP (auto re-listen) window, which reads
+  // TTS drains → the bot enters the FOLLOWUP (auto re-listen) window, which reads
   // as `listening` — a self-thought still defers behind it (the user might follow
   // up). Once the follow-up window is over (reconcile = the simplest way to end it
   // deterministically in a test), the deferred thought runs.

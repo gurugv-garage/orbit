@@ -17,7 +17,7 @@
  *
  * Both are now funnelled through `DATA_DIR` / `dataPath()` below, which resolve
  * once, from this file's own location, independent of cwd and of the caller's
- * depth. Never re-derive a `.data` path by hand; call `dataPath('brain', dock)`.
+ * depth. Never re-derive a `.data` path by hand; call `dataPath('brain', bot)`.
  *
  * (Kept separate from db.ts so that importing a path constant doesn't pull in
  * better-sqlite3 — tests and lightweight tools import this alone.)
@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 /** Absolute path to `orbit-station/.data/` (core/ is 2 deep → 3 dots to root). */
 export const DATA_DIR = fileURLToPath(new URL('../../../.data/', import.meta.url));
 
-/** Join segments under the station data root: dataPath('brain', dock). */
+/** Join segments under the station data root: dataPath('brain', bot). */
 export function dataPath(...segments: string[]): string {
   return join(DATA_DIR, ...segments);
 }

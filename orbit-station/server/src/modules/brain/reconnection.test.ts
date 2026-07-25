@@ -21,18 +21,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bus, type BusMessage } from '../../core/bus.js';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
-import { Directory } from '../docks/directory.js';
+import { Directory } from '../bots/directory.js';
 import { MotionExecutor } from '../bodylink/motion.js';
 import { RpcBroker } from './rpc.js';
 import { SessionStore } from './store.js';
-import { DockBrainSession, type SessionDeps } from './session.js';
+import { BotBrainSession, type SessionDeps } from './session.js';
 import { ConvCfg } from './conversation-state.js';
 
-const DOCK = 'test-bot';
+const BOT = 'test-bot';
 
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-hw-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-hw-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -55,7 +55,7 @@ function makeSession() {
     config: (k) => config[k as keyof typeof config],
     streamFn: (() => { throw new Error('no turns in reconnection sim'); }) as never,
   };
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
   return { session, frames };
 }
 
@@ -122,9 +122,9 @@ test('R3b: dropping the WS mid-followup does not leak the followup window', () =
   assert.equal(session.conversation().mode, 'idle', 'followup window did not leak');
 });
 
-// ── R4: station "restart" + dock re-hello → state re-established (clean) ─────────
-test('R4: a fresh session + dock re-hello comes up clean idle and re-syncs the phone', () => {
-  // A new process = a new session, idle by construction. The dock re-hellos into it.
+// ── R4: station "restart" + bot re-hello → state re-established (clean) ─────────
+test('R4: a fresh session + bot re-hello comes up clean idle and re-syncs the phone', () => {
+  // A new process = a new session, idle by construction. The bot re-hellos into it.
   const { session, frames } = makeSession();
   assert.equal(session.conversation().mode, 'idle', 'fresh session is idle');
 

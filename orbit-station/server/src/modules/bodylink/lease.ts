@@ -57,9 +57,9 @@ export function priorityForSource(source: string): number {
   return PRIORITY.console;
 }
 
-/** A live hold on a dock's body. The holder renews/releases; the arbiter expires it. */
+/** A live hold on a bot's body. The holder renews/releases; the arbiter expires it. */
 export interface Lease {
-  readonly dock: string;
+  readonly bot: string;
   readonly holder: string;   // a label for logs ('faceFollow', `task:<id>`, …)
   readonly priority: number;
   /** still the current holder AND not expired? motion calls check this. */
@@ -87,7 +87,7 @@ export interface LeaseOpts {
 }
 
 export class ActuatorLease {
-  #holds = new Map<string, Hold>();   // dock → current hold (undefined = free)
+  #holds = new Map<string, Hold>();   // bot → current hold (undefined = free)
   #ttl: number;
   #now: () => number;
   #log: (line: string) => void;
@@ -98,9 +98,9 @@ export class ActuatorLease {
     this.#log = opts.log ?? (() => {});
   }
 
-  /** The current effective holder of a dock's body (after expiry), or undefined if free. */
-  current(dock: string): { holder: string; priority: number } | undefined {
-    const h = this.#liveHold(dock);
+  /** The current effective holder of a bot's body (after expiry), or undefined if free. */
+  current(bot: string): { holder: string; priority: number } | undefined {
+    const h = this.#liveHold(bot);
     return h ? { holder: h.holder, priority: h.priority } : undefined;
   }
 
@@ -110,14 +110,14 @@ export class ActuatorLease {
    * onPreempt). Equal priority = last-write-wins (the new holder takes over). Returns a
    * Lease handle, or null if a HIGHER-priority holder currently has the body.
    */
-  acquire(dock: string, holder: string, priority: number, onPreempt?: () => void, holdMs?: number): Lease | null {
-    const live = this.#liveHold(dock);
+  acquire(bot: string, holder: string, priority: number, onPreempt?: () => void, holdMs?: number): Lease | null {
+    const live = this.#liveHold(bot);
     if (live && priority < live.priority) {
-      this.#log(`[lease] ${dock}: ${holder}(${priority}) denied — ${live.holder}(${live.priority}) holds`);
+      this.#log(`[lease] ${bot}: ${holder}(${priority}) denied — ${live.holder}(${live.priority}) holds`);
       return null; // a higher-priority holder owns the body
     }
     if (live && live.holder !== holder && priority > live.priority) {
-      this.#log(`[lease] ${dock}: ${holder}(${priority}) PREEMPTS ${live.holder}(${live.priority})`);
+      this.#log(`[lease] ${bot}: ${holder}(${priority}) PREEMPTS ${live.holder}(${live.priority})`);
       try { live.onPreempt?.(); } catch { /* a holder's preempt handler must not break arbitration */ }
     }
     const token = {};
@@ -127,8 +127,8 @@ export class ActuatorLease {
     // property). renew() keeps using the default TTL.
     const ttl = holdMs != null && holdMs > 0 ? holdMs : this.#ttl;
     const hold: Hold = { holder, priority, onPreempt, token, expiresAt: this.#now() + ttl };
-    this.#holds.set(dock, hold);
-    return this.#leaseFor(dock, hold);
+    this.#holds.set(bot, hold);
+    return this.#leaseFor(bot, hold);
   }
 
   /**
@@ -143,10 +143,10 @@ export class ActuatorLease {
    * reclaims and re-centers — otherwise the follower snaps the body back within a tick and
    * the user's move looks like it never happened (the "look to your right" bug).
    */
-  admit(dock: string, source: string, priority: number, holdMs?: number): boolean {
-    const live = this.#liveHold(dock);
+  admit(bot: string, source: string, priority: number, holdMs?: number): boolean {
+    const live = this.#liveHold(bot);
     if (live && live.holder !== source && priority < live.priority) {
-      this.#log(`[lease] ${dock}: ${source}(${priority}) move blocked — ${live.holder}(${live.priority}) holds`);
+      this.#log(`[lease] ${bot}: ${source}(${priority}) move blocked — ${live.holder}(${live.priority}) holds`);
       return false;
     }
     const ttl = holdMs != null && holdMs > 0 ? holdMs : this.#ttl;
@@ -163,45 +163,45 @@ export class ActuatorLease {
     if (live && priority > live.priority) {
       try { live.onPreempt?.(); } catch { /* */ }
     }
-    this.#holds.set(dock, { holder: source, priority, token: {}, expiresAt: this.#now() + ttl });
+    this.#holds.set(bot, { holder: source, priority, token: {}, expiresAt: this.#now() + ttl });
     return true;
   }
 
-  /** Drop a dock's hold if it belongs to `token` (so a stale handle can't release a newer
+  /** Drop a bot's hold if it belongs to `token` (so a stale handle can't release a newer
    *  holder). Used by Lease.release(). */
-  #release(dock: string, token: object): void {
-    const h = this.#holds.get(dock);
-    if (h && h.token === token) this.#holds.delete(dock);
+  #release(bot: string, token: object): void {
+    const h = this.#holds.get(bot);
+    if (h && h.token === token) this.#holds.delete(bot);
   }
 
   /** Release iff `holder` is the current holder (the over-the-wire release path — a task can't
    *  hold a token object across the process boundary, so it releases by its holder tag). */
-  releaseByHolder(dock: string, holder: string): void {
-    const h = this.#holds.get(dock);
-    if (h && h.holder === holder) { this.#holds.delete(dock); this.#log(`[lease] ${dock}: ${holder} released`); }
+  releaseByHolder(bot: string, holder: string): void {
+    const h = this.#holds.get(bot);
+    if (h && h.holder === holder) { this.#holds.delete(bot); this.#log(`[lease] ${bot}: ${holder} released`); }
   }
 
   /** The current hold IF it hasn't expired; expiry frees the body (crashed-holder safety). */
-  #liveHold(dock: string): Hold | undefined {
-    const h = this.#holds.get(dock);
+  #liveHold(bot: string): Hold | undefined {
+    const h = this.#holds.get(bot);
     if (!h) return undefined;
-    if (this.#now() >= h.expiresAt) { this.#holds.delete(dock); this.#log(`[lease] ${dock}: ${h.holder} hold EXPIRED (ttl) — body free`); return undefined; }
+    if (this.#now() >= h.expiresAt) { this.#holds.delete(bot); this.#log(`[lease] ${bot}: ${h.holder} hold EXPIRED (ttl) — body free`); return undefined; }
     return h;
   }
 
-  #leaseFor(dock: string, hold: Hold): Lease {
+  #leaseFor(bot: string, hold: Hold): Lease {
     const self = this;
     return {
-      dock, holder: hold.holder, priority: hold.priority,
-      valid() { return self.#holds.get(dock)?.token === hold.token && self.#now() < hold.expiresAt; },
+      bot, holder: hold.holder, priority: hold.priority,
+      valid() { return self.#holds.get(bot)?.token === hold.token && self.#now() < hold.expiresAt; },
       // renew only if STILL the holder AND not already expired — a renew after the TTL lapsed
       // must NOT resurrect a dead hold (the body was already free; someone else may take it).
       renew() {
-        if (self.#holds.get(dock)?.token === hold.token && self.#now() < hold.expiresAt) {
+        if (self.#holds.get(bot)?.token === hold.token && self.#now() < hold.expiresAt) {
           hold.expiresAt = self.#now() + self.#ttl;
         }
       },
-      release() { self.#release(dock, hold.token); },
+      release() { self.#release(bot, hold.token); },
     };
   }
 }

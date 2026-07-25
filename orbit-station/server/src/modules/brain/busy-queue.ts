@@ -1,9 +1,9 @@
 /**
- * BusyQueue — utterances heard while the dock was mid-turn (THINKING/SPEAKING),
+ * BusyQueue — utterances heard while the bot was mid-turn (THINKING/SPEAKING),
  * held until the lane settles, then run TOGETHER as one combined turn.
  *
  * WI-1 of docs/findings/2026-07-13-busy-queue-black-hole.md (Addendum 3). The
- * previous inline version (a per-dock batch with a single `firstAt` clock) had
+ * previous inline version (a per-bot batch with a single `firstAt` clock) had
  * two structural defects the RCA proved live: the drain re-entered the
  * addressed decision (whose grace check then rejected the by-now-stale batch),
  * and the batch clock reset on every bounce, so one orphaned item silently
@@ -22,11 +22,11 @@
 
 /** A finalized utterance as the brain hears it (mirrors onAddressedFinal's t). */
 export interface HeardUtterance {
-  dockId: string;
+  botId: string;
   text: string;
   startedAt: number;
   endedAt: number;
-  /** segmentation-minted correlation id (`<dockId>:<audioStartMs>`) — threads the
+  /** segmentation-minted correlation id (`<botId>:<audioStartMs>`) — threads the
    *  audio segment through the addressed trace + turn trigger + obs. */
   utteranceId?: string;
   /** wall-clock the transcript landed (vs endedAt = when the sound stopped). */
@@ -42,30 +42,30 @@ export interface HeardUtterance {
 export class BusyQueue {
   #q = new Map<string, HeardUtterance[]>();
 
-  /** Queue an utterance heard while the dock was busy. Order preserved. */
+  /** Queue an utterance heard while the bot was busy. Order preserved. */
   add(u: HeardUtterance): void {
-    const list = this.#q.get(u.dockId);
+    const list = this.#q.get(u.botId);
     if (list) list.push(u);
-    else this.#q.set(u.dockId, [u]);
+    else this.#q.set(u.botId, [u]);
   }
 
-  /** Remove + return everything queued for a dock (empty array if none). */
-  take(dock: string): HeardUtterance[] {
-    const list = this.#q.get(dock) ?? [];
-    this.#q.delete(dock);
+  /** Remove + return everything queued for a bot (empty array if none). */
+  take(bot: string): HeardUtterance[] {
+    const list = this.#q.get(bot) ?? [];
+    this.#q.delete(bot);
     return list;
   }
 
   /** Put items back at the FRONT (a held drain) — anything queued meanwhile
    *  stays behind them, preserving spoken order. */
-  putBack(dock: string, items: HeardUtterance[]): void {
+  putBack(bot: string, items: HeardUtterance[]): void {
     if (items.length === 0) return;
-    const newer = this.#q.get(dock) ?? [];
-    this.#q.set(dock, [...items, ...newer]);
+    const newer = this.#q.get(bot) ?? [];
+    this.#q.set(bot, [...items, ...newer]);
   }
 
-  size(dock: string): number {
-    return this.#q.get(dock)?.length ?? 0;
+  size(bot: string): number {
+    return this.#q.get(bot)?.length ?? 0;
   }
 }
 

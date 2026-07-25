@@ -1,5 +1,5 @@
 /**
- * Ported from the dock's SafeComputeTest.kt — the compute tool's evaluator
+ * Ported from the bot's SafeComputeTest.kt — the compute tool's evaluator
  * must do the arithmetic/random/branch a model needs and REJECT anything
  * resembling general code (names, calls, statements).
  */

@@ -1,5 +1,5 @@
 /**
- * INTEGRATION: the live interim (partial) transcript path, brain → dock.
+ * INTEGRATION: the live interim (partial) transcript path, brain → bot.
  *
  *   speech-watch (gated on isListening) → TranscriptApi.onInterim
  *     → brain handler → session.sendInterim(text, seq)
@@ -8,7 +8,7 @@
  * This covers the brain seam the unit tests can't: that sendInterim emits the right
  * directed frame, that the listening gate (session.isListening) opens/closes with the
  * conversation state, and that interims NEVER start or alter a turn (cosmetic only).
- * Real Bus + Directory + DockBrainSession; only the LLM transport + dock peer scripted.
+ * Real Bus + Directory + BotBrainSession; only the LLM transport + bot peer scripted.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,17 +18,17 @@ import { join } from 'node:path';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { Bus, type BusMessage } from '../../core/bus.js';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
-import { Directory } from '../docks/directory.js';
+import { Directory } from '../bots/directory.js';
 import { MotionExecutor } from '../bodylink/motion.js';
 import { RpcBroker } from './rpc.js';
 import { SessionStore } from './store.js';
-import { DockBrainSession, type SessionDeps } from './session.js';
+import { BotBrainSession, type SessionDeps } from './session.js';
 
-const DOCK = 'desk-1';
+const BOT = 'desk-1';
 
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -61,7 +61,7 @@ function rig() {
       return s;
     }) as never,
   };
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
   return { bus, session, interims, speaks };
 }
 
@@ -76,7 +76,7 @@ test('sendInterim emits a directed transcript-interim frame', () => {
   assert.deepEqual(interims[1], { text: 'what time is it', seq: 1, isFinal: false });
 });
 
-// THE GATE: a tapped (addressed) dock is listening → the resolver opens; an idle dock
+// THE GATE: a tapped (addressed) bot is listening → the resolver opens; an idle bot
 // is not. This is what bounds interim GPU cost to active turns.
 test('isListening gate: open while listening, closed when idle', () => {
   const { session } = rig();

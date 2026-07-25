@@ -15,8 +15,8 @@ import {
   type Pose, type Verdict, type SearchDeps,
 } from './visual-search.js';
 
-const DOCK = 'test-bot';
-beforeEach(() => clearSearchContext(DOCK));
+const BOT = 'test-bot';
+beforeEach(() => clearSearchContext(BOT));
 
 /** Fake deps: instant motion, always-fresh frames, scripted judge by pan. */
 function fakeDeps(judgeAt: (pose: Pose) => Verdict, over: Partial<SearchDeps> = {}) {
@@ -67,7 +67,7 @@ test('found at a later pose: sweep stops there and centers', async () => {
     pose.pan === -40 && pose.tilt === 0
       ? { match: true, confidence: 0.9, label: 'Guru', offset: { x: 0.6, y: 0 } }
       : NO);
-  const out = await runVisualSearch(DOCK, deps, opts());
+  const out = await runVisualSearch(BOT, deps, opts());
   assert.equal(out.found, true);
   assert.equal(out.candidate!.label, 'Guru');
   // centering nudged +x (faceFollow's mirrored-cam sign), the nudge LOST the
@@ -83,18 +83,18 @@ test('ambiguous verdict gets exactly one re-look, then is trusted if it repeats'
     judges++;
     return pose.pan === 40 ? { match: true, confidence: 0.45, label: 'possibly Guru' } : NO;
   });
-  const out = await runVisualSearch(DOCK, deps, opts());
+  const out = await runVisualSearch(BOT, deps, opts());
   assert.equal(out.found, true);
   assert.match(out.summary, /probably|not fully sure/);
 });
 
 test('not found: honest coverage summary, context retained', async () => {
   const { deps } = fakeDeps(() => NO);
-  const out = await runVisualSearch(DOCK, deps, opts({ tilt: 'level' }));
+  const out = await runVisualSearch(BOT, deps, opts({ tilt: 'level' }));
   assert.equal(out.found, false);
   assert.match(out.summary, /not found/);
   assert.match(out.summary, /covered \d+ poses/);
-  assert.ok(searchContext(DOCK), 'context survives for a resume');
+  assert.ok(searchContext(BOT), 'context survives for a resume');
 });
 
 test('budget exhaustion stops the sweep and says so', async () => {
@@ -103,7 +103,7 @@ test('budget exhaustion stops the sweep and says so', async () => {
     now: () => t,
     sleep: async () => { t += 3_000; }, // every dwell burns fake time
   });
-  const out = await runVisualSearch(DOCK, deps, opts({ budgetMs: 8_000 }));
+  const out = await runVisualSearch(BOT, deps, opts({ budgetMs: 8_000 }));
   assert.equal(out.found, false);
   assert.match(out.summary, /budget|keep looking/);
   assert.ok(out.coverage.posesVisited < 5, 'did not finish the plan');
@@ -114,19 +114,19 @@ test('abort stops between steps and preserves coverage for a resume', async () =
   let visits = 0;
   const { deps } = fakeDeps(() => { visits++; if (visits === 2) ac.abort(); return NO; },
     { signal: ac.signal });
-  const out = await runVisualSearch(DOCK, deps, opts());
+  const out = await runVisualSearch(BOT, deps, opts());
   assert.equal(out.aborted, true);
-  const ctx = searchContext(DOCK)!;
+  const ctx = searchContext(BOT)!;
   assert.ok(ctx.visited.length >= 1, 'incremental writes survived the abort');
 
   // resume: already-visited poses are skipped
   const { deps: deps2, moves } = fakeDeps(() => NO);
-  await runVisualSearch(DOCK, deps2, opts({ resume: true, budgetMs: 30_000 }));
+  await runVisualSearch(BOT, deps2, opts({ resume: true, budgetMs: 30_000 }));
   for (const v of ctx.visited.slice(0, visits)) {
     assert.ok(!moves.some((m) => m.pan === v.pose.pan && m.tilt === v.pose.tilt && false),
       'sanity'); // moves exclude judged poses — checked via count below
   }
-  const ctx2 = searchContext(DOCK)!;
+  const ctx2 = searchContext(BOT)!;
   const keys = ctx2.visited.map((v) => `${v.pose.pan}|${v.pose.tilt}`);
   assert.equal(new Set(keys).size, keys.length, 'no pose judged twice across resume');
 });
@@ -136,12 +136,12 @@ test('exclude_current rules out the centered find; next search skips it', async 
     pose.pan === 0 && pose.tilt === 0
       ? { match: true, confidence: 0.9, label: 'white cup', offset: { x: 0, y: 0 } } : NO;
   const { deps } = fakeDeps(hit);
-  const first = await runVisualSearch(DOCK, deps, { query: 'white cup', budgetMs: 30_000 });
+  const first = await runVisualSearch(BOT, deps, { query: 'white cup', budgetMs: 30_000 });
   assert.equal(first.found, true);
 
   // "not that one" — same judge still sees the cup at pan 0, but it's excluded now
   const { deps: deps2 } = fakeDeps(hit);
-  const second = await runVisualSearch(DOCK, deps2, {
+  const second = await runVisualSearch(BOT, deps2, {
     query: 'white cup', budgetMs: 30_000, resume: true, excludeCurrent: true,
   });
   // pan 0 was already visited AND its candidate excluded → not re-found as the answer
@@ -156,8 +156,8 @@ test('stalled stream (no fresh frame) skips the pose with a note instead of hang
     now: () => t,
     sleep: async (ms: number) => { t += ms; },
   });
-  const out = await runVisualSearch(DOCK, deps, opts({ budgetMs: 8_000, tilt: 'level' }));
+  const out = await runVisualSearch(BOT, deps, opts({ budgetMs: 8_000, tilt: 'level' }));
   assert.equal(out.found, false);
-  const ctx = searchContext(DOCK, t)!; // fake clock — real Date.now() would look TTL-expired
+  const ctx = searchContext(BOT, t)!; // fake clock — real Date.now() would look TTL-expired
   assert.ok(ctx.visited.some((v) => /no frame/.test(v.verdict.note ?? '')), 'stall recorded honestly');
 });

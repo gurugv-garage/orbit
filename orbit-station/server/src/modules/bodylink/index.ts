@@ -1,5 +1,5 @@
 /**
- * BodyLink module — the body's command path + state cache, per dock.
+ * BodyLink module — the body's command path + state cache, per bot.
  *
  * The MotionExecutor (motion.ts) is the body's SINGLE MASTER: the brain's
  * move/gesture tools and the console sliders both route through it, in one
@@ -14,20 +14,20 @@
  *                    kind 'event' / 'error'    async notices
  *                    kind 'pong'  { seq } → echo of a ping (station times RTT + loss)
  *
- * Passive link-health (rssi/heap/reconnects) rides the heartbeat → hub → dock
+ * Passive link-health (rssi/heap/reconnects) rides the heartbeat → hub → bot
  * card + digest (a live glance, no button). The ping/pong burst is the on-demand
  * deep-dive — real packet-loss% + RTT on the station↔body WS, measured from the
  * station (the side that can count) — see progress.md §"ESP32-C3 SuperMini Wi-Fi".
  *
  * Phone/console awareness is a ~1 Hz `digest` — body status is DISPLAY-ONLY
  * and staleness-tolerant by design (impl plan corner case 23): directed to
- * the dock's face component + an undirected copy for browser consoles.
+ * the bot's face component + an undirected copy for browser consoles.
  *
- *   GET  /api/bodylink/profile?dock=    capability profile
- *   GET  /api/bodylink/state?dock=      latest reported state
- *   POST /api/bodylink/command          { dock?, parts } → executor (clamped)
- *   POST /api/bodylink/play             { dock?, steps } → runSteps (choreography)
- *   POST /api/bodylink/health-check     { dock? } → active conn-health probe report
+ *   GET  /api/bodylink/profile?bot=    capability profile
+ *   GET  /api/bodylink/state?bot=      latest reported state
+ *   POST /api/bodylink/command          { bot?, parts } → executor (clamped)
+ *   POST /api/bodylink/play             { bot?, steps } → runSteps (choreography)
+ *   POST /api/bodylink/health-check     { bot? } → active conn-health probe report
  */
 
 import type { Bus } from '../../core/bus.js';
@@ -35,7 +35,7 @@ import { json } from '../../core/http.js';
 import type { IncomingMessage } from 'node:http';
 import type { WebSocketGateway } from '../../core/websocket-gateway.js';
 import type { RouteContext, StationModule } from '../../core/module.js';
-import type { Directory } from '../docks/directory.js';
+import type { Directory } from '../bots/directory.js';
 import type { MotionExecutor } from './motion.js';
 import type { MoveStep } from '../brain/schemas.js';
 
@@ -55,7 +55,7 @@ interface BodyProfile {
   };
 }
 
-interface DockBody {
+interface BotBody {
   profile: BodyProfile | null;
   state: Record<string, Record<string, number>>;
   lastDigestAt: number;
@@ -67,7 +67,7 @@ export function bodylinkModule(deps: {
   getHub: () => WebSocketGateway;
 }): StationModule {
   let bus: Bus;
-  const docks = new Map<string, DockBody>();
+  const bots = new Map<string, BotBody>();
   // in-flight ping seqs → monotonic-clock send time. A returning `pong` looks
   // its seq up here to compute RTT (then deletes it); seqs still present after
   // the drain window = dropped packets.
@@ -85,10 +85,10 @@ export function bodylinkModule(deps: {
    *  and time each round-trip (RTT). Measured from the station because it's
    *  the side that can count, and it tests the link that actually flaps —
    *  NOT body↔AP. (The passive rssi/heap/reconnects ride the heartbeat.) */
-  async function probePackets(dock: string, count = 20, gapMs = 50, drainMs = 1_500): Promise<HealthReport> {
-    const target = deps.directory.resolveCap(dock, 'servo');
-    if (!target?.component) throw new Error('no online body for this dock');
-    const addr = { dock, component: target.component };
+  async function probePackets(bot: string, count = 20, gapMs = 50, drainMs = 1_500): Promise<HealthReport> {
+    const target = deps.directory.resolveCap(bot, 'servo');
+    if (!target?.component) throw new Error('no online body for this bot');
+    const addr = { bot, component: target.component };
     const firstSeq = pingSeq;
     for (let i = 0; i < count; i++) {
       const seq = pingSeq++;
@@ -124,22 +124,22 @@ export function bodylinkModule(deps: {
     return rep;
   }
 
-  function body(dock: string): DockBody {
-    let d = docks.get(dock);
+  function body(bot: string): BotBody {
+    let d = bots.get(bot);
     if (!d) {
       d = { profile: null, state: {}, lastDigestAt: 0 };
-      docks.set(dock, d);
+      bots.set(bot, d);
     }
     return d;
   }
 
-  /** the sender's dock, from its hello (tenancy: never from the payload). */
-  function dockOf(peerId: string): string | undefined {
-    return deps.getHub().roster().find((p) => p.id === peerId)?.dock;
+  /** the sender's bot, from its hello (tenancy: never from the payload). */
+  function botOf(peerId: string): string | undefined {
+    return deps.getHub().roster().find((p) => p.id === peerId)?.bot;
   }
 
-  function clampToProfile(dock: string, parts: Record<string, Record<string, number>>): Record<string, Record<string, number>> {
-    const profile = body(dock).profile;
+  function clampToProfile(bot: string, parts: Record<string, Record<string, number>>): Record<string, Record<string, number>> {
+    const profile = body(bot).profile;
     if (!profile) return parts;
     const out: Record<string, Record<string, number>> = {};
     for (const [part, params] of Object.entries(parts)) {
@@ -159,26 +159,26 @@ export function bodylinkModule(deps: {
     return out;
   }
 
-  /** ~1 Hz body-status digest: directed to the dock's own phone (its status
-   *  panel) + a browser-scoped copy for consoles, which watch every dock.
-   *  Tenancy: a phone only ever sees ITS dock's body — never another's. */
-  function maybeDigest(dock: string, force = false): void {
-    const d = body(dock);
+  /** ~1 Hz body-status digest: directed to the bot's own phone (its status
+   *  panel) + a browser-scoped copy for consoles, which watch every bot.
+   *  Tenancy: a phone only ever sees ITS bot's body — never another's. */
+  function maybeDigest(bot: string, force = false): void {
+    const d = body(bot);
     const now = Date.now();
     if (!force && now - d.lastDigestAt < DIGEST_MIN_INTERVAL_MS) return;
     d.lastDigestAt = now;
-    const online = deps.motion.isOnline(dock);
+    const online = deps.motion.isOnline(bot);
     // Fold the body peer's latest heartbeat health (rssi/heap/reconnects) into
     // the digest so consoles show link quality LIVE — no button needed. The
     // health-check button is only for the extra active loss/RTT measurement.
-    const health = deps.directory.resolveCap(dock, 'servo')?.health;
-    const payload = { dock, online, state: d.state, targets: deps.motion.targets(dock), health, ts: now };
+    const health = deps.directory.resolveCap(bot, 'servo')?.health;
+    const payload = { bot, online, state: d.state, targets: deps.motion.targets(bot), health, ts: now };
     bus.publish({ topic: 'bodylink', kind: 'digest', payload, source: 'station', toRole: 'browser' });
-    const phone = deps.directory.resolveCap(dock, 'face');
+    const phone = deps.directory.resolveCap(bot, 'face');
     if (phone?.component) {
       bus.publish({
         topic: 'bodylink', kind: 'digest', payload, source: 'station',
-        toAddr: { dock, component: phone.component },
+        toAddr: { bot, component: phone.component },
       });
     }
   }
@@ -192,16 +192,16 @@ export function bodylinkModule(deps: {
       bus = b;
       bus.on('bodylink', (msg) => {
         if (msg.source === 'station') return;
-        const dock = dockOf(msg.source);
-        if (!dock) return;
-        const d = body(dock);
+        const bot = botOf(msg.source);
+        if (!bot) return;
+        const d = body(bot);
         if (msg.kind === 'profile') {
           d.profile = msg.payload as BodyProfile;
-          maybeDigest(dock, true);
+          maybeDigest(bot, true);
         } else if (msg.kind === 'state' || msg.kind === 'applied') {
           if (msg.kind === 'state') d.state = msg.payload as Record<string, Record<string, number>>;
           else Object.assign(d.state, (msg.payload as { parts?: Record<string, Record<string, number>> })?.parts ?? {});
-          maybeDigest(dock);
+          maybeDigest(bot);
         } else if (msg.kind === 'pong') {
           // echo of a conn-health ping → RTT = now − send time. Record it; the
           // probe tallies loss (missing seqs) + RTT after its drain window.
@@ -220,42 +220,42 @@ export function bodylinkModule(deps: {
       bus.on('station', (msg) => {
         if (msg.source !== 'station') return;
         if (msg.kind !== 'peer-joined' && msg.kind !== 'peer-left') return;
-        const p = msg.payload as { dock?: string; caps?: string[] } | null;
-        if (p?.dock && (p.caps ?? []).includes('servo')) maybeDigest(p.dock, true);
+        const p = msg.payload as { bot?: string; caps?: string[] } | null;
+        if (p?.bot && (p.caps ?? []).includes('servo')) maybeDigest(p.bot, true);
       });
     },
 
     async route(ctx: RouteContext) {
       const { req, res, subPath, url } = ctx;
-      const dockParam = url.searchParams.get('dock') ?? undefined;
-      /** default when no ?dock=: the one dock with an ONLINE body wins; else
-       *  the single known dock (console back-compat). Smoke/test docks linger
+      const botParam = url.searchParams.get('bot') ?? undefined;
+      /** default when no ?bot=: the one bot with an ONLINE body wins; else
+       *  the single known bot (console back-compat). Smoke/test bots linger
        *  in the directory, so "exactly one known" almost never holds — online
        *  servo presence is the signal that matters. */
-      function pickDock(): string | undefined {
-        if (dockParam) return dockParam;
-        const online = deps.directory.docks().map((d) => d.name)
+      function pickBot(): string | undefined {
+        if (botParam) return botParam;
+        const online = deps.directory.bots().map((d) => d.name)
           .filter((name) => deps.motion.isOnline(name));
         if (online.length === 1) return online[0];
-        const known = [...new Set([...docks.keys(), ...deps.directory.docks().map((d) => d.name)])];
+        const known = [...new Set([...bots.keys(), ...deps.directory.bots().map((d) => d.name)])];
         return known.length === 1 ? known[0] : undefined;
       }
 
       if (subPath === '/profile' && req.method === 'GET') {
-        const dock = pickDock();
-        json(res, 200, (dock && body(dock).profile) ?? { error: 'no body connected', dock });
+        const bot = pickBot();
+        json(res, 200, (bot && body(bot).profile) ?? { error: 'no body connected', bot });
         return true;
       }
       if (subPath === '/state' && req.method === 'GET') {
-        const dock = pickDock();
-        json(res, 200, dock ? { dock, online: deps.motion.isOnline(dock), state: body(dock).state, targets: deps.motion.targets(dock) } : {});
+        const bot = pickBot();
+        json(res, 200, bot ? { bot, online: deps.motion.isOnline(bot), state: body(bot).state, targets: deps.motion.targets(bot) } : {});
         return true;
       }
       // who currently HOLDS the body (the actuator lease) + last real mover — for watching
       // acquire/preempt/expire during lease validation, and a future console badge.
       if (subPath === '/holder' && req.method === 'GET') {
-        const dock = pickDock();
-        json(res, 200, dock ? { dock, holder: deps.motion.bodyHolder(dock) ?? null, lastMover: deps.motion.lastMover(dock) ?? null } : {});
+        const bot = pickBot();
+        json(res, 200, bot ? { bot, holder: deps.motion.bodyHolder(bot) ?? null, lastMover: deps.motion.lastMover(bot) ?? null } : {});
         return true;
       }
       // operator-driven timed choreography → the brain's `move` runner (the
@@ -263,16 +263,16 @@ export function bodylinkModule(deps: {
       // returns the status string immediately; the sequence runs server-side
       // with the normal heartbeat. A new play/command supersedes it.
       if (subPath === '/play' && req.method === 'POST') {
-        const cmd = JSON.parse(await readBody(req)) as { dock?: string; steps?: unknown; source?: string; reason?: string };
-        const dock = cmd.dock ?? pickDock();
-        if (!dock) { json(res, 400, { error: 'which dock? pass {dock}' }); return true; }
+        const cmd = JSON.parse(await readBody(req)) as { bot?: string; steps?: unknown; source?: string; reason?: string };
+        const bot = cmd.bot ?? pickBot();
+        if (!bot) { json(res, 400, { error: 'which bot? pass {bot}' }); return true; }
         try {
           // forward an optional `source` so the lease arbitrates this move at the right
           // priority (default 'console'); lets the console / a test drive any priority.
-          const status = deps.motion.runSteps(dock, (cmd.steps ?? []) as MoveStep[],
+          const status = deps.motion.runSteps(bot, (cmd.steps ?? []) as MoveStep[],
             cmd.reason ?? 'console:play', cmd.source ?? 'console');
-          maybeDigest(dock, true);
-          json(res, 200, { dock, status });
+          maybeDigest(bot, true);
+          json(res, 200, { bot, status });
         } catch (e) {
           json(res, 400, { error: e instanceof Error ? e.message : String(e) });
         }
@@ -280,33 +280,33 @@ export function bodylinkModule(deps: {
       }
       // operator set_target → the same master the brain uses (last write wins).
       if (subPath === '/command' && req.method === 'POST') {
-        const cmd = JSON.parse(await readBody(req)) as { dock?: string; parts: Record<string, Record<string, number>> };
-        const dock = cmd.dock ?? pickDock();
-        if (!dock) { json(res, 400, { error: 'which dock? pass {dock}' }); return true; }
-        const parts = clampToProfile(dock, cmd.parts ?? {});
+        const cmd = JSON.parse(await readBody(req)) as { bot?: string; parts: Record<string, Record<string, number>> };
+        const bot = cmd.bot ?? pickBot();
+        if (!bot) { json(res, 400, { error: 'which bot? pass {bot}' }); return true; }
+        const parts = clampToProfile(bot, cmd.parts ?? {});
         const partsUs: Record<string, number> = {};
         let durationMs: number | undefined;
         for (const [part, params] of Object.entries(parts)) {
           if (typeof params.pulse_width_us === 'number') partsUs[part] = params.pulse_width_us;
           if (typeof params.duration_ms === 'number') durationMs = params.duration_ms;
         }
-        deps.motion.setTargets(dock, partsUs, 'console:slider', durationMs);
-        maybeDigest(dock, true);
-        json(res, 200, { sent: { dock, parts } });
+        deps.motion.setTargets(bot, partsUs, 'console:slider', durationMs);
+        maybeDigest(bot, true);
+        json(res, 200, { sent: { bot, parts } });
         return true;
       }
       // on-demand conn-health probe (the console's "Check conn health" button):
       // fire a ping-burst on the station↔body WS and return real loss% + RTT.
-      // The passive rssi/heap/reconnects (heartbeat → dock card) is the glance;
+      // The passive rssi/heap/reconnects (heartbeat → bot card) is the glance;
       // this is the deep-dive that actually measures packet loss on the link.
       if (subPath === '/health-check' && req.method === 'POST') {
-        const dock = pickDock();
-        if (!dock) { json(res, 400, { error: 'which dock? pass ?dock=' }); return true; }
+        const bot = pickBot();
+        if (!bot) { json(res, 400, { error: 'which bot? pass ?bot=' }); return true; }
         try {
-          const report = await probePackets(dock);
-          json(res, 200, { dock, at: Date.now(), report });
+          const report = await probePackets(bot);
+          json(res, 200, { bot, at: Date.now(), report });
         } catch (e) {
-          json(res, 503, { dock, error: e instanceof Error ? e.message : String(e) });
+          json(res, 503, { bot, error: e instanceof Error ? e.message : String(e) });
         }
         return true;
       }

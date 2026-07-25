@@ -4,7 +4,7 @@
  * it fires.
  *
  * Flow: subscribe to the SnapshotStore → on each new record, build a GateSignals
- * snapshot for that dock (detecting arrivals/departures by diffing the present set,
+ * snapshot for that bot (detecting arrivals/departures by diffing the present set,
  * reading the latest emotion + camera-motion) → evaluateGate → on RAISE, call the
  * injected `raise` (which the brain wires to enqueueAutonomousTurn). A short debounce
  * coalesces bursts.
@@ -16,15 +16,15 @@
 import type { SnapshotRecord, SnapshotStore } from '../snapshots.js';
 import { evaluateGate, type GateSignals, type GateConfig, type GateOutcome } from './gate.js';
 
-/** Per-dock watcher state: the last present set + the last raise (cooldown/dedup). */
-interface DockState {
+/** Per-bot watcher state: the last present set + the last raise (cooldown/dedup). */
+interface BotState {
   presentNames: string[];
   lastRaisedAt: number;
   lastRaisedKey?: string;
 }
 
 /** What the watcher hands the brain on a raise. */
-export interface RaisedThought { dockId: string; kind: string; key: string; text: string; confidence: number }
+export interface RaisedThought { botId: string; kind: string; key: string; text: string; confidence: number }
 
 /** Names present in an identity record (unknown faces → 'someone'). */
 export function namesIn(rec: SnapshotRecord | undefined): string[] {
@@ -36,7 +36,7 @@ export function namesIn(rec: SnapshotRecord | undefined): string[] {
 
 /**
  * PURE signal extraction: given the latest records (most-recent-first slice) for a
- * dock and the prior present-set, derive the GateSignals. Arrivals/departures are the
+ * bot and the prior present-set, derive the GateSignals. Arrivals/departures are the
  * diff of the newest identity reading vs. what we last knew. Camera motion + emotion
  * come from the newest record of each kind. No store, no global clock.
  */
@@ -95,24 +95,24 @@ export function startGateWatcher(
   store: SnapshotStore,
   getConfig: () => GateConfig,
   raise: (t: RaisedThought) => void,
-  onDecision?: (dockId: string, outcome: GateOutcome) => void,
-  /** did the dock's head move recently? (MotionExecutor.recentlyMoved via setCameraMoving.)
+  onDecision?: (botId: string, outcome: GateOutcome) => void,
+  /** did the bot's head move recently? (MotionExecutor.recentlyMoved via setCameraMoving.)
    *  Suppresses arrival-raises while the robot is panning. Default: never-moving. */
-  cameraMoving: (dockId: string) => boolean = () => false,
+  cameraMoving: (botId: string) => boolean = () => false,
 ): () => void {
-  const docks = new Map<string, DockState>();
+  const bots = new Map<string, BotState>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  const state = (dockId: string): DockState => {
-    let s = docks.get(dockId);
-    if (!s) { s = { presentNames: [], lastRaisedAt: 0 }; docks.set(dockId, s); }
+  const state = (botId: string): BotState => {
+    let s = bots.get(botId);
+    if (!s) { s = { presentNames: [], lastRaisedAt: 0 }; bots.set(botId, s); }
     return s;
   };
 
-  const evaluate = (dockId: string) => {
+  const evaluate = (botId: string) => {
     const cfg = getConfig();
-    const s = state(dockId);
-    const recs = store.list().filter((r) => r.dockId === dockId);
+    const s = state(botId);
+    const recs = store.list().filter((r) => r.botId === botId);
     const latestOf = (kind: SnapshotRecord['source']['kind']) =>
       [...recs].reverse().find((r) => r.source.kind === kind);
     const last = recs[recs.length - 1];
@@ -120,7 +120,7 @@ export function startGateWatcher(
     const signals = deriveSignals({
       now: Date.now(),
       latestIdentity: latestOf('identity'),
-      cameraMoving: cameraMoving(dockId),
+      cameraMoving: cameraMoving(botId),
       latestEmotion: latestOf('emotion'),
       prevPresent: s.presentNames,
       msSinceLastSnapshot: last ? Date.now() - new Date(last.interval.to.replace('+05:30', 'Z')).getTime() : Infinity,
@@ -129,7 +129,7 @@ export function startGateWatcher(
     });
 
     const outcome = evaluateGate(signals, cfg);
-    onDecision?.(dockId, outcome);
+    onDecision?.(botId, outcome);
 
     // update the present-set AFTER deriving (so the next diff is vs. this reading).
     s.presentNames = signals.presentNames;
@@ -137,16 +137,16 @@ export function startGateWatcher(
     if (outcome.raise) {
       s.lastRaisedAt = signals.now;
       s.lastRaisedKey = outcome.key;
-      raise({ dockId, kind: outcome.kind, key: outcome.key, text: outcome.text, confidence: outcome.confidence });
+      raise({ botId, kind: outcome.kind, key: outcome.key, text: outcome.text, confidence: outcome.confidence });
     }
   };
 
   const unsub = store.subscribe((rec) => {
     // only the kinds that drive the gate today (identity/emotion/bodymotion).
     if (!['identity', 'emotion', 'bodymotion'].includes(rec.source.kind)) return;
-    const dockId = rec.dockId;
-    clearTimeout(timers.get(dockId));
-    timers.set(dockId, setTimeout(() => { timers.delete(dockId); evaluate(dockId); }, DEBOUNCE_MS));
+    const botId = rec.botId;
+    clearTimeout(timers.get(botId));
+    timers.set(botId, setTimeout(() => { timers.delete(botId); evaluate(botId); }, DEBOUNCE_MS));
   });
 
   return () => {

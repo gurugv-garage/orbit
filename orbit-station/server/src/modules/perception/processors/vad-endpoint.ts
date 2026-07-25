@@ -32,18 +32,18 @@ const FRAME_SAMPLES = (SAMPLE_RATE * FRAME_MS) / 1000;
 
 /** Per-frame RMS at/above this counts as "voiced" (above comfort-noise hum).
  *  LOWERED 0.02 → 0.012 (the post-restart no-STT fix). Measured live: after an app
- *  restart the dock mic comes up at slightly reduced gain — real speech peaks ~0.018,
+ *  restart the bot mic comes up at slightly reduced gain — real speech peaks ~0.018,
  *  JUST under the old 0.02 gate, so the VAD never fired and the utterance was never
  *  endpointed/transcribed (intermittent "UI says listening but no reply"). Healthy
  *  speech peaks ~0.021-0.023; true room tone sits ~0.001-0.004 — so 0.012 sits in the
  *  clean gap: it catches marginal-gain restart speech with margin, while staying well
  *  above comfort noise. See docs/findings/inprogress-stt-issue.md. */
 const SILENCE_RMS = Number(process.env.STT_SILENCE_RMS ?? 0.012);
-/** SILENCE floor used WHILE THE DOCK IS SPEAKING — the endpointing half of the
+/** SILENCE floor used WHILE THE BOT IS SPEAKING — the endpointing half of the
  *  barge problem (measured 2026-07-23).
  *
  *  The endpointer closes an utterance after ENDPOINT_MS of CONTIGUOUS sub-floor
- *  audio. The dock's own TTS residual sits ABOVE the normal 0.012 floor, so while
+ *  audio. The bot's own TTS residual sits ABOVE the normal 0.012 floor, so while
  *  it talks every frame scores "voiced", the silence counter never accumulates,
  *  and an interruption cannot endpoint until the reply ENDS. Measured over 6h of
  *  live traffic: utterances overlapping TTS took 4.5s median to endpoint (vs 2.6s
@@ -54,11 +54,11 @@ const SILENCE_RMS = Number(process.env.STT_SILENCE_RMS ?? 0.012);
  *  "STT mangled it", docs/rca/2026-07-21-barge-stop-continues.md).
  *
  *  Raising the FLOOR (not ENDPOINT_MS) makes more frames count as silence, so a
- *  real pause fills the 1300ms while the dock is still talking and the final
+ *  real pause fills the 1300ms while the bot is still talking and the final
  *  arrives INSIDE the barge-hold window. 0.03 from the measured distributions:
  *  TTS residual p50 0.003 / p75 0.010 / p90 0.026; real speech p50 0.018 /
  *  p75 0.110 — so ~90% of residual reads as silence while typical speech stays
- *  above it. COST: speech quieter than 0.03 spoken OVER the dock may endpoint
+ *  above it. COST: speech quieter than 0.03 spoken OVER the bot may endpoint
  *  early and split mid-sentence; the first piece is normally enough for
  *  stop-intent and the remainder lands in the busy queue. Idle is unchanged
  *  (SILENCE_RMS) — this only applies while `isSpeaking` is true. */
@@ -86,14 +86,14 @@ const MAX_UTTERANCE_MS = Number(process.env.STT_MAX_UTTERANCE_MS ?? 60_000);
 const PREROLL_MS = 200;
 /** SPEECH-ONSET hook threshold (barge-in "polite pause"): fire onSpeechStart only
  *  after this much VOICED audio inside the utterance. A single voiced frame is
- *  often a bump/click or the dock's own AEC residual; ~a quarter second of
+ *  often a bump/click or the bot's own AEC residual; ~a quarter second of
  *  sustained voice is a person. Env-tunable for live iteration.
  *
  *  This span must be CONTIGUOUS (see #voicedMs below), not merely cumulative: a
  *  CLAP is a broadband transient — a sharp attack that clears the RMS `voiced`
  *  bar, then a fast decay. A single clap rings for well under 240ms, and two
  *  claps used to ACCUMULATE past the threshold across the silent gap between
- *  them, tripping the barge pause on applause/a hand-clap while the dock spoke
+ *  them, tripping the barge pause on applause/a hand-clap while the bot spoke
  *  (live 2026-07-21). Requiring an UNBROKEN run of voiced frames rejects the
  *  transient (it decays before 240ms) while still firing on real speech, whose
  *  envelope stays up. This is the "gate the onset on real speech, not raw
@@ -104,9 +104,9 @@ const ONSET_SUSTAIN_MS = Number(process.env.STT_ONSET_SUSTAIN_MS ?? 240);
 /** SPEECH-ONSET energy floor — the barge-in pause's OWN, HIGHER threshold, kept
  *  SEPARATE from SILENCE_RMS (2026-07-21). SILENCE_RMS (0.012) is deliberately low
  *  so quiet real speech still transcribes — but the barge pause reused it, so ANY
- *  faint sustained sound (a fan, distant chatter, the dock's own TTS echo, a hum)
+ *  faint sustained sound (a fan, distant chatter, the bot's own TTS echo, a hum)
  *  above 0.012 for 240ms paused the reply. The pause should fire only on a sound
- *  loud enough to be a real interruption spoken AT the dock, not ambient noise, so
+ *  loud enough to be a real interruption spoken AT the bot, not ambient noise, so
  *  it gets its own bar here. Only the onset hook uses this; transcription still
  *  uses SILENCE_RMS (unchanged). Tune up if small noises still pause, down if a
  *  real close "stop" doesn't. Env-tunable for live iteration. */
@@ -156,10 +156,10 @@ const BATCH_MAX_MS = Number(process.env.PERCEPTION_BATCH_MAX_MS ?? 45_000);
 const BATCH_HARD_CAP_MS = Number(process.env.PERCEPTION_BATCH_HARD_CAP_MS ?? 90_000);
 
 /** How often, while the user is mid-utterance, we re-transcribe the buffer-so-far
- *  to emit a live interim (partial) transcript for the dock UI. 800ms (NOT pibot's
+ *  to emit a live interim (partial) transcript for the bot UI. 800ms (NOT pibot's
  *  250ms): the contention probe showed a 400ms cadence starves the shared Metal GPU
  *  (vision completed 1 window in 12s); 800ms gives 3-5 live updates across a typical
- *  utterance with GPU gaps. Interims also fire ONLY while the dock is listening (a
+ *  utterance with GPU gaps. Interims also fire ONLY while the bot is listening (a
  *  few seconds/turn), not on every ambient utterance, so the cost is bounded.
  *  Env-tunable from the playground. */
 const INTERIM_INTERVAL_MS = Number(process.env.STT_INTERIM_INTERVAL_MS ?? 800);
@@ -236,15 +236,15 @@ export class UtteranceDetector {
   commit?: (pcm: Int16Array, startedAt: Date, endedAt: Date) => Promise<void>;
   // SPEECH-ONSET hook (barge-in "polite pause"): fired ONCE per utterance, as soon
   // as ONSET_SUSTAIN_MS of voiced audio has accumulated — long before the endpoint
-  // or any transcription. The consumer (brain) uses it to hold the dock's TTS the
+  // or any transcription. The consumer (brain) uses it to hold the bot's TTS the
   // moment someone starts talking over it. Opt-in; transport-free like the others.
   onSpeechStart?: (startedAt: Date) => void;
-  /** "Is the dock speaking right now?" — selects the elevated silence floor so an
+  /** "Is the bot speaking right now?" — selects the elevated silence floor so an
    *  interruption can endpoint DURING the reply (see SILENCE_RMS_SPEAKING). Unset
    *  ⇒ always the normal floor, i.e. exactly the pre-2026-07-23 behaviour. */
   isSpeaking?: () => boolean;
   /** Per-instance silence floor override. The env floor (STT_SILENCE_RMS) is tuned
-   *  for the DOCK's mic; a source with a different noise profile (the sense node's
+   *  for the BOT's mic; a source with a different noise profile (the sense node's
    *  PDM mic behind a digital gain) sets its own here. Unset ⇒ the global floor —
    *  exactly the prior behaviour. Ignored while isSpeaking() elevates the floor. */
   silenceFloor?: number;
@@ -253,7 +253,7 @@ export class UtteranceDetector {
    *  silence. Keyboard clicks / cup clinks are 1-2 frames; real resumed speech runs
    *  longer and still resets. The endpoint's mirror of ONSET_GAP_TOLERANCE_MS (the
    *  clap-reject). Unset/0 ⇒ strict contiguous silence — the prior behaviour. Built
-   *  for un-denoised sources (the sense node's raw PDM feed); the dock's Android
+   *  for un-denoised sources (the sense node's raw PDM feed); the bot's Android
    *  audio front-end suppresses these transients before we ever see them. */
   endpointBlipMs?: number;
   /** Per-instance endpoint silence override (ms). The 1300 default protects natural
@@ -343,7 +343,7 @@ export class UtteranceDetector {
     let sum = 0;
     for (let i = 0; i < frame.length; i++) { const v = frame[i]! / 32768; sum += v * v; }
     const rms = Math.sqrt(sum / frame.length);
-    // DUAL FLOOR: while the dock speaks, its own TTS residual would otherwise
+    // DUAL FLOOR: while the bot speaks, its own TTS residual would otherwise
     // score every frame voiced and block endpointing until the reply ends.
     const floor = this.isSpeaking?.() ? SILENCE_RMS_SPEAKING : (this.silenceFloor ?? SILENCE_RMS);
     const voiced = rms >= floor;
@@ -608,8 +608,8 @@ export class UtteranceDetector {
   }
 
   /** Drop any in-progress utterance + buffers WITHOUT committing. Used by the
-   *  echo-gate: when the dock starts speaking, anything captured up to that point
-   *  is either the user's tail (already endpointed) or onset of the dock's own
+   *  echo-gate: when the bot starts speaking, anything captured up to that point
+   *  is either the user's tail (already endpointed) or onset of the bot's own
    *  voice — neither should commit. Keeps the decoder alive (unlike stop()). */
   reset(): void {
     this.#inSpeech = false;

@@ -166,7 +166,7 @@ export const BITS: Bit[] = [
     thought: 'in the mood to connect with the person who\'s been nearby a while but not talking to you — and want to make one light invitation aimed at them, a tiny question or offer to help. Not a comment about the room, never needy.',
   },
   {
-    // EGO-DRIVEN opener (ego.md §3.5 slice 3b): the dock brings up what's actually on its
+    // EGO-DRIVEN opener (ego.md §3.5 slice 3b): the bot brings up what's actually on its
     // mind — a feeling, a small worry, something it's been wondering about itself — and lets
     // the person in. Talking it through is how it works things out (and how a person can help
     // it recover from a spiral). Draws on the ego already injected into the system prompt (3a).

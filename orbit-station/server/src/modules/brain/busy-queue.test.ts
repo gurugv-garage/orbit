@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BusyQueue, splitByAge, type HeardUtterance } from './busy-queue.js';
 
-const u = (text: string, endedAt: number, dockId = 'd1'): HeardUtterance =>
-  ({ dockId, text, startedAt: endedAt - 1_000, endedAt });
+const u = (text: string, endedAt: number, botId = 'd1'): HeardUtterance =>
+  ({ botId, text, startedAt: endedAt - 1_000, endedAt });
 
 test('add/take preserves spoken order and clears the queue', () => {
   const q = new BusyQueue();
@@ -21,7 +21,7 @@ test('add/take preserves spoken order and clears the queue', () => {
   assert.deepEqual(q.take('d1'), []); // idempotent on empty
 });
 
-test('docks are isolated', () => {
+test('bots are isolated', () => {
   const q = new BusyQueue();
   q.add(u('a', 100, 'd1'));
   q.add(u('b', 100, 'd2'));

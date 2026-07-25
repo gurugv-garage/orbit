@@ -6,7 +6,7 @@ import { isHallucination, isLowConfBackchannel, hasNoWords, confidenceTier, isLo
 // Mirrors the detector's own constants. FRAME_MS=30 @ 16 kHz → 480 samples/frame.
 // ENDPOINT_MS=1300 → ~44 silent frames commit. MIN_UTTERANCE_MS=180 → ≥6 voiced
 // frames to count. voiced = RMS >= SILENCE_RMS(0.02). loud() ≈ RMS 0.24 (clearly
-// voiced); quiet() = silence. These run LOCALLY via feedPcm — no dock, no Opus.
+// voiced); quiet() = silence. These run LOCALLY via feedPcm — no bot, no Opus.
 const FRAME = 480;
 const loud = (n: number) => { const f = new Int16Array(FRAME * n); for (let i = 0; i < f.length; i++) f[i] = i % 2 ? 8000 : -8000; return f; };
 // soft(): amplitude ~655 → RMS ~0.02 — above the transcription floor SILENCE_RMS
@@ -59,7 +59,7 @@ test('a short gap (<1.3s) does not split a continuous utterance', () => {
 
 // THE REAL-WORLD SCENARIO. Counting "one… two… three…" with SHORT gaps stays one
 // utterance; with LONG gaps (>1.3s, e.g. separate `say` processes) it splits —
-// which is the test-method artifact, NOT a dock bug.
+// which is the test-method artifact, NOT a bot bug.
 test('counting with short gaps = one utterance; long gaps = split per number', () => {
   // short gaps (0.5s between numbers) → one continuous utterance
   const a = detector();
@@ -130,7 +130,7 @@ test('a faint sound still ENDPOINTS/commits (transcription floor unchanged)', ()
   assert.equal(ends.length, 1, 'faint speech still transcribes — only the PAUSE floor was raised');
 });
 
-test('a loud interruption (e.g. "hey hey stop" at the dock) still fires the onset', () => {
+test('a loud interruption (e.g. "hey hey stop" at the bot) still fires the onset', () => {
   const { d, onsets } = onsetDetector();
   d.feedPcm(loud(frames(400))); // 400ms clearly above ONSET_RMS
   assert.equal(onsets.length, 1, 'a real loud barge must still pause the reply');
@@ -155,7 +155,7 @@ test('short backchannels are gated on confidence, not dropped outright', () => {
   assert.equal(isLowConfBackchannel('yeah', true), true);
   assert.equal(isLowConfBackchannel('Mm hmm.', true), true);
   assert.equal(isLowConfBackchannel('one sec', true), true);
-  // a CONFIDENT "yeah" (a real answer to the dock's question) → still a turn
+  // a CONFIDENT "yeah" (a real answer to the bot's question) → still a turn
   assert.equal(isLowConfBackchannel('yeah', false), false);
   assert.equal(isLowConfBackchannel('yes', false), false);
   // real content is never a backchannel, regardless of confidence
@@ -163,7 +163,7 @@ test('short backchannels are gated on confidence, not dropped outright', () => {
 });
 
 // CONTENT-FREE transcripts ("!", ".", "") must never become a turn (observed live:
-// a lone "!" → the dock replied "Is there something you'd like to tell me?").
+// a lone "!" → the bot replied "Is there something you'd like to tell me?").
 test('punctuation-only / empty transcripts have no words (blocked from a turn)', () => {
   for (const p of ['!', '.', '?!', '...', '  ', '', '-']) {
     assert.equal(hasNoWords(p), true, `"${p}" must be treated as wordless`);
@@ -237,7 +237,7 @@ test('interims fire at ~800ms cadence during continuous speech (no endpoint yet)
   }
 });
 
-// LISTENING GATE: when shouldInterim() is false (dock not in a listening turn), NO
+// LISTENING GATE: when shouldInterim() is false (bot not in a listening turn), NO
 // interim fires — the whole point of bounding GPU cost to active turns.
 test('no interims fire when the listening gate is closed', async () => {
   const h = interimDetector();
@@ -426,7 +426,7 @@ test('confidenceTier: parakeet engineConf maps to good/shaky/garbage bands', () 
 });
 
 // ── DUAL SILENCE FLOOR (2026-07-23): endpointing an interruption DURING the reply ──
-// THE BUG: the dock's own TTS residual sits above the normal floor (0.012), so while
+// THE BUG: the bot's own TTS residual sits above the normal floor (0.012), so while
 // it speaks every frame scores "voiced", the silence counter never accumulates, and
 // an interruption cannot endpoint until the reply ENDS (measured live: 54% of
 // TTS-overlapping utterances ended only after tts-end; p90 18.3s vs 6.5s in silence).
@@ -434,18 +434,18 @@ test('confidenceTier: parakeet engineConf maps to good/shaky/garbage bands', () 
 // the residual band.
 test('speaking floor: residual-level audio does NOT block the endpoint (barge can commit mid-reply)', () => {
   const { d, ends } = detector();
-  d.isSpeaking = () => true;                 // dock is mid-reply
+  d.isSpeaking = () => true;                 // bot is mid-reply
   d.feedPcm(loud(frames(600)));              // the interruption ("stop")
   d.feedPcm(soft(frames(1500)));             // 1.5s of TTS residual — must read as SILENCE
-  assert.equal(ends.length, 1, 'the interruption endpointed while the dock was still speaking');
+  assert.equal(ends.length, 1, 'the interruption endpointed while the bot was still speaking');
 });
 
 test('idle floor unchanged: the same residual-level audio still counts as voiced', () => {
   const { d, ends } = detector();
-  d.isSpeaking = () => false;                // normal, dock silent
+  d.isSpeaking = () => false;                // normal, bot silent
   d.feedPcm(loud(frames(600)));
   d.feedPcm(soft(frames(1500)));             // 0.02 > 0.012 → still "voiced" → no endpoint
-  assert.equal(ends.length, 0, 'quiet speech must NOT be cut short when the dock is not speaking');
+  assert.equal(ends.length, 0, 'quiet speech must NOT be cut short when the bot is not speaking');
 });
 
 test('speaking floor still endpoints on real silence, and real speech stays voiced', () => {

@@ -1,9 +1,9 @@
 /**
  * Emits speakable sentences from streaming assistant prose **as it arrives**,
- * so the dock starts talking before the whole reply has generated (the main
+ * so the bot starts talking before the whole reply has generated (the main
  * perceived-latency win on multi-second turns).
  *
- * TS port of the dock's `StreamingReplyExtractor.kt` — its unit-test vectors
+ * TS port of the bot's `StreamingReplyExtractor.kt` — its unit-test vectors
  * are ported verbatim in sentence.test.ts; they are the spec. The brain feeds
  * the cumulative assistant text on each stream delta; `push` returns any
  * newly-completed sentences (in order), and `flush` yields the trailing

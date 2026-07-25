@@ -79,9 +79,9 @@ function label(faces: FaceIdentity[]): string {
 /** Optional ego-motion getter: the robot's current camera-motion state. When the
  *  camera is 'moving', a face going out of frame is likely the ROBOT panning away,
  *  not the person leaving — so we DON'T count those misses toward "left". */
-// dock-keyed "did the head just move" — same signal (and source: motion.recentlyMoved) that
+// bot-keyed "did the head just move" — same signal (and source: motion.recentlyMoved) that
 // vision's self-motion tag uses. Replaces the old streamId-keyed bodymotion.current() flag.
-export type CameraMotion = (dockId: string) => boolean;
+export type CameraMotion = (botId: string) => boolean;
 
 export function identitySnapshotProcessor(
   store: SnapshotStore, recognizeAll: RecognizeAll, cameraMotion?: CameraMotion,
@@ -100,7 +100,7 @@ export function identitySnapshotProcessor(
       // EGO-MOTION GUARD: while the camera is moving, faces leave/enter the frame
       // because of the ROBOT, not the world. Freeze presence (don't accrue misses)
       // so we neither drop someone the robot panned past nor invent arrivals.
-      const moving = cameraMotion?.(s.ctx.dockId) === true;
+      const moving = cameraMotion?.(s.ctx.botId) === true;
 
       // 1) update trackers: increment hits for seen, misses for unseen.
       for (const f of seen) {
@@ -132,8 +132,8 @@ export function identitySnapshotProcessor(
           if (s.lastEmotion.get(who) !== d.text) {
             s.lastEmotion.set(who, d.text);
             store.add(makeSnapshot({
-              dockId: s.ctx.dockId,
-              source: { id: s.ctx.streamId, kind: 'emotion', device: 'dock-webrtc', host: 'station' },
+              botId: s.ctx.botId,
+              source: { id: s.ctx.streamId, kind: 'emotion', device: 'bot-webrtc', host: 'station' },
               model: { name: 'face-api-expression', endpoint: 'in-process' },
               from, to,
               payload: { text: `${f.name ?? 'someone'} ${d.text}`,
@@ -155,15 +155,15 @@ export function identitySnapshotProcessor(
       // representative confidence = best match among the present faces (0 if none).
       const confidence = present.reduce((m, f) => Math.max(m, f.confidence ?? 0), 0);
       store.add(makeSnapshot({
-        dockId: s.ctx.dockId,
-        source: { id: s.ctx.streamId, kind: 'identity', device: 'dock-webrtc', host: 'station' },
+        botId: s.ctx.botId,
+        source: { id: s.ctx.streamId, kind: 'identity', device: 'bot-webrtc', host: 'station' },
         model: { name: 'face-api', endpoint: 'in-process' },
         from, to,
         // faces = confirmed (name+box+expr+mouthOpen); inferMs = recognition compute.
         payload: { text: sig, faces: present, confidence, inferMs: to.getTime() - from.getTime() },
       }));
 
-      // PUSH the recognized name to the dock so the phone's `perceive` stream can carry it
+      // PUSH the recognized name to the bot so the phone's `perceive` stream can carry it
       // (the phone folds UserIdentified into each perceive frame → faceFollow NAMED mode can
       // match by name). The most-confident RECOGNIZED present face wins; null when nobody is
       // recognized (so the phone clears its identity). Mirrors presenceProcessor's ctx.emit.

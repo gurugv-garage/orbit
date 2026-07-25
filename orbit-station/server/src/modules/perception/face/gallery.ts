@@ -64,10 +64,10 @@ export interface MatchResult {
 export const MATCH_THRESHOLD = 0.62;
 
 /**
- * TENTATIVE band: between MATCH and this, the dock hedges ("are you X?") and a
+ * TENTATIVE band: between MATCH and this, the bot hedges ("are you X?") and a
  * yes triggers confirm_face → another enrolled sample → recognition improves.
  * Deliberately WIDE (different people sit >0.8 apart): a narrow band (0.66) made
- * the dock cold-shoulder people it half-knew instead of asking, so the
+ * the bot cold-shoulder people it half-knew instead of asking, so the
  * confirm/learn loop never ran. This is THE single definition — every
  * recognition path (photo + legacy stream) classifies with [classifyDistance].
  */
@@ -76,7 +76,7 @@ export const TENTATIVE_THRESHOLD = 0.75;
 export type MatchVerdict = 'confident' | 'tentative' | 'none';
 
 /**
- * Classify a match distance into the dock's categorical verdict. The dock acts
+ * Classify a match distance into the bot's categorical verdict. The bot acts
  * on THIS (it must never re-threshold a raw distance/confidence — doing that
  * with `1 - distance` vs an unrelated 0.45 cutoff is what made every confident
  * match read as "not sure" in the prompt).

@@ -5,16 +5,16 @@ import { join } from 'node:path';
 import { makeSnapshot, type SnapshotRecord } from './snapshots.js';
 import { persistRecord, recordsSince, loadRecent, retentionPaths } from './retention.js';
 
-// A unique dock name so the test writes into its OWN dir under the real record root and can
-// clean up without touching any live dock's history. Fixed (no Date.now/random in this env).
-const DOCK = 'test-reconcile-dock';
-const dir = retentionPaths.dockDir(DOCK);
+// A unique bot name so the test writes into its OWN dir under the real record root and can
+// clean up without touching any live bot's history. Fixed (no Date.now/random in this env).
+const BOT = 'test-reconcile-bot';
+const dir = retentionPaths.botDir(BOT);
 
 function speechRec(text: string, fromIso: string, patch: Record<string, unknown> = {}): SnapshotRecord {
   const from = new Date(fromIso);
   return makeSnapshot({
-    dockId: DOCK,
-    source: { id: 'app-x', kind: 'speech', device: 'dock-webrtc', host: 'station' },
+    botId: BOT,
+    source: { id: 'app-x', kind: 'speech', device: 'bot-webrtc', host: 'station' },
     model: { name: 'parakeet-tdt', endpoint: 'local' },
     from, to: new Date(from.getTime() + 1000),
     payload: { text, lowConfidence: false, ...patch },
@@ -39,7 +39,7 @@ test('recordsSince reconciles a re-appended (enriched) record last-wins', () => 
     });
     persistRecord(enriched);                                // re-append (the enricher re-append)
 
-    const seen = recordsSince(DOCK, '2026-07-12T00:00:00+05:30');
+    const seen = recordsSince(BOT, '2026-07-12T00:00:00+05:30');
     const mine = seen.filter((r) => r.source.kind === 'speech');
     assert.equal(mine.length, 1, 'exactly one record for the utterance — the duplicate reconciled away');
     assert.equal((mine[0]!.payload as { audioKind?: string }).audioKind, 'music', 'the ENRICHED version won');
@@ -60,7 +60,7 @@ test('loadRecent reconciles a re-appended record last-wins', () => {
 
     // load a wide window that certainly contains the record (anchor nowMs to the record time)
     const nowMs = Date.parse(fromIso) + 1000;
-    const seen = loadRecent(DOCK, nowMs, 3600_000).filter((r) => r.source.kind === 'speech');
+    const seen = loadRecent(BOT, nowMs, 3600_000).filter((r) => r.source.kind === 'speech');
     assert.equal(seen.length, 1, 'one record after reconcile');
     assert.equal((seen[0]!.payload as { audioKind?: string }).audioKind, 'impact', 'enriched version won');
   } finally { cleanup(); }
@@ -73,7 +73,7 @@ test('distinct utterances from the same source are NOT collapsed', () => {
   try {
     persistRecord(speechRec('one', '2026-07-12T14:41:26.000+05:30'));
     persistRecord(speechRec('two', '2026-07-12T14:41:40.000+05:30'));
-    const seen = recordsSince(DOCK, '2026-07-12T00:00:00+05:30').filter((r) => r.source.kind === 'speech');
+    const seen = recordsSince(BOT, '2026-07-12T00:00:00+05:30').filter((r) => r.source.kind === 'speech');
     assert.equal(seen.length, 2, 'two different start-times → two records');
     assert.deepEqual(seen.map((r) => (r.payload as { text: string }).text), ['one', 'two']);
   } finally { cleanup(); }

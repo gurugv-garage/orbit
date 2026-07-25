@@ -1,9 +1,9 @@
 /**
- * Benchmark runner — exercises the SAME brain code the live dock runs
+ * Benchmark runner — exercises the SAME brain code the live bot runs
  * (modules/brain: system prompt, tool schemas, the pi transport) against a set
  * of models, scores each case, and grades answer quality with Claude.
  *
- * Unlike a live turn there's no body: the dock tools are STUBBED to record the
+ * Unlike a live turn there's no body: the bot tools are STUBBED to record the
  * call (and feed back a canned/case-specified result) so the loop continues —
  * we're measuring the model's decisions, not actuation. This is the win over
  * the old Kotlin bench: one model-facing surface, tested where it ships.
@@ -47,7 +47,7 @@ function recordingTool(
   };
 }
 
-/** The full dock tool surface as recording stubs (the live names + schemas). */
+/** The full bot tool surface as recording stubs (the live names + schemas). */
 function benchTools(
   c: BenchCase,
   sink: Array<{ name: string; args: Record<string, unknown> }>,
@@ -68,10 +68,10 @@ function benchTools(
     recordingTool('forget_face', S.FORGET_FACE_DESC, S.forgetFaceSchema,
       r('forget_face', "Sorry about that — I've forgotten it."), sink),
   ];
-  // a cross-dock grant case gets the granted move_<target> tool (policy = the
+  // a cross-bot grant case gets the granted move_<target> tool (policy = the
   // brain exposes it only under a grant; here we hand it in directly).
   if (c.expect.grant) {
-    const t = c.expect.grant.dock;
+    const t = c.expect.grant.bot;
     tools.push(recordingTool(`move_${t}`, `Move the body of "${t}" (granted). ${S.MOVE_DESC}`,
       S.moveSchema, () => replies[`move_${t}`] ?? 'ok', sink));
   }

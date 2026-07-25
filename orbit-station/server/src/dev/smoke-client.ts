@@ -1,7 +1,7 @@
 /**
  * Manual smoke client — NOT part of the running system.
  *
- * The real producers are the dock app (holds a WS, publishes agent-core events
+ * The real producers are the bot app (holds a WS, publishes agent-core events
  * on 'obs') and the ESP32 body (WS client, publishes 'bodylink' profile/state).
  * They connect and disconnect freely; the station tolerates absence.
  *
@@ -19,7 +19,7 @@ import type { AgentEventDto } from '../modules/observability/types.js';
 
 const URL = process.env.STATION_WS ?? 'ws://localhost:8099/ws';
 
-interface HelloExtra { dock?: string; component?: string; kind?: string; caps?: string[] }
+interface HelloExtra { bot?: string; component?: string; kind?: string; caps?: string[] }
 function peer(role: string, id: string, label: string, onOpen: (ws: WebSocket) => void, extra: HelloExtra = {}): WebSocket {
   const ws = new WebSocket(URL, { rejectUnauthorized: false });
   ws.on('open', () => {
@@ -32,7 +32,7 @@ function peer(role: string, id: string, label: string, onOpen: (ws: WebSocket) =
 const pub = (ws: WebSocket, topic: string, kind: string, payload: unknown) =>
   ws.send(JSON.stringify({ t: 'publish', topic, kind, payload }));
 
-// one agent-core turn, as the dock app would emit it ────────────────────────
+// one agent-core turn, as the bot app would emit it ────────────────────────
 let SEQ = 0;
 function emitTurn(ws: WebSocket, sessionId: string, turnNo: number) {
   const turnId = `turn-${turnNo}`;
@@ -52,20 +52,20 @@ function emitTurn(ws: WebSocket, sessionId: string, turnNo: number) {
   }, 400);
 }
 
-// the two peers of one dock, "anne-bot" — exactly how the real app + ESP32 will hello.
+// the two peers of one bot, "anne-bot" — exactly how the real app + ESP32 will hello.
 peer('device', 'anne-bot-app', 'anne-bot phone (smoke)', (ws) => {
   const sid = `sess-${Date.now().toString(36)}`;
   let n = 0;
   setInterval(() => emitTurn(ws, sid, n++), 5000);
   emitTurn(ws, sid, n++);
-}, { dock: 'anne-bot', component: 'phone', kind: 'dock-android-app', caps: ['voice', 'face', 'camera'] });
+}, { bot: 'anne-bot', component: 'phone', kind: 'dock-android-app', caps: ['voice', 'face', 'camera'] });
 
 peer('device', 'anne-bot-esp32', 'anne-bot body (smoke)', (ws) => {
   ws.send(JSON.stringify({ t: 'subscribe', topics: ['bodylink'] }));
   const profile = {
     body: {
       device_id: 'xiao-esp32-smoke',
-      name: 'dock-body-smoke',
+      name: 'bot-body-smoke',
       parts: {
         neck: { description: 'pitch', home: { pulse_width_us: 1500 }, params: { pulse_width_us: { type: 'int', unit: 'us', range: [500, 2500] }, duration_ms: { type: 'int', unit: 'ms', range: [0, null], default: 400 } } },
         foot: { description: 'yaw', home: { pulse_width_us: 1500 }, params: { pulse_width_us: { type: 'int', unit: 'us', range: [500, 2500] }, duration_ms: { type: 'int', unit: 'ms', range: [0, null], default: 400 } } },
@@ -83,6 +83,6 @@ peer('device', 'anne-bot-esp32', 'anne-bot body (smoke)', (ws) => {
       }
     }
   });
-}, { dock: 'anne-bot', component: 'body', kind: 'dock-body-fw', caps: ['servo'] });
+}, { bot: 'anne-bot', component: 'body', kind: 'dock-body-fw', caps: ['servo'] });
 
 console.log(`smoke client connected to ${URL} — Ctrl-C to stop`);

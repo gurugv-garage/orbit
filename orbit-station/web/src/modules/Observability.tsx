@@ -260,9 +260,9 @@ export function Observability() {
   // Download a session's transcript as pi-harness-compatible v3 JSONL (openable
   // with `pi --session <file>`). Streams the file from the brain module and
   // saves it via a temporary object-URL anchor — can't use the `api` helper,
-  // which JSON-parses. Needs both the dock (session `source`) and sessionId.
-  const dumpSession = async (dock: string, sessionId: string) => {
-    const r = await fetch(`/api/brain/${encodeURIComponent(dock)}/session/${encodeURIComponent(sessionId)}/dump`);
+  // which JSON-parses. Needs both the bot (session `source`) and sessionId.
+  const dumpSession = async (bot: string, sessionId: string) => {
+    const r = await fetch(`/api/brain/${encodeURIComponent(bot)}/session/${encodeURIComponent(sessionId)}/dump`);
     if (!r.ok) { window.alert(`Dump failed (${r.status}).`); return; }
     const blob = await r.blob();
     const url = URL.createObjectURL(blob);
@@ -318,24 +318,24 @@ export function Observability() {
     return m;
   }, [feedback]);
 
-  // LIVE brain lanes — which session each dock has OPEN right now, so the trace
+  // LIVE brain lanes — which session each bot has OPEN right now, so the trace
   // can badge the live session and offer the end-session control in place.
-  interface BrainLane { dock: string; sessionId: string; turnActive?: boolean; state?: string }
+  interface BrainLane { bot: string; sessionId: string; turnActive?: boolean; state?: string }
   const [lanes, setLanes] = useState<BrainLane[]>([]);
   const refreshLanes = useCallback(() => {
-    api.get<BrainLane[]>('/brain/docks').then((l) => setLanes(Array.isArray(l) ? l : [])).catch(() => {});
+    api.get<BrainLane[]>('/brain/bots').then((l) => setLanes(Array.isArray(l) ? l : [])).catch(() => {});
   }, []);
   useEffect(() => {
     refreshLanes();
     const iv = setInterval(refreshLanes, 10_000); // keep the badge honest (idle closes are lazy)
     return () => clearInterval(iv);
   }, [refreshLanes]);
-  const endSession = async (dock: string) => {
-    await fetch(`/api/brain/${encodeURIComponent(dock)}/session/end`, { method: 'POST' }).catch(() => {});
+  const endSession = async (bot: string) => {
+    await fetch(`/api/brain/${encodeURIComponent(bot)}/session/end`, { method: 'POST' }).catch(() => {});
     refreshLanes();
   };
 
-  // LIVE perception models — what the dock is actually perceiving with right now
+  // LIVE perception models — what the bot is actually perceiving with right now
   // (the two MLX sidecars + their up/down state). Shown atop the perception lane.
   const [percModels, setPercModels] = useState<Array<{ name: string; kind: string; up: boolean }>>([]);
   useEffect(() => {
@@ -413,7 +413,7 @@ export function Observability() {
   }, [filtered, fSlow]);
 
   // Perception's own Gemini activity (background STT / summarizer / embedder) is
-  // logged as a rolling `perception:<dock>` session for COST tracking — it's not a
+  // logged as a rolling `perception:<bot>` session for COST tracking — it's not a
   // conversation, so split it into its own collapsed lane instead of polluting the
   // conversation traces. (cost-report.ts on the server emits these.)
   const isPerc = (sid: string) => sid.startsWith('perception:');
@@ -446,7 +446,7 @@ export function Observability() {
           {sessions.map((s) => <option key={s} value={s}>{s.replace('sess-', '')}</option>)}
         </select>
         <select value={fSource} onChange={(e) => setFSource(e.target.value)}>
-          <option value="">all docks</option>
+          <option value="">all bots</option>
           {sources.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
         <select value={fTool} onChange={(e) => setFTool(e.target.value)}>
@@ -458,11 +458,11 @@ export function Observability() {
         <input className="obs-search" placeholder="search text / args / result…" value={fSearch} onChange={(e) => setFSearch(e.target.value)} />
       </div>
 
-      {groups.length === 0 ? <div className="empty">No turns. Run the dock app or <code>npm run smoke</code>.</div> :
+      {groups.length === 0 ? <div className="empty">No turns. Run the bot app or <code>npm run smoke</code>.</div> :
         <div className="obs-sessions">
           {groups.map((g) => {
             const collapsed = collapsedSessions.has(g.sid);
-            const live = lanes.find((l) => l.dock === g.source && l.sessionId === g.sid);
+            const live = lanes.find((l) => l.bot === g.source && l.sessionId === g.sid);
             return (
               <div key={g.sid} className="obs-session">
                 <button className="obs-session-head" onClick={() => toggleSession(g.sid)}>
@@ -471,7 +471,7 @@ export function Observability() {
                   <span className="pill acc sm">{g.source ?? '—'}</span>
                   {live && (
                     <>
-                      <span className="pill good sm" title={`the dock's OPEN brain session — state: ${live.state ?? 'idle'}`}>
+                      <span className="pill good sm" title={`the bot's OPEN brain session — state: ${live.state ?? 'idle'}`}>
                         ● open{live.turnActive ? ' · turn running' : ''}
                       </span>
                       <span
@@ -479,8 +479,8 @@ export function Observability() {
                         tabIndex={0}
                         className="pill bad sm obs-endsess"
                         title="end this session now — it compacts to a memory note and the next turn opens fresh"
-                        onClick={(e) => { e.stopPropagation(); void endSession(live.dock); }}
-                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); void endSession(live.dock); } }}
+                        onClick={(e) => { e.stopPropagation(); void endSession(live.bot); }}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); void endSession(live.bot); } }}
                       >
                         ✖ end session
                       </span>
@@ -497,7 +497,7 @@ export function Observability() {
                     role="button"
                     tabIndex={0}
                     className="pill sm obs-dump"
-                    title={g.source ? 'download pi-harness JSONL (open with `pi --session`)' : 'no dock — cannot dump'}
+                    title={g.source ? 'download pi-harness JSONL (open with `pi --session`)' : 'no bot — cannot dump'}
                     aria-disabled={!g.source}
                     style={g.source ? { cursor: 'pointer' } : { opacity: 0.4, cursor: 'not-allowed' }}
                     onClick={(e) => { e.stopPropagation(); if (g.source) void dumpSession(g.source, g.sid); }}
@@ -520,7 +520,7 @@ export function Observability() {
                   }
                   const isNested = (t: TurnVM) => { const s = srcOf(t); return s != null && ids.has(s); };
                   const row = (t: TurnVM) => (
-                    <TurnRow key={t.id} turn={t} open={expanded.has(t.id)} onToggle={() => toggleTurn(t.id)} feedback={fbByTurn.get(turnKey(t.sessionId, t.id))} dock={g.source} />
+                    <TurnRow key={t.id} turn={t} open={expanded.has(t.id)} onToggle={() => toggleTurn(t.id)} feedback={fbByTurn.get(turnKey(t.sessionId, t.id))} bot={g.source} />
                   );
                   return g.turns.filter((t) => !isNested(t)).map((t) => {
                     const reps = nested.get(t.id) ?? [];
@@ -551,14 +551,14 @@ export function Observability() {
           })}
         </div>}
 
-      {/* PERCEPTION lane — distinct + collapsed, so the dock's own background
+      {/* PERCEPTION lane — distinct + collapsed, so the bot's own background
           model activity (cost noise) doesn't pollute the conversation traces.
-          Header shows what the dock is perceiving with right now. */}
+          Header shows what the bot is perceiving with right now. */}
       {(percGroups.length > 0 || percModels.length > 0) && (
         <div className="obs-perc-lane" style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
             <strong style={{ fontSize: 12 }}>🧠 Perception activity</strong>
-            <span className="muted sm">the dock's own background models — not conversation</span>
+            <span className="muted sm">the bot's own background models — not conversation</span>
             <span className="spacer" style={{ flex: 1 }} />
             {percModels.map((m) => (
               <span key={m.name} className={`pill sm ${m.up ? 'good' : 'bad'}`} title={`${m.name}: ${m.kind} — ${m.up ? 'running' : 'DOWN'}`}>
@@ -611,14 +611,14 @@ function searchShot(result?: string): string | undefined {
 }
 
 /** The WHOLE sweep's judged views (found or not) for one visual_search call —
- *  lazy-fetched by dock + the tool's time window, rendered as a thumbnail
+ *  lazy-fetched by bot + the tool's time window, rendered as a thumbnail
  *  strip. MATCH frames get the accent border; -still frames are the hi-res
  *  escalations. The "why didn't it see me" panel. */
-function SearchShotStrip({ dock, from, to }: { dock: string; from: number; to: number }) {
+function SearchShotStrip({ bot, from, to }: { bot: string; from: number; to: number }) {
   const [shots, setShots] = useState<Array<{ f: string; ts: number; tag: string }> | null>(null);
   const load = () => {
     if (shots !== null) return;
-    fetch(`/api/observability/search-shots?dock=${encodeURIComponent(dock)}&from=${from - 2000}&to=${to + 2000}`)
+    fetch(`/api/observability/search-shots?bot=${encodeURIComponent(bot)}&from=${from - 2000}&to=${to + 2000}`)
       .then(async (r) => setShots(((await r.json()) as { shots?: Array<{ f: string; ts: number; tag: string }> }).shots ?? []))
       .catch(() => setShots([]));
   };
@@ -645,15 +645,15 @@ function SearchShotStrip({ dock, from, to }: { dock: string; from: number; to: n
 }
 
 // ── one turn: header row + in-place expandable detail ────────────────────────
-function TurnRow({ turn, open, onToggle, feedback, dock }: { turn: TurnVM; open: boolean; onToggle: () => void; feedback?: FeedbackMeta[]; dock?: string }) {
+function TurnRow({ turn, open, onToggle, feedback, bot }: { turn: TurnVM; open: boolean; onToggle: () => void; feedback?: FeedbackMeta[]; bot?: string }) {
   const err = turn.steps.some((s) => s.tools.some((x) => x.isError));
-  // ▶ REPLAY (conversation lane only — `dock` is passed there): re-run this
-  // recorded turn on the dock through the LIVE pipeline with no LLM calls.
+  // ▶ REPLAY (conversation lane only — `bot` is passed there): re-run this
+  // recorded turn on the bot through the LIVE pipeline with no LLM calls.
   const replay = async (e: { stopPropagation: () => void }) => {
     e.stopPropagation();
-    if (!dock) return;
+    if (!bot) return;
     try {
-      const r = await fetch(`/api/brain/${encodeURIComponent(dock)}/replay`, {
+      const r = await fetch(`/api/brain/${encodeURIComponent(bot)}/replay`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId: turn.sessionId, turnId: turn.id }),
@@ -726,12 +726,12 @@ function TurnRow({ turn, open, onToggle, feedback, dock }: { turn: TurnVM; open:
         {feedback?.map((f) => (
           <span key={f.id} className="pill acc sm" title={`feedback (${f.source}): ${f.reason ?? ''}`}>💬 {f.reason ?? 'feedback'}</span>
         ))}
-        {dock && turn.ended && turn.trigger?.kind !== 'replay' && (
+        {bot && turn.ended && turn.trigger?.kind !== 'replay' && (
           <span
             role="button"
             tabIndex={0}
             className="pill sm obs-replay"
-            title="re-run this turn on the dock — recorded responses through the LIVE pipeline, no LLM calls (speaks + moves for real)"
+            title="re-run this turn on the bot — recorded responses through the LIVE pipeline, no LLM calls (speaks + moves for real)"
             onClick={(e) => { void replay(e); }}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { void replay(e); } }}
           >
@@ -799,7 +799,7 @@ function TurnTimeline({ turn }: { turn: TurnVM }) {
               </div>
             )}
             {tc.name === 'visual_search' && (
-              <SearchShotStrip dock={turn.source ?? ''}
+              <SearchShotStrip bot={turn.source ?? ''}
                 from={tc.startedAt ?? turn.startedAt}
                 to={tc.endedAt ?? (tc.startedAt ?? turn.startedAt) + 60_000} />
             )}
@@ -1003,8 +1003,8 @@ function turnKey(sessionId: string, turnId: string): string { return `${sessionI
 
 /** trigger.kind — WHO/WHAT raised the turn. */
 const KIND_EXPLAIN: Record<string, string> = {
-  user: 'A person spoke (or typed) and the utterance was admitted as addressed to the dock.',
-  self: "The dock's OWN impulse — nobody spoke. An internal raiser (perception gate / idle mood / console poke) started this turn; the via names it.",
+  user: 'A person spoke (or typed) and the utterance was admitted as addressed to the bot.',
+  self: "The bot's OWN impulse — nobody spoke. An internal raiser (perception gate / idle mood / console poke) started this turn; the via names it.",
   task: 'A background task (separate OS process) reported back and raised this turn to speak its result.',
   replay: 'A re-run of a recorded turn through the LIVE pipeline — no LLM calls; via = source session:turn.',
 };
@@ -1014,18 +1014,18 @@ const VIA_EXPLAIN: Record<string, string> = {
   'tap-window': 'Admitted by a listening window opened DELIBERATELY by a screen tap. The most intentional path: tap → listen → your words ran.',
   'palm-window': 'Admitted by a listening window opened by the open-palm WAVE gesture (open-only: a palm never closes a window).',
   'face-window': 'Admitted by the low-priority window that opens when a face ARRIVES in view (wake-on-look). Yields to tap/followup windows.',
-  'followup-window': "Admitted by the AUTO re-listen window that opens after the dock's own reply — NOT a deliberate signal. Anything audible in the room (a TV, a video, other people) can land here, so the brain frames it possibly-overheard and may stay silent, which ends the chain.",
-  'busy-drain': 'Heard WHILE the dock was thinking/speaking → queued in the busy-queue → run as one combined turn when the reply settled. Possibly-overheard framing (you may not have been talking to it).',
+  'followup-window': "Admitted by the AUTO re-listen window that opens after the bot's own reply — NOT a deliberate signal. Anything audible in the room (a TV, a video, other people) can land here, so the brain frames it possibly-overheard and may stay silent, which ends the chain.",
+  'busy-drain': 'Heard WHILE the bot was thinking/speaking → queued in the busy-queue → run as one combined turn when the reply settled. Possibly-overheard framing (you may not have been talking to it).',
   'wake+command': 'The wake phrase + a command in ONE breath ("hey orbit, look right"): the name was stripped, the remainder ran as the turn.',
   'phone:turn-request': 'The PHONE originated this turn itself (debug console / adb SAY / typed input) — no station window decision was involved.',
-  'barge-yield': 'You talked OVER the dock and kept going: the barge hold ran its full 6s with no clean stop-word, so the dock YIELDED — aborted its own reply and opened a listening window for you (never plow over a sustained interruption).',
+  'barge-yield': 'You talked OVER the bot and kept going: the barge hold ran its full 6s with no clean stop-word, so the bot YIELDED — aborted its own reply and opened a listening window for you (never plow over a sustained interruption).',
   'voice-pause': 'You said "wait" / "hold on": the reply was aborted and a listening window opened (the spoken tap-interrupt). The busy queue is kept — you are mid-exchange.',
-  'wake-window': 'The wake phrase opened this listening window (the dock acknowledged, then your next words ran).',
+  'wake-window': 'The wake phrase opened this listening window (the bot acknowledged, then your next words ran).',
 };
 
 /** via PREFIXES for self/task raisers (via = "<prefix>:<detail>"). */
 const VIA_PREFIX_EXPLAIN: Record<string, string> = {
-  gate: 'Raised by the perception gate-watcher: an auto self-thought reacting to what the dock is perceiving (arrival, a change, idle-loneliness…). Detail = the gate rule that fired.',
+  gate: 'Raised by the perception gate-watcher: an auto self-thought reacting to what the bot is perceiving (arrival, a change, idle-loneliness…). Detail = the gate rule that fired.',
   mood: 'Raised by the idle-moods conductor (a mood bit acted out). Detail = the mood/bit id.',
   console: 'Poked manually from the web console (Brain view). Detail = the poke kind.',
   greet: 'The greet-on-arrival raiser: a known face arrived while idle.',
@@ -1048,9 +1048,9 @@ const STOP_LABEL: Record<string, string> = {
   superseded: '⤼ superseded',
 };
 const STOP_EXPLAIN: Record<string, string> = {
-  'voice-stop': 'You spoke a DISMISSAL ("stop" / "shut up" / "never mind") over the reply: the audio was killed, every window closed, and the dock stood down to idle. Re-engage with a tap, palm, or the wake phrase.',
+  'voice-stop': 'You spoke a DISMISSAL ("stop" / "shut up" / "never mind") over the reply: the audio was killed, every window closed, and the bot stood down to idle. Re-engage with a tap, palm, or the wake phrase.',
   'voice-pause': 'You said "wait" / "hold on": the reply was aborted and a listening window opened so you could speak. Anything queued is kept — you are mid-exchange.',
-  'barge-yield': 'You talked over the dock and kept going: the barge hold ran its full 6s and the STT DID produce words, but none of them a clean stop. Rather than plow over a sustained interruption, the dock aborted its own reply and handed you the floor. (A wordless barge resumes instead — see brain/index.ts resolveBargeHold.)',
+  'barge-yield': 'You talked over the bot and kept going: the barge hold ran its full 6s and the STT DID produce words, but none of them a clean stop. Rather than plow over a sustained interruption, the bot aborted its own reply and handed you the floor. (A wordless barge resumes instead — see brain/index.ts resolveBargeHold.)',
   'tap-interrupt': 'A screen tap (or palm) during the reply: the audio was cut and a fresh listening window opened.',
   superseded: 'A new turn replaced this one while it was still speaking (e.g. a merge-supersede folding in something you said mid-thought).',
 };
@@ -1060,10 +1060,10 @@ const OPENER_EXPLAIN: Record<string, string> = {
   'tap-interrupt': 'a tap DURING a reply — interrupted it and opened a fresh window',
   'palm-address': 'the open-palm wave gesture',
   'palm-interrupt': 'a palm shown DURING a reply — interrupted it and opened a window',
-  'reply-followup': "the dock's own reply ending (auto re-listen so you can follow up hands-free)",
+  'reply-followup': "the bot's own reply ending (auto re-listen so you can follow up hands-free)",
   'speak-timeout': 'the lost-tts-end recovery: the phone never reported speech ended, the safety cap opened the followup window instead',
   'face-arrival': 'a face arriving in camera view',
-  'barge-yield': 'the barge hold timing out with no clean stop-word — the dock yielded the floor mid-reply',
+  'barge-yield': 'the barge hold timing out with no clean stop-word — the bot yielded the floor mid-reply',
   'voice-pause': 'a spoken "wait"/"hold on" aborting the reply',
   wake: 'the wake phrase',
 };
@@ -1112,7 +1112,7 @@ function ConvContext({ turn }: { turn: TurnVM }) {
     const from = turn.startedAt - 30_000;
     const to = (turn.endedAt ?? turn.startedAt) + 30_000;
     const q = new URLSearchParams({ from: String(from), to: String(to) });
-    if (turn.source) q.set('dock', turn.source);
+    if (turn.source) q.set('bot', turn.source);
     fetch(`/api/observability/conv-events?${q}`)
       .then((r) => r.json())
       .then((j: { events: ConvEvent[] }) => setEvents(j.events ?? []))
@@ -1126,7 +1126,7 @@ function ConvContext({ turn }: { turn: TurnVM }) {
       <summary className="muted sm">
         🧵 conversation context — {events.length} pipeline events ±30s around this turn
         {turn.source && (
-          <a style={{ marginLeft: 8 }} href={`#timeline?dock=${encodeURIComponent(turn.source)}&t=${turn.startedAt}`}
+          <a style={{ marginLeft: 8 }} href={`#timeline?bot=${encodeURIComponent(turn.source)}&t=${turn.startedAt}`}
             title="open the full cross-component timeline around this moment">full timeline →</a>
         )}
       </summary>

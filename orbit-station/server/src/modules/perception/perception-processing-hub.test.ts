@@ -49,7 +49,7 @@ function collectPerception(bus: Bus) {
 
 const hubWith = () => {
   const bus = new Bus();
-  // resolveDock: strip a trailing "-app" to a friendly name, else identity.
+  // resolveBot: strip a trailing "-app" to a friendly name, else identity.
   const hub = new PerceptionProcessingHub(bus, (id) => id.replace(/-app$/, ''));
   return { bus, hub };
 };
@@ -62,11 +62,11 @@ test('media: one track fans RTP to all matching processors', () => {
   hub.register(a.p); hub.register(b.p); hub.register(c.p);
 
   const t = fakeTrack();
-  hub.onTrack('dock-1', 'video', t.track);
+  hub.onTrack('bot-1', 'video', t.track);
   t.fireRtp({ seq: 1 }); t.fireRtp({ seq: 2 });
 
-  assert.deepEqual(a.log.started, ['dock-1']);
-  assert.deepEqual(b.log.started, ['dock-1']);
+  assert.deepEqual(a.log.started, ['bot-1']);
+  assert.deepEqual(b.log.started, ['bot-1']);
   assert.equal(a.log.rtp.length, 2);
   assert.equal(b.log.rtp.length, 2);
   assert.equal(c.log.rtp.length, 0, 'audio-only processor gets no video RTP');
@@ -80,25 +80,25 @@ test('lifecycle-only (mediaKinds:[]): started on first track of ANY kind, no RTP
   hub.register(m.p);
 
   const t = fakeTrack();
-  hub.onTrack('dock-1', 'video', t.track); // a video-only stream
+  hub.onTrack('bot-1', 'video', t.track); // a video-only stream
   t.fireRtp({ seq: 1 });
 
-  assert.deepEqual(m.log.started, ['dock-1'], 'started on the first track despite wanting no media');
+  assert.deepEqual(m.log.started, ['bot-1'], 'started on the first track despite wanting no media');
   assert.equal(m.log.rtp.length, 0, 'and receives NO RTP');
   // a second track of another kind on the same stream must not re-start it.
-  hub.onTrack('dock-1', 'audio', fakeTrack().track);
-  assert.deepEqual(m.log.started, ['dock-1'], 'onStreamStart is idempotent per stream');
+  hub.onTrack('bot-1', 'audio', fakeTrack().track);
+  assert.deepEqual(m.log.started, ['bot-1'], 'onStreamStart is idempotent per stream');
 });
 
 test('source filtering: a processor only sees its declared sources', () => {
   const { hub } = hubWith();
-  const only1 = stub({ id: 'only1', sources: ['dock-1'], mediaKinds: ['video'] });
+  const only1 = stub({ id: 'only1', sources: ['bot-1'], mediaKinds: ['video'] });
   hub.register(only1.p);
 
-  hub.onTrack('dock-1', 'video', fakeTrack().track);
-  hub.onTrack('dock-2', 'video', fakeTrack().track);
+  hub.onTrack('bot-1', 'video', fakeTrack().track);
+  hub.onTrack('bot-2', 'video', fakeTrack().track);
 
-  assert.deepEqual(only1.log.started, ['dock-1'], 'dock-2 filtered out');
+  assert.deepEqual(only1.log.started, ['bot-1'], 'bot-2 filtered out');
 });
 
 test('WS facts: client topic → channel items, filtered by channel + source', () => {
@@ -106,16 +106,16 @@ test('WS facts: client topic → channel items, filtered by channel + source', (
   const batteryProc = stub({ id: 'bat', sources: '*', channels: ['client.battery'] });
   hub.register(batteryProc.p);
 
-  // dock publishes a battery fact (source = its peer id)
-  bus.publish({ topic: 'client', kind: 'battery', payload: { pct: 42 }, source: 'dock-1-app' });
+  // bot publishes a battery fact (source = its peer id)
+  bus.publish({ topic: 'client', kind: 'battery', payload: { pct: 42 }, source: 'bot-1-app' });
   // and an unrelated client fact it doesn't want
-  bus.publish({ topic: 'client', kind: 'vad', payload: { speaking: true }, source: 'dock-1-app' });
+  bus.publish({ topic: 'client', kind: 'vad', payload: { speaking: true }, source: 'bot-1-app' });
 
   assert.equal(batteryProc.log.facts.length, 1);
   const f = batteryProc.log.facts[0]!;
   assert.equal(f.channel, 'client.battery');
-  assert.equal(f.source, 'dock-1-app');
-  assert.equal(f.dockId, 'dock-1', 'resolveDock applied');
+  assert.equal(f.source, 'bot-1-app');
+  assert.equal(f.botId, 'bot-1', 'resolveBot applied');
   assert.deepEqual(f.payload, { pct: 42 });
 });
 
@@ -124,20 +124,20 @@ test('emit: a result is published on the perception topic, directed + broadcast'
   const results = collectPerception(bus);
   const p = stub({ id: 'p', mediaKinds: ['video'] });
   hub.register(p.p);
-  hub.onTrack('dock-1-app', 'video', fakeTrack().track);
+  hub.onTrack('bot-1-app', 'video', fakeTrack().track);
 
   p.getCtx()!.emit({ kind: 'presence', payload: { present: true }, source: 'p', confidence: 1 });
 
-  // one directed (to the dock) + one undirected (console/state)
+  // one directed (to the bot) + one undirected (console/state)
   assert.equal(results.length, 2);
   const directed = results.find((r) => r.to != null);
   const broadcast = results.find((r) => r.to == null);
-  assert.ok(directed && directed.to === 'dock-1', 'directed to dockId');
+  assert.ok(directed && directed.to === 'bot-1', 'directed to botId');
   assert.ok(broadcast, 'undirected copy present');
   const payload = directed!.payload as any;
   assert.equal(payload.kind, 'presence');
-  assert.equal(payload.dockId, 'dock-1');
-  assert.equal(payload.streamId, 'dock-1-app');
+  assert.equal(payload.botId, 'bot-1');
+  assert.equal(payload.streamId, 'bot-1-app');
   assert.ok(typeof payload.ts === 'number');
 });
 
@@ -146,7 +146,7 @@ test('chaining: ctx.publish delivers a fact to OTHER processors on the same chan
   const producer = stub({ id: 'prod', mediaKinds: ['video'] });
   const consumer = stub({ id: 'cons', channels: ['face.box'] });
   hub.register(producer.p); hub.register(consumer.p);
-  hub.onTrack('dock-1', 'video', fakeTrack().track); // starts producer; consumer is fact-only
+  hub.onTrack('bot-1', 'video', fakeTrack().track); // starts producer; consumer is fact-only
 
   producer.getCtx()!.publish('face.box', { x: 1, y: 2 });
 
@@ -159,23 +159,23 @@ test('teardown: onProducerGone ends matching processors', () => {
   const { hub } = hubWith();
   const p = stub({ id: 'p', mediaKinds: ['video'] });
   hub.register(p.p);
-  hub.onTrack('dock-1', 'video', fakeTrack().track);
-  hub.onProducerGone('dock-1');
-  assert.deepEqual(p.log.ended, ['dock-1']);
+  hub.onTrack('bot-1', 'video', fakeTrack().track);
+  hub.onProducerGone('bot-1');
+  assert.deepEqual(p.log.ended, ['bot-1']);
 });
 
 test('runtime register: a processor added AFTER a stream is active starts on it', () => {
   const { hub } = hubWith();
-  hub.onTrack('dock-1', 'video', fakeTrack().track); // stream active first
+  hub.onTrack('bot-1', 'video', fakeTrack().track); // stream active first
   const late = stub({ id: 'late', mediaKinds: ['video'] });
   hub.register(late.p);
-  assert.deepEqual(late.log.started, ['dock-1'], 'late processor catches the active stream');
+  assert.deepEqual(late.log.started, ['bot-1'], 'late processor catches the active stream');
 });
 
 test('runtime register: a late processor also RECEIVES RTP from the live track', () => {
   const { hub } = hubWith();
   const t = fakeTrack();
-  hub.onTrack('dock-1', 'video', t.track); // stream live BEFORE the processor exists
+  hub.onTrack('bot-1', 'video', t.track); // stream live BEFORE the processor exists
   const late = stub({ id: 'late', mediaKinds: ['video'] });
   hub.register(late.p);
   t.fireRtp({ seq: 1 });
@@ -188,9 +188,9 @@ test('unregister: removing a processor ends its streams and stops delivery', () 
   const p = stub({ id: 'p', mediaKinds: ['video'] });
   const remove = hub.register(p.p);
   const t = fakeTrack();
-  hub.onTrack('dock-1', 'video', t.track);
+  hub.onTrack('bot-1', 'video', t.track);
   remove();
-  assert.deepEqual(p.log.ended, ['dock-1'], 'unregister ends active streams');
+  assert.deepEqual(p.log.ended, ['bot-1'], 'unregister ends active streams');
   t.fireRtp({ seq: 9 });
   assert.equal(p.log.rtp.length, 0, 'no RTP after unregister');
 });
@@ -205,6 +205,6 @@ test('a throwing processor does not break the hub', () => {
   const good = stub({ id: 'good', mediaKinds: ['video'] });
   hub.register(bad); hub.register(good.p);
   // should not throw
-  hub.onTrack('dock-1', 'video', fakeTrack().track);
-  assert.deepEqual(good.log.started, ['dock-1'], 'good processor still ran');
+  hub.onTrack('bot-1', 'video', fakeTrack().track);
+  assert.deepEqual(good.log.started, ['bot-1'], 'good processor still ran');
 });

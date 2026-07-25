@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './station';
 import { useStationEvents } from './useStation';
 
-/** A live device that has dialed in but isn't bound to any dock yet
- *  (docs/modules/runtime-dock-binding.md). */
+/** A live device that has dialed in but isn't bound to any bot yet
+ *  (docs/modules/runtime-bot-binding.md). */
 export interface UnclaimedDevice {
   id: string;
   kind?: string;
@@ -16,15 +16,15 @@ export interface UnclaimedDevice {
 }
 
 /**
- * Live list of UNCLAIMED devices — connected peers with no dock binding,
- * waiting to be claimed onto a dock. Polls /api/docks/unclaimed and refreshes
+ * Live list of UNCLAIMED devices — connected peers with no bot binding,
+ * waiting to be claimed onto a bot. Polls /api/bots/unclaimed and refreshes
  * on any `station`-topic event (a device joining/leaving or getting claimed).
  */
 export function useUnclaimed(pollMs = 4000): { devices: UnclaimedDevice[]; refresh: () => void } {
   const [devices, setDevices] = useState<UnclaimedDevice[]>([]);
 
   const refresh = useCallback(() => {
-    api.get<UnclaimedDevice[]>('/docks/unclaimed').then(setDevices).catch(() => {});
+    api.get<UnclaimedDevice[]>('/bots/unclaimed').then(setDevices).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -38,12 +38,12 @@ export function useUnclaimed(pollMs = 4000): { devices: UnclaimedDevice[]; refre
   return { devices, refresh };
 }
 
-/** Bind a device to a dock (claim it). */
-export function claimDevice(deviceId: string, dock: string): Promise<unknown> {
-  return api.post('/docks/bind', { deviceId, dock });
+/** Bind a device to a bot (claim it). */
+export function claimDevice(deviceId: string, bot: string): Promise<unknown> {
+  return api.post('/bots/bind', { deviceId, bot });
 }
 
 /** Forget a device's binding — it re-parks UNCLAIMED on its next hello. */
 export function unbindDevice(deviceId: string): Promise<unknown> {
-  return api.del(`/docks/bind/${encodeURIComponent(deviceId)}`);
+  return api.del(`/bots/bind/${encodeURIComponent(deviceId)}`);
 }

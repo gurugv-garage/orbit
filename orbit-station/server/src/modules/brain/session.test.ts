@@ -1,11 +1,11 @@
 /**
- * DockBrainSession against a scripted StreamFn — the ported DockAgent
+ * BotBrainSession against a scripted StreamFn — the ported BotAgent
  * semantics under test: streaming speak frames, trailing-clause flush rules,
  * cancel → sanitized history, timeout ceiling, supersede, session lifecycle.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dockConditions } from '../../core/conditions.js';
+import { botConditions } from '../../core/conditions.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,17 +16,17 @@ import {
 } from '@earendil-works/pi-ai';
 import { Bus, type BusMessage } from '../../core/bus.js';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
-import { Directory } from '../docks/directory.js';
+import { Directory } from '../bots/directory.js';
 import { MotionExecutor } from '../bodylink/motion.js';
 import { RpcBroker } from './rpc.js';
 import { SessionStore } from './store.js';
-import { DockBrainSession, type SessionDeps } from './session.js';
+import { BotBrainSession, type SessionDeps } from './session.js';
 
-const DOCK = 'test-bot';
+const BOT = 'test-bot';
 
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-hw-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-hw-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -71,7 +71,7 @@ function makeSession(scripts: Script[], opts: { config?: Record<string, unknown>
       return stream;
     }) as never,
   };
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
   return { session, frames, obs, motion, store, bus, ctxs };
 }
 
@@ -97,7 +97,7 @@ test('streams sentences as speak frames + flushes trailing clause on normal comp
   assert.deepEqual(spoken, ['Hello there.', 'And more']); // trailing clause flushed
   assert.deepEqual(statusOf(frames).at(-1), 'done');
   // every station→phone frame is DIRECTED at the voice component
-  for (const f of frames) assert.deepEqual(f.toAddr, { dock: DOCK, component: 'phone' });
+  for (const f of frames) assert.deepEqual(f.toAddr, { bot: BOT, component: 'phone' });
 });
 
 test('timeout: aborts, no trailing flush, failed status with code', async () => {
@@ -265,11 +265,11 @@ test('session lifecycle: persists across instances, idle close opens fresh with 
   await session.handleTurnRequest({ turnId: 't1', trigger: { kind: 'user', text: 'remember the cake' } });
   const sid1 = session.sessionId!;
   assert.ok(sid1);
-  assert.equal(store.sessions(DOCK)[0]!.turns, 1);
+  assert.equal(store.sessions(BOT)[0]!.turns, 1);
 
   // idle boundary crossed (> SESSION_IDLE_MIN=30) → close with summary; next turn opens fresh
   session.maybeIdleClose(Date.now() + 31 * 60_000);
-  const closed = store.sessions(DOCK).find((s2) => s2.sessionId === sid1)!;
+  const closed = store.sessions(BOT).find((s2) => s2.sessionId === sid1)!;
   assert.ok(closed.closedAt != null);
   assert.match(closed.summary ?? '', /cake/);
 
@@ -300,7 +300,7 @@ test('compaction: close upgrades the digest via one LLM call; the next session i
   session.endSession('test');
   // close is instant (tail digest); the LLM note lands asynchronously
   await new Promise((r) => setTimeout(r, 50));
-  const closed = store.sessions(DOCK).find((m) => m.sessionId === sid1)!;
+  const closed = store.sessions(BOT).find((m) => m.sessionId === sid1)!;
   assert.equal(closed.summary, "Guru introduced himself; a cake is planned for Sia's birthday.");
 
   // a FRESH session's system prompt carries the note as memory
@@ -310,9 +310,9 @@ test('compaction: close upgrades the digest via one LLM call; the next session i
   assert.ok(sys.includes("a cake is planned for Sia's birthday"), `memory missing from prompt: ${sys.slice(-300)}`);
 });
 
-test('brainGrants: a granted dock gets a move_<target> tool that drives the OTHER dock; ungranted has none', async () => {
+test('brainGrants: a granted bot gets a move_<target> tool that drives the OTHER bot; ungranted has none', async () => {
   const roverBody: RosterEntry = {
-    role: 'device', id: 'rover-hw-1', dock: 'rover', component: 'body',
+    role: 'device', id: 'rover-hw-1', bot: 'rover', component: 'body',
     kind: 'rover-fw', caps: ['servo'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['bodylink'],
   };
@@ -335,7 +335,7 @@ test('brainGrants: a granted dock gets a move_<target> tool that drives the OTHE
 
   const { session, frames, bus, ctxs } = makeSession([callMoveRover, wrapUp], {
     peers: [roverBody],
-    config: { brainGrants: { [DOCK]: { rover: ['servo'] } } },
+    config: { brainGrants: { [BOT]: { rover: ['servo'] } } },
   });
   const bodyCmds: BusMessage[] = [];
   bus.on('bodylink', (m) => { if (m.kind === 'command') bodyCmds.push(m); });
@@ -344,19 +344,19 @@ test('brainGrants: a granted dock gets a move_<target> tool that drives the OTHE
   assert.equal(statusOf(frames).at(-1), 'done');
   // the command went to the ROVER's body, not ours
   assert.ok(bodyCmds.length >= 1, 'no body command published');
-  assert.deepEqual(bodyCmds[0]!.toAddr, { dock: 'rover', component: 'body' });
+  assert.deepEqual(bodyCmds[0]!.toAddr, { bot: 'rover', component: 'body' });
   // and the granted tool was actually offered to the model
   const tools = (ctxs.at(-1) as { tools?: Array<{ name: string }> }).tools ?? [];
   assert.ok(tools.some((t) => t.name === 'move_rover'), 'move_rover not offered');
 
-  // ungranted dock: no cross-dock tool exposed
+  // ungranted bot: no cross-bot tool exposed
   const plain = makeSession([wrapUp], { peers: [roverBody] });
   await plain.session.handleTurnRequest({ turnId: 't1', trigger: { kind: 'user', text: 'hi' } });
   const plainTools = (plain.ctxs.at(-1) as { tools?: Array<{ name: string }> }).tools ?? [];
   assert.ok(!plainTools.some((t) => t.name === 'move_rover'), 'tool leaked without a grant');
 });
 
-test('obs events carry dock as source and the Turn/Step vocabulary', async () => {
+test('obs events carry bot as source and the Turn/Step vocabulary', async () => {
   const script: Script = (s) => {
     const done = assistant('Hi. ');
     s.push({ type: 'start', partial: assistant('') });
@@ -370,7 +370,7 @@ test('obs events carry dock as source and the Turn/Step vocabulary', async () =>
   for (const expected of ['TurnStart', 'StepStart', 'MessageUpdate', 'StepEnd', 'TurnEnd']) {
     assert.ok(kinds.includes(expected), `missing ${expected} in ${kinds.join(',')}`);
   }
-  for (const o of obs) assert.equal(o.source, DOCK); // multi-tenant: dock, not 'station'
+  for (const o of obs) assert.equal(o.source, BOT); // multi-tenant: bot, not 'station'
 
   // Regression: each TurnStart must carry ITS OWN trigger text. pi emits
   // agent_start before appending the prompt's user message, so deriving the
@@ -446,7 +446,7 @@ test('google quota on BOTH free AND paid → turn fails + reports llm_exhausted 
   const prevFree = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = 'free';
   process.env.GEMINI_API_KEY_PAID_ACC = 'paid';
-  dockConditions.clear(DOCK, 'llm_exhausted'); // clean slate
+  botConditions.clear(BOT, 'llm_exhausted'); // clean slate
   try {
     // BOTH calls 429: free key fails → fall back → paid key ALSO 429s.
     const fail = (s: AssistantMessageEventStream) => {
@@ -463,11 +463,11 @@ test('google quota on BOTH free AND paid → turn fails + reports llm_exhausted 
     const last = frames.filter((f) => f.kind === 'turn-status').at(-1)!.payload as { state: string };
     assert.equal(last.state, 'failed', 'both keys exhausted → the turn fails');
     // the user-facing ambient condition is set, so the NEXT interaction speaks it.
-    const cond = dockConditions.current(DOCK);
+    const cond = botConditions.current(BOT);
     assert.equal(cond?.code, 'llm_exhausted', 'llm_exhausted condition reported for the next tap');
     assert.ok((cond?.message ?? '').length > 0, 'the condition carries a spoken message');
   } finally {
-    dockConditions.clear(DOCK, 'llm_exhausted');
+    botConditions.clear(BOT, 'llm_exhausted');
     if (prevPaid === undefined) delete process.env.GEMINI_API_KEY_PAID_ACC; else process.env.GEMINI_API_KEY_PAID_ACC = prevPaid;
     if (prevFree === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = prevFree;
   }
@@ -478,7 +478,7 @@ test('a non-quota error after fallback does NOT set llm_exhausted (and clears a 
   const prevFree = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = 'free';
   process.env.GEMINI_API_KEY_PAID_ACC = 'paid';
-  dockConditions.report(DOCK, 'llm_exhausted', 'stale from a previous run'); // pre-seed
+  botConditions.report(BOT, 'llm_exhausted', 'stale from a previous run'); // pre-seed
   try {
     // free 429 → fall back → paid hits a DIFFERENT, non-quota error.
     const quota = (s: AssistantMessageEventStream) => {
@@ -498,9 +498,9 @@ test('a non-quota error after fallback does NOT set llm_exhausted (and clears a 
     });
     await session.handleTurnRequest({ turnId: 't1', trigger: { kind: 'user', text: 'hi' } });
     // a non-quota failure is not "usage limit" → the stale condition is cleared.
-    assert.equal(dockConditions.current(DOCK), undefined, 'non-quota error clears llm_exhausted');
+    assert.equal(botConditions.current(BOT), undefined, 'non-quota error clears llm_exhausted');
   } finally {
-    dockConditions.clear(DOCK, 'llm_exhausted');
+    botConditions.clear(BOT, 'llm_exhausted');
     if (prevPaid === undefined) delete process.env.GEMINI_API_KEY_PAID_ACC; else process.env.GEMINI_API_KEY_PAID_ACC = prevPaid;
     if (prevFree === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = prevFree;
   }
@@ -566,9 +566,9 @@ test('multi-step turn (tool call): each step speaks cleanly — no dropped openi
     s.end(m);
   };
   const step2 = (s: AssistantMessageEventStream) => {
-    const m = assistant("I'll need your permission on the dock! ");
+    const m = assistant("I'll need your permission on the bot! ");
     s.push({ type: 'start', partial: assistant('') });
-    s.push({ type: 'text_delta', contentIndex: 0, delta: "I'll need your permission on the dock! ", partial: m });
+    s.push({ type: 'text_delta', contentIndex: 0, delta: "I'll need your permission on the bot! ", partial: m });
     s.push({ type: 'done', reason: 'stop', message: m });
     s.end(m);
   };
@@ -610,21 +610,21 @@ test('resume: can switch between old sessions repeatedly (regression: 2nd resume
   }
   assert.equal(new Set(ids).size, 3, 'three distinct sessions created');
   // all closed now
-  assert.equal(store.sessions(DOCK).filter((s) => s.closedAt == null).length, 0);
+  assert.equal(store.sessions(BOT).filter((s) => s.closedAt == null).length, 0);
 
   // resume each in turn — the BUG was the 2nd resume returning false (404)
   // because the 1st left a session open on disk with no in-memory pointer.
   assert.equal(session.resume(ids[0]!), true, 'resume #1');
   assert.equal(session.sessionId, ids[0]);
-  assert.equal(store.sessions(DOCK).filter((s) => s.closedAt == null).length, 1, 'exactly one open after resume #1');
+  assert.equal(store.sessions(BOT).filter((s) => s.closedAt == null).length, 1, 'exactly one open after resume #1');
 
   assert.equal(session.resume(ids[1]!), true, 'resume #2 (was 404)');
   assert.equal(session.sessionId, ids[1]);
-  assert.equal(store.sessions(DOCK).filter((s) => s.closedAt == null).length, 1, 'still exactly one open after resume #2');
+  assert.equal(store.sessions(BOT).filter((s) => s.closedAt == null).length, 1, 'still exactly one open after resume #2');
 
   assert.equal(session.resume(ids[2]!), true, 'resume #3');
   assert.equal(session.sessionId, ids[2]);
-  assert.equal(store.sessions(DOCK).filter((s) => s.closedAt == null).length, 1, 'exactly one open after resume #3');
+  assert.equal(store.sessions(BOT).filter((s) => s.closedAt == null).length, 1, 'exactly one open after resume #3');
 
   // re-resuming the already-live one is a clean no-op true
   assert.equal(session.resume(ids[2]!), true);
@@ -643,7 +643,7 @@ test('quiet mode: setQuiet drives isQuiet + emits a directed quiet frame; null c
   assert.deepEqual(session.quietState(), { quiet: true, until: 0 }); // until=0 → no countdown
   assert.deepEqual(quietFrames().at(-1), { quiet: true, until: 0 });
   // the quiet frame is DIRECTED at the voice component like every station→phone frame
-  assert.deepEqual(frames.filter((f) => f.kind === 'quiet').at(-1)!.toAddr, { dock: DOCK, component: 'phone' });
+  assert.deepEqual(frames.filter((f) => f.kind === 'quiet').at(-1)!.toAddr, { bot: BOT, component: 'phone' });
 
   // manual off always clears
   session.setQuiet(null);
@@ -670,7 +670,7 @@ test('quiet mode: a TIMED lock auto-unlocks once its deadline passes (+ emits th
   assert.equal(frames.filter((f) => f.kind === 'quiet').length, after.length);
 });
 
-test('quiet mode: a quiet dock speaks nothing — the wake ack (speakCanned) is silenced', () => {
+test('quiet mode: a quiet bot speaks nothing — the wake ack (speakCanned) is silenced', () => {
   const { session, frames } = makeSession([]);
   session.setQuiet(Infinity);
   session.speakCanned('did you call me?');
@@ -734,11 +734,11 @@ test('quiet mode: resendConversation re-pushes the quiet state (a phone joining 
 
 test('store.delete: removes a closed session, refuses the open one', () => {
   const { store } = makeSession([]);
-  const m = store.open('del-dock');
-  store.turnEnded('del-dock', m.sessionId, []);
-  assert.equal(store.delete('del-dock', m.sessionId), 'open'); // can't delete a live session
-  store.close('del-dock', m.sessionId, 'bye');
-  assert.equal(store.delete('del-dock', m.sessionId), 'deleted');
-  assert.equal(store.sessions('del-dock').length, 0);
-  assert.equal(store.delete('del-dock', 'sess-nope'), 'gone');
+  const m = store.open('del-bot');
+  store.turnEnded('del-bot', m.sessionId, []);
+  assert.equal(store.delete('del-bot', m.sessionId), 'open'); // can't delete a live session
+  store.close('del-bot', m.sessionId, 'bye');
+  assert.equal(store.delete('del-bot', m.sessionId), 'deleted');
+  assert.equal(store.sessions('del-bot').length, 0);
+  assert.equal(store.delete('del-bot', 'sess-nope'), 'gone');
 });

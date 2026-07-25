@@ -2,7 +2,7 @@
  * Voice-ID service — the standing voice-fingerprint stage (observe-only trial).
  *
  * speech-watch hands every final utterance's embedding here; we (a) keep a small
- * per-dock ring of recent embeddings so the Studio can enroll by NAMING recent
+ * per-bot ring of recent embeddings so the Studio can enroll by NAMING recent
  * utterances (no separate enrollment audio path — same channel as matching, which
  * the trial showed is the #1 accuracy lever), and (b) match against the enrolled
  * gallery to produce the `voice: {name, score}` label on the speech snapshot.
@@ -61,11 +61,11 @@ export class VoiceIdService {
    * The best candidate's name is ALWAYS returned (with `match` saying whether it
    * cleared the bar) so the console can show near-misses and calibrate thresholds.
    */
-  handleUtterance(dockId: string, embedding: number[], text: string, startedAtMs: number, durS: number): VoiceLabel {
-    const ring = this.#recent.get(dockId) ?? [];
+  handleUtterance(botId: string, embedding: number[], text: string, startedAtMs: number, durS: number): VoiceLabel {
+    const ring = this.#recent.get(botId) ?? [];
     ring.push({ id: startedAtMs, text, durS, embedding });
     if (ring.length > RING_CAP) ring.shift();
-    this.#recent.set(dockId, ring);
+    this.#recent.set(botId, ring);
 
     const best = this.gallery.match(embedding);
     if (!best) return { name: 'unknown' };
@@ -79,8 +79,8 @@ export class VoiceIdService {
   }
 
   /** Recent utterances for the enroll UI (embedding omitted — big and irrelevant to the console). */
-  recent(dockId: string): Omit<RecentUtterance, 'embedding'>[] {
-    return (this.#recent.get(dockId) ?? []).map(({ id, text, durS }) => ({ id, text, durS })).reverse();
+  recent(botId: string): Omit<RecentUtterance, 'embedding'>[] {
+    return (this.#recent.get(botId) ?? []).map(({ id, text, durS }) => ({ id, text, durS })).reverse();
   }
 
   /** Enroll selected recent utterances (by id) under `name`. Each becomes one
@@ -88,22 +88,22 @@ export class VoiceIdService {
    *  from the bounded utterance-audio dump into permanent storage and lives until
    *  the sample is deleted). Near-identical re-enrollments are DEDUPED by the
    *  gallery. Returns { enrolled, duplicates }. */
-  enrollFromRecent(dockId: string, name: string, ids: number[]): { enrolled: number; duplicates: number } {
-    const ring = this.#recent.get(dockId) ?? [];
+  enrollFromRecent(botId: string, name: string, ids: number[]): { enrolled: number; duplicates: number } {
+    const ring = this.#recent.get(botId) ?? [];
     let enrolled = 0, duplicates = 0;
     for (const id of ids) {
       const u = ring.find((r) => r.id === id);
       if (!u) continue;
       // Copy the clip FIRST: the gallery record must never reference a file that
       // failed to land (a dangling clip renders a dead ▶ forever). Filename carries
-      // the dock — startedAtMs is only unique per dock.
-      const src = utteranceWavPath(dockId, id);
+      // the bot — startedAtMs is only unique per bot.
+      const src = utteranceWavPath(botId, id);
       const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'voice';
       let clip: string | undefined;
       if (existsSync(src)) {
         try {
           mkdirSync(this.clipsDir, { recursive: true });
-          clip = `${slug}-${dockId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${id}.wav`;
+          clip = `${slug}-${botId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${id}.wav`;
           copyFileSync(src, join(this.clipsDir, clip));
         } catch { clip = undefined; /* clip is provenance, not correctness */ }
       }

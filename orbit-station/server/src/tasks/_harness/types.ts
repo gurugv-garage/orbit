@@ -23,9 +23,9 @@ export interface TaskManifest {
   params?: TaskParam[];
   /** The LLM this task's own reasoning (this.ask / this.agent / vision sugar) runs
    *  on, as a "provider/model" spec (e.g. "google/gemini-2.5-flash-lite"). Baked in
-   *  at authoring time: the author picks from the dock's allowed task models trading
+   *  at authoring time: the author picks from the bot's allowed task models trading
    *  SPEED (a tight camera-watch loop wants a fast/cheap model) against ACCURACY (a
-   *  careful judgement wants a stronger one). Omitted = the dock's default brain
+   *  careful judgement wants a stronger one). Omitted = the bot's default brain
    *  model. The user changes it like any other task edit (just ask the brain). */
   model?: string;
   /** BACKGROUND task: runs regardless of whether the phone (face) is present and is NOT killed

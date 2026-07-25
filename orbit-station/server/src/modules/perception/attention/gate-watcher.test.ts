@@ -8,12 +8,12 @@ import assert from 'node:assert/strict';
 import { makeSnapshot, type SnapshotRecord, type SnapshotSource } from '../snapshots.js';
 import { deriveSignals, namesIn } from './gate-watcher.js';
 
-const DOCK = 'desk-1';
+const BOT = 'desk-1';
 const t = new Date(1_000_000);
 
 function rec(kind: SnapshotSource['kind'], text: string, payload: Record<string, unknown> = {}): SnapshotRecord {
   return makeSnapshot({
-    dockId: DOCK, source: { id: 'cam-0', kind, device: 'd', host: 'h' },
+    botId: BOT, source: { id: 'cam-0', kind, device: 'd', host: 'h' },
     model: { name: 'm', endpoint: 'e' }, from: t, to: t, payload: { text, ...payload },
   });
 }

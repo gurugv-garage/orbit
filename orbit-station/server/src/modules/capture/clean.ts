@@ -60,7 +60,7 @@ export interface CleanRun {
  *  segment times, cleaned text (+ confidence in 'scored' mode; dropped/empty in 'drop'). */
 export async function cleanRun(opts: {
   sourceLabel: string;
-  segments: Array<{ from: string; to: string; text: string; dockId?: string; streamId?: string }>;
+  segments: Array<{ from: string; to: string; text: string; botId?: string; streamId?: string }>;
   mode: CleanMode;
   model?: string;
 }): Promise<CleanRun> {
@@ -88,7 +88,7 @@ export async function cleanRun(opts: {
     });
     const data = await r.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>; usageMetadata?: GeminiUsage };
     if (!r.ok) { out.error = `gemini ${r.status}: ${JSON.stringify(data).slice(0, 200)}`; return out; }
-    reportGeminiCost(opts.segments[0]?.dockId ?? 'station', model, 'capture-clean', data.usageMetadata, Date.now());
+    reportGeminiCost(opts.segments[0]?.botId ?? 'station', model, 'capture-clean', data.usageMetadata, Date.now());
     const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
     const parsed = JSON.parse(txt) as { segments?: Array<{ id: number; text: string; confidence?: number }> };
     const byId = new Map((parsed.segments ?? []).map((s) => [s.id, s]));
@@ -103,7 +103,7 @@ export async function cleanRun(opts: {
       out.snapshots.push({
         ts: s.from,
         source: { id: first?.streamId ?? 'clean', kind: 'speech', device: 'llm-clean', host: 'station' },
-        dockId: first?.dockId ?? 'unknown',
+        botId: first?.botId ?? 'unknown',
         model: { name: model, endpoint: 'gemini' },
         interval: { from: s.from, to: s.to, durationMs: new Date(s.to).getTime() - new Date(s.from).getTime() },
         payload: {

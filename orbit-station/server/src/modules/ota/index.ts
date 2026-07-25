@@ -3,8 +3,8 @@
  * See docs/ota.md §2 + §7. Mirrors the `config` module's shape.
  *
  * Two devices self-update by pulling from here:
- *   - the dock app (Android, PackageInstaller silent install)
- *   - the dock body (ESP32, esp_https_ota + rollback)
+ *   - the bot app (Android, PackageInstaller silent install)
+ *   - the bot body (ESP32, esp_https_ota + rollback)
  *
  * The small "an update exists at URL, sha256 Y" signal rides the `ota` bus
  * topic (directed to the relevant peer); the multi-MB bytes download over plain
@@ -120,7 +120,7 @@ export function otaModule(getHub: () => WebSocketGateway): StationModule {
     const meta = store.meta(target);
     const peers = peersFor(target).map((p) => ({
       id: p.id,
-      dock: p.dock,
+      bot: p.bot,
       label: p.label,
       build: p.build,
       online: true,
@@ -207,7 +207,7 @@ export function otaModule(getHub: () => WebSocketGateway): StationModule {
         }
         // MANUAL CHECK: a device tapped its build number → re-offer if it's behind.
         // Same gate as the peer-join re-announce, but directed only at the requester
-        // (msg.source) so an idle dock can poke the station without waiting for the
+        // (msg.source) so an idle bot can poke the station without waiting for the
         // next heartbeat. No-op if it's already up to date (announce skips it).
         if (msg.kind === 'check') {
           const target = (msg.payload as { target?: string })?.target;
@@ -226,7 +226,7 @@ export function otaModule(getHub: () => WebSocketGateway): StationModule {
           artifact: store.meta(target),
           build: build[target],
           peers: peersFor(target).map((p) => ({
-            id: p.id, dock: p.dock, label: p.label, build: p.build,
+            id: p.id, bot: p.bot, label: p.label, build: p.build,
           })),
         }));
         json(res, 200, { targets: out, urls: Object.fromEntries(TARGETS.map((t) => [t, artifactUrl(t)])) });

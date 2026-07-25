@@ -3,11 +3,11 @@
  *
  * One `perception` bus topic carries ALL results, discriminated by `kind`. Adding
  * a new processor adds a `kind`, never a new topic. The result is directed to its
- * dock (the bus honors `to:`) so the dock's agent re-grounds on it, and the
- * per-dock world-state ([state.ts]) re-broadcasts an aggregate for the console.
+ * bot (the bus honors `to:`) so the bot's agent re-grounds on it, and the
+ * per-bot world-state ([state.ts]) re-broadcasts an aggregate for the console.
  *
  * `source` identifies the producing processor (provenance / debugging);
- * `dockId`+`streamId` identify who the result is ABOUT (routing + grouping).
+ * `botId`+`streamId` identify who the result is ABOUT (routing + grouping).
  */
 
 /** Known result kinds. Open-ended (string) so processors can add their own. */
@@ -26,8 +26,8 @@ export type PerceptionResultKind =
 export interface PerceptionResult {
   /** discriminator — what this result asserts. */
   kind: PerceptionResultKind;
-  /** the dock this result is about (routing target + console grouping). */
-  dockId: string;
+  /** the bot this result is about (routing target + console grouping). */
+  botId: string;
   /** the producer peer id this result is about (provenance). */
   streamId: string;
   /** station receive/emit time (ms epoch). */

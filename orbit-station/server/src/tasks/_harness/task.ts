@@ -14,7 +14,7 @@
  * Everything that crosses back to the parent agent is a base-class primitive — a
  * message on the `tasks` WS topic, scoped to this task's session:
  *   - this.status(text)          set what get_task_status returns
- *   - this.notifyAgent(text,img) push an update to the dock's agent/user
+ *   - this.notifyAgent(text,img) push an update to the bot's agent/user
  *   - this.askAgentInput(prompt)  ask the agent/user and AWAIT their answer
  *   - this.finish(summary)/this.errored(why)  the terminal outcome
  *   - this.checkpoint()          persist this.state (reloaded on resume)
@@ -29,17 +29,17 @@
  * (this.move()). A task runs in the SAME ENVIRONMENT as the station (same machine,
  * same .env, same node_modules), so for anything else — running an LLM to reason
  * about a frame, importing a module, calling HTTP — it just does it ITSELF. For the
- * LLM, the base class exposes `this.agent` (a ready-to-use pi Agent: the dock's
+ * LLM, the base class exposes `this.agent` (a ready-to-use pi Agent: the bot's
  * model + the env key, already wired) and `this.ask(content)` (one-shot →
  * the text answer). Vision sugar `askVision`/`isTrueInImage` wrap that for the
- * common image case. Which station `op`s a dock exposes is advertised at authoring
+ * common image case. Which station `op`s a bot exposes is advertised at authoring
  * time.
  */
 import { WebSocket } from 'ws';
 import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core';
 import { durationMs } from './types.js';
 import { parseClock, msUntilNext } from './clock.js';
-import { DockMemory } from './memory.js';
+import { BotMemory } from './memory.js';
 
 /** Liveness: the station's hub pings every ~2s. If a task hears nothing at all for
  *  this long, it assumes the station died abruptly (SIGKILL/crash — no clean WS
@@ -50,7 +50,7 @@ const WATCHDOG_TICK_MS = 2_000;
 /** Identity the supervisor spawns the process with (env, no token — see CLAUDE.md). */
 export interface TaskIdentity {
   stationWsUrl: string;
-  dock: string;
+  bot: string;
   instanceId: string;
   /** the task definition name (for logging/labels). */
   name: string;
@@ -67,7 +67,7 @@ export function identityFromEnv(): TaskIdentity {
   };
   return {
     stationWsUrl: process.env.STATION_WS ?? 'ws://localhost:8099/ws',
-    dock: need('TASK_DOCK'),
+    bot: need('TASK_BOT'),
     instanceId: need('TASK_INSTANCE_ID'),
     name: need('TASK_NAME'),
     sessionId: need('TASK_SESSION_ID'),
@@ -85,8 +85,8 @@ export interface TaskInstanceInfo {
   name: string;
   /** this instance's id (stable across respawns/resume). */
   instanceId: string;
-  /** the dock it runs for. */
-  dock: string;
+  /** the bot it runs for. */
+  bot: string;
   /** the parent conversational session it belongs to. */
   sessionId: string;
   /** the run_task inputs this instance was started with. */
@@ -187,12 +187,12 @@ export abstract class Task {
       let opened = false;
       ws.on('open', () => {
         opened = true;
-        // identify as a task peer; (dock, component) is the address the station
+        // identify as a task peer; (bot, component) is the address the station
         // routes our directed frames to. component = task:<instanceId>.
         this.#send({
           t: 'hello', role: 'task', id: `task-${this.#ident.instanceId}`,
-          dock: this.#ident.dock, component: `task:${this.#ident.instanceId}`,
-          kind: 'dock-task', label: `${this.#ident.name} (${this.#ident.instanceId})`,
+          bot: this.#ident.bot, component: `task:${this.#ident.instanceId}`,
+          kind: 'bot-task', label: `${this.#ident.name} (${this.#ident.instanceId})`,
         });
         this.#send({ t: 'subscribe', topics: ['tasks'] });
         // announce ourselves on the tasks topic so the station binds us + sends init.
@@ -242,7 +242,7 @@ export abstract class Task {
         this.instance = {
           name: this.#ident.name,
           instanceId: this.#ident.instanceId,
-          dock: this.#ident.dock,
+          bot: this.#ident.bot,
           sessionId: this.#ident.sessionId,
           params: this.params,
           startedAt: Number(p.startedAt) || Date.now(),
@@ -281,7 +281,7 @@ export abstract class Task {
   protected status(text: string): void {
     this.#publish('status', { status: text });
   }
-  /** push an update up to the dock's agent/user (becomes an autonomous turn).
+  /** push an update up to the bot's agent/user (becomes an autonomous turn).
    *  Fire-and-forget — it resolves as soon as the frame is queued on the socket,
    *  not when the user sees it (returns a Promise only for `await` convenience). */
   protected notifyAgent(text: string, image?: string): Promise<void> {
@@ -297,7 +297,7 @@ export abstract class Task {
     return new Promise((resolve, reject) => { this.#pendingAsk = { resolve, reject }; });
   }
   /** Ask the STATION to run a registered capability and await the result. The op
-   *  must be one the dock exposes (advertised at authoring time); an unknown or
+   *  must be one the bot exposes (advertised at authoring time); an unknown or
    *  unavailable op rejects. Rejects after `timeoutMs` so a task never hangs on a
    *  missing handler. Typed sugar (this.frame/move) wraps common ops. */
   protected request<T = unknown>(op: string, args: Record<string, unknown> = {}, timeoutMs = 20_000): Promise<T> {
@@ -312,10 +312,10 @@ export abstract class Task {
       this.#pendingReq.set(reqId, { resolve: resolve as (v: unknown) => void, reject, timer });
     });
   }
-  /** the dock's latest camera frame as a base64 JPEG (or undefined if none). To
+  /** the bot's latest camera frame as a base64 JPEG (or undefined if none). To
    *  REASON about it, run your own pi Agent — the model key is in process.env. */
   protected frame(): Promise<string | undefined> { return this.request('frame'); }
-  /** drive the dock body with move steps (fire-and-forget on the station side). `reason` is
+  /** drive the bot body with move steps (fire-and-forget on the station side). `reason` is
    *  REQUIRED — every task move must say WHY (the bit/decision that chose it); it's carried to
    *  the body-command audit log so no body command is anonymous. Use a stable `ns:detail` shape
    *  (e.g. 'follow:guru', 'mood:curious.tilt', 'lease-probe'). */
@@ -354,12 +354,12 @@ export abstract class Task {
   // SHARED code + `.env` a task already has — so a task opens it DIRECTLY, no wire.
   // (Capabilities, above, are only for the station's LIVE in-process state — the
   // decoded camera frame, the body link — that a separate process can't rebuild.)
-  // `this.memory` is dock-SCOPED: the dock is bound here (the task's verified
-  // identity), never an argument, so a task can only touch its own dock's beliefs.
+  // `this.memory` is bot-SCOPED: the bot is bound here (the task's verified
+  // identity), never an argument, so a task can only touch its own bot's beliefs.
   // Lazily constructed (and the heavy deps imported) on first use.
-  #memory?: DockMemory;
-  protected get memory(): DockMemory {
-    if (!this.#memory) this.#memory = new DockMemory(this.#ident.dock);
+  #memory?: BotMemory;
+  protected get memory(): BotMemory {
+    if (!this.#memory) this.#memory = new BotMemory(this.#ident.bot);
     return this.#memory;
   }
 
@@ -380,7 +380,7 @@ export abstract class Task {
    *  Throws if there's no frame to send. */
   protected async sendPhotoToSlack(opts: { channel?: string; caption?: string; jpegBase64?: string } = {}): Promise<void> {
     const jpeg = opts.jpegBase64 ?? (await this.frame());
-    if (!jpeg) throw new Error('no camera frame to send (the dock is not streaming)');
+    if (!jpeg) throw new Error('no camera frame to send (the bot is not streaming)');
     const slack = await import('../../integrations/slack.js');
     await slack.uploadFile({
       channel: opts.channel,
@@ -396,7 +396,7 @@ export abstract class Task {
     await slack.dmUser(user, text);
   }
 
-  /** THE TASK'S OWN LLM — a ready-to-use pi Agent (the dock's model + the provider
+  /** THE TASK'S OWN LLM — a ready-to-use pi Agent (the bot's model + the provider
    *  key from env, already wired). The CORE reasoning primitive: vision,
    *  classification, summarization, multi-step, tool use — drive it directly. Built
    *  lazily on first use (pi is imported only when you actually use the LLM). For
@@ -411,7 +411,7 @@ export abstract class Task {
       } as never);
       // Wrap prompt() so EVERY LLM call — `this.ask` AND author-driven
       // getAgent().prompt() — ships its usage to obs, so task spend rolls up in
-      // the Cost tab under this dock. The model's own cost (pi list pricing) is
+      // the Cost tab under this bot. The model's own cost (pi list pricing) is
       // on the last assistant message after prompt() resolves.
       const origPrompt = agent.prompt.bind(agent);
       agent.prompt = (async (...args: Parameters<Agent['prompt']>) => {
@@ -484,7 +484,7 @@ export abstract class Task {
 
   /** Ship the last assistant message's usage to obs as a minimal one-step turn,
    *  so the task's own LLM calls appear in the Cost tab (kind=task) under its
-   *  dock. One `ask`/`prompt` = one obs turn. Best-effort; never throws. */
+   *  bot. One `ask`/`prompt` = one obs turn. Best-effort; never throws. */
   #shipLlmUsage(agent: Agent): void {
     const msgs = agent.state.messages as Array<{ role?: string; usage?: { input?: number; output?: number; totalTokens?: number; cost?: { total?: number }; model?: string }; model?: string }>;
     const last = msgs.at(-1);
@@ -494,7 +494,7 @@ export abstract class Task {
     const sessionId = `task:${this.#ident.name}:${this.#ident.instanceId}`;
     const turnId = `t-${(this.#obsSeq++).toString(36)}`;
     const model = last?.model ?? '';
-    const base = { sessionId, turnId, source: this.#ident.dock };
+    const base = { sessionId, turnId, source: this.#ident.bot };
     // a self-contained one-step turn: Start → Step(usage) → End.
     this.#shipObs({ ...base, kind: 'TurnStart', ts, seq: 0, data: { trigger: { kind: 'task', text: this.#ident.name } } });
     this.#shipObs({ ...base, kind: 'StepStart', ts, seq: 1 });
@@ -506,7 +506,7 @@ export abstract class Task {
   }
 
   /** Publish one obs event on the `obs` topic (the station's ObsStore ingests it).
-   *  Shape mirrors AgentEventDto; `source` self-declares the owning dock. */
+   *  Shape mirrors AgentEventDto; `source` self-declares the owning bot. */
   #shipObs(ev: Record<string, unknown>): void {
     this.#send({ t: 'publish', topic: 'obs', kind: 'event', payload: ev });
   }

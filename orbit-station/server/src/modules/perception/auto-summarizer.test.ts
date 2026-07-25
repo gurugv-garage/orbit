@@ -32,23 +32,23 @@ describe('shouldSummarize (A1.5 pure decision)', () => {
 });
 
 describe('startAutoSummarizer (orchestration)', () => {
-  it('summarizes each active dock once when due, then throttles by interval', async () => {
+  it('summarizes each active bot once when due, then throttles by interval', async () => {
     const calls: string[] = [];
     let count = 10;
     let clock = 100_000;
     const h = startAutoSummarizer({
       store: {} as never,
-      activeDocks: () => ['dock-a', 'dock-b'],
+      activeBots: () => ['bot-a', 'bot-b'],
       countFor: () => count,
       summarizeAndCache: async (d) => { calls.push(d); },
       now: () => clock,
     });
     await h.tick(); // first tick: both due
-    assert.deepEqual(calls.sort(), ['dock-a', 'dock-b'], 'both docks summarized once');
+    assert.deepEqual(calls.sort(), ['bot-a', 'bot-b'], 'both bots summarized once');
 
     // immediate second tick (interval NOT elapsed) → no new calls.
     count += 10; await h.tick();
-    assert.deepEqual(calls.sort(), ['dock-a', 'dock-b'], 'throttled within the interval');
+    assert.deepEqual(calls.sort(), ['bot-a', 'bot-b'], 'throttled within the interval');
 
     // advance past the interval + more records → fires again.
     clock += 61_000; count += 10; await h.tick();
@@ -56,17 +56,17 @@ describe('startAutoSummarizer (orchestration)', () => {
     h.stop();
   });
 
-  it('skips a dock with no new records', async () => {
+  it('skips a bot with no new records', async () => {
     const calls: string[] = [];
     const h = startAutoSummarizer({
       store: {} as never,
-      activeDocks: () => ['idle'],
+      activeBots: () => ['idle'],
       countFor: () => 0,          // never any records
       summarizeAndCache: async (d) => { calls.push(d); },
       now: () => 200_000,
     });
     await h.tick();
-    assert.deepEqual(calls, [], 'an idle dock is never summarized');
+    assert.deepEqual(calls, [], 'an idle bot is never summarized');
     h.stop();
   });
 
@@ -74,7 +74,7 @@ describe('startAutoSummarizer (orchestration)', () => {
     let active = 0; let maxActive = 0;
     const h = startAutoSummarizer({
       store: {} as never,
-      activeDocks: () => ['d'],
+      activeBots: () => ['d'],
       countFor: () => 99,
       summarizeAndCache: async () => {
         active++; maxActive = Math.max(maxActive, active);

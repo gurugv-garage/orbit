@@ -3,9 +3,9 @@
  * tests, mocking nothing internal. An `.ivf` is a raw VP8 elementary stream with a
  * tiny container header; we parse its frames and packetize each as one VP8 RTP
  * packet (small test frames fit in one MTU), which the station's FrameGrabber
- * depacketizes + ffmpeg-decodes exactly as it does a live dock stream.
+ * depacketizes + ffmpeg-decodes exactly as it does a live bot stream.
  *
- * Used by media-task.test.ts (and usable to drive the SFU like fake-dock-media).
+ * Used by media-task.test.ts (and usable to drive the SFU like fake-bot-media).
  * The IVF spec: 32-byte file header, then per-frame [4-byte size | 8-byte ts | data].
  */
 import { readFileSync } from 'node:fs';

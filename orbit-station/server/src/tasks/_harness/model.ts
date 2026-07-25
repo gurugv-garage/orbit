@@ -1,7 +1,7 @@
 /**
  * The task's own LLM access — model + key resolution from the process env (a task
  * runs in the station's environment, so the provider key is in process.env and the
- * dock's model is in BRAIN_MODEL). Used to build `this.agent` (see task.ts). This
+ * bot's model is in BRAIN_MODEL). Used to build `this.agent` (see task.ts). This
  * is the ONLY model wiring; everything else (vision, classification, multi-step)
  * is the task author's own code over the Agent.
  */
@@ -10,7 +10,7 @@ import type { Model } from '@earendil-works/pi-ai';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 /** The task's model spec ("provider/model"). The task's OWN choice (TASK_MODEL,
- *  baked into its manifest and injected by the supervisor) wins; else the dock's
+ *  baked into its manifest and injected by the supervisor) wins; else the bot's
  *  brain model (BRAIN_MODEL); else gemini flash. */
 export function taskModelSpec(): string {
   return process.env.TASK_MODEL || process.env.BRAIN_MODEL || 'google/gemini-2.5-flash';

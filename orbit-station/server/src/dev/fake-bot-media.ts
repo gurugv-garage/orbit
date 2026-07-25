@@ -1,10 +1,10 @@
 /**
- * Fake-dock media producer + headless viewer — a SELF-TEST for the media SFU,
+ * Fake-bot media producer + headless viewer — a SELF-TEST for the media SFU,
  * NOT part of the running system. Stands in for the bot-desk-d1 app so the whole
  * server-side path (WS signaling → werift SFU ingest → fan-out → viewer) can be
  * verified end-to-end without a phone or browser.
  *
- *   1. connects to /ws as role 'app' (dock "fake-dock"), builds a werift PC with
+ *   1. connects to /ws as role 'app' (bot "fake-bot"), builds a werift PC with
  *      an Opus audio track + VP8 video track, pumps synthetic RTP into them, and
  *      runs the producer-offer/answer/ice handshake on the `media` topic.
  *   2. connects a second WS peer as role 'browser', sends `viewer-ready`, answers
@@ -13,7 +13,7 @@
  * PASS = the viewer receives audio (and video) RTP relayed through the station.
  *
  *   npm run dev   (or start) in one shell, then:
- *   STATION_WS=ws://localhost:8199/ws npx tsx src/dev/fake-dock-media.ts
+ *   STATION_WS=ws://localhost:8199/ws npx tsx src/dev/fake-bot-media.ts
  */
 
 import { WebSocket } from 'ws';
@@ -61,9 +61,9 @@ function pump(track: MediaStreamTrack, payloadType: number, tsStep: number, inte
 }
 
 async function main() {
-  // ── producer: the fake dock ────────────────────────────────────────────────
-  const dock = peer('device', 'fake-dock-app', { dock: 'fake-dock', component: 'phone', kind: 'dock-android-app', caps: ['camera'] });
-  await dock.ready;
+  // ── producer: the fake bot ────────────────────────────────────────────────
+  const bot = peer('device', 'fake-bot-app', { bot: 'fake-bot', component: 'phone', kind: 'dock-android-app', caps: ['camera'] });
+  await bot.ready;
 
   const prodPc = new RTCPeerConnection({});
   const audio = new MediaStreamTrack({ kind: 'audio' });
@@ -71,15 +71,15 @@ async function main() {
   prodPc.addTrack(audio);
   prodPc.addTrack(video);
 
-  prodPc.onIceCandidate.subscribe((c) => { if (c) dock.publish('producer-ice', { candidate: c.toJSON() }); });
-  dock.onMedia((kind, p) => {
+  prodPc.onIceCandidate.subscribe((c) => { if (c) bot.publish('producer-ice', { candidate: c.toJSON() }); });
+  bot.onMedia((kind, p) => {
     if (kind === 'producer-answer' && p?.sdp) void prodPc.setRemoteDescription({ type: 'answer', sdp: p.sdp });
     else if (kind === 'producer-ice' && p?.candidate) void prodPc.addIceCandidate(p.candidate).catch(() => {});
   });
 
   const offer = await prodPc.createOffer();
   await prodPc.setLocalDescription(offer);
-  dock.publish('producer-offer', { label: 'fake-dock', sdp: prodPc.localDescription?.sdp });
+  bot.publish('producer-offer', { label: 'fake-bot', sdp: prodPc.localDescription?.sdp });
   console.log('[producer] offer sent; pumping audio+video RTP');
   const aTimer = pump(audio, 96, 960, 20, 1111);   // ~50 pkt/s, Opus-ish
   const vTimer = pump(video, 97, 3000, 66, 2222);  // ~15 pkt/s, VP8-ish
@@ -98,20 +98,20 @@ async function main() {
   });
   viewPc.onIceCandidate.subscribe((c) => { if (c) view.publish('viewer-ice', { candidate: c.toJSON() }); });
   view.onMedia((kind, p) => {
-    if (p?.streamId !== 'fake-dock-app') return;
+    if (p?.streamId !== 'fake-bot-app') return;
     if (kind === 'viewer-offer' && p?.sdp) {
       void (async () => {
         await viewPc.setRemoteDescription({ type: 'offer', sdp: p.sdp });
         const ans = await viewPc.createAnswer();
         await viewPc.setLocalDescription(ans);
-        view.publish('viewer-answer', { streamId: 'fake-dock-app', sdp: viewPc.localDescription?.sdp });
+        view.publish('viewer-answer', { streamId: 'fake-bot-app', sdp: viewPc.localDescription?.sdp });
       })();
     } else if (kind === 'viewer-ice' && p?.candidate) {
       void viewPc.addIceCandidate(p.candidate).catch(() => {});
     }
   });
-  view.publish('viewer-ready', { streamId: 'fake-dock-app' });
-  console.log('[viewer] viewer-ready sent (streamId=fake-dock)');
+  view.publish('viewer-ready', { streamId: 'fake-bot-app' });
+  console.log('[viewer] viewer-ready sent (streamId=fake-bot)');
 
   await wait(4000);
   clearInterval(aTimer); clearInterval(vTimer);
@@ -120,9 +120,9 @@ async function main() {
   console.log('viewer audio RTP packets:', audioRtp);
   console.log('viewer video RTP packets:', videoRtp);
   const pass = audioRtp > 0 && videoRtp > 0;
-  console.log(pass ? '\nPASS: audio+video relayed dock → SFU → viewer' : '\nFAIL: media did not reach the viewer');
+  console.log(pass ? '\nPASS: audio+video relayed bot → SFU → viewer' : '\nFAIL: media did not reach the viewer');
 
-  dock.ws.close(); view.ws.close();
+  bot.ws.close(); view.ws.close();
   await prodPc.close(); await viewPc.close();
   process.exit(pass ? 0 : 1);
 }

@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 
 const WS_URL = process.env.STATION_WS ?? 'ws://localhost:8099/ws';
 const HTTP = process.env.STATION_HTTP ?? 'http://localhost:8099';
-const DOCK = process.env.SMOKE_DOCK ?? 'smoke-task';
+const BOT = process.env.SMOKE_BOT ?? 'smoke-task';
 const DEF = process.argv[2] ?? 'remind-every';
 // PARAMS only applies to the REST-start path; --say mode uses argv[3] as the utterance.
 const PARAMS = DEF === '--say' ? {} : JSON.parse(process.argv[3] ?? '{"message":"drink water","interval":"3s"}');
@@ -25,7 +25,7 @@ function connectPhone(): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(WS_URL, { rejectUnauthorized: false });
     ws.on('open', () => {
-      ws.send(JSON.stringify({ t: 'hello', role: 'device', id: `phone-${randomUUID().slice(0, 6)}`, dock: DOCK, component: 'phone', kind: 'dock-android-app', caps: ['voice', 'face', 'camera'], label: `${DOCK} phone (smoke)` }));
+      ws.send(JSON.stringify({ t: 'hello', role: 'device', id: `phone-${randomUUID().slice(0, 6)}`, bot: BOT, component: 'phone', kind: 'dock-android-app', caps: ['voice', 'face', 'camera'], label: `${BOT} phone (smoke)` }));
       ws.send(JSON.stringify({ t: 'subscribe', topics: ['agent'] }));
       ws.send(JSON.stringify({ t: 'publish', topic: 'agent', kind: 'hello', payload: {} }));
       resolve(ws);
@@ -54,7 +54,7 @@ async function rest(method: string, path: string, body?: unknown): Promise<any> 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  log(`smoke:task — dock=${DOCK} def=${DEF} params=${JSON.stringify(PARAMS)}`);
+  log(`smoke:task — bot=${BOT} def=${DEF} params=${JSON.stringify(PARAMS)}`);
   const phone = await connectPhone();
   await sleep(300);
 
@@ -66,12 +66,12 @@ async function main() {
     phone.send(JSON.stringify({ t: 'publish', topic: 'agent', kind: 'turn-request', payload: { turnId: `t-${randomUUID().slice(0, 6)}`, trigger: { kind: 'user', text: utterance }, context: { state: 'idle' } } }));
     log('waiting for the brain to act (10s)…');
     await sleep(10_000);
-    const insts = await rest('GET', `/api/brain/${DOCK}/instances`);
+    const insts = await rest('GET', `/api/brain/${BOT}/instances`);
     log('RESULT instances started:', JSON.stringify(insts.json));
     const ran = Array.isArray(insts.json) && insts.json.length > 0;
     log(ran ? `✅ the brain STARTED a task (${insts.json.map((i: any) => i.name).join(', ')}) — did NOT refuse`
             : '❌ no task started — the brain may have refused');
-    for (const i of (Array.isArray(insts.json) ? insts.json : [])) await rest('POST', `/api/brain/${DOCK}/instances/${i.instanceId}/stop`);
+    for (const i of (Array.isArray(insts.json) ? insts.json : [])) await rest('POST', `/api/brain/${BOT}/instances/${i.instanceId}/stop`);
     phone.close();
     process.exit(ran ? 0 : 2);
   }
@@ -83,7 +83,7 @@ async function main() {
 
   // start the task via REST
   log(`2. POST /instances (${DEF})…`);
-  const start = await rest('POST', `/api/brain/${DOCK}/instances`, { name: DEF, params: PARAMS });
+  const start = await rest('POST', `/api/brain/${BOT}/instances`, { name: DEF, params: PARAMS });
   log('   →', start.status, JSON.stringify(start.json));
   const id = start.json?.instanceId;
   if (!id) { log('   no instanceId — is a session open? (the opening turn may need a model key)'); process.exit(1); }
@@ -93,11 +93,11 @@ async function main() {
   await sleep(8000);
 
   log('4. GET /instances/:id …');
-  const info = await rest('GET', `/api/brain/${DOCK}/instances/${id}`);
+  const info = await rest('GET', `/api/brain/${BOT}/instances/${id}`);
   log('   state:', info.json?.state, '| status:', JSON.stringify(info.json?.status));
 
   log('5. POST /instances/:id/stop …');
-  await rest('POST', `/api/brain/${DOCK}/instances/${id}/stop`);
+  await rest('POST', `/api/brain/${BOT}/instances/${id}/stop`);
   await sleep(500);
   phone.close();
   log('done.');

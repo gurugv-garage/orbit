@@ -11,24 +11,24 @@ import type { Conducted, ConductedState, World, Tunings } from './conducted.js';
 
 /** What `reconcile` can DO — the conductor wires these to the real supervisor + brain. */
 export interface Effects {
-  /** is a TASK currently running on this dock? (kind:'task') */
-  isTaskRunning(dock: string, taskName: string): boolean;
+  /** is a TASK currently running on this bot? (kind:'task') */
+  isTaskRunning(bot: string, taskName: string): boolean;
   /** start a TASK (kind:'task'). `tunings` are the thing's live config, handed to the task
    *  as its params (snapshot at start — a tunings edit applies on the next start). */
-  startTask(dock: string, taskName: string, priority: number, tunings: Tunings): void;
+  startTask(bot: string, taskName: string, priority: number, tunings: Tunings): void;
   /** stop a TASK (kind:'task'). */
-  stopTask(dock: string, taskName: string): void;
+  stopTask(bot: string, taskName: string): void;
   /** enable/disable a BEHAVIOUR (kind:'behaviour') — the hardcoded-in-place reaction, e.g.
    *  wakeUp's wake-phrase check in the brain. */
-  setBehaviour(dock: string, name: string, on: boolean, tunings: Tunings): void;
+  setBehaviour(bot: string, name: string, on: boolean, tunings: Tunings): void;
   /** a conducted thing's desired/running transitioned — for the [cond] log. */
-  onTransition?(dock: string, name: string, from: string, to: string, why: string): void;
+  onTransition?(bot: string, name: string, from: string, to: string, why: string): void;
 }
 
-/** One reconcile pass for a dock. Mutates `states` (per-item carried state) in place and
+/** One reconcile pass for a bot. Mutates `states` (per-item carried state) in place and
  *  enacts via `fx`. `cfgFor` returns the live tunings for a conducted thing (from config). */
 export function reconcile(
-  dock: string,
+  bot: string,
   conducted: Conducted[],
   world: World,
   states: Map<string, ConductedState>,
@@ -45,7 +45,7 @@ export function reconcile(
     // config alone let a task manifest's stale default win silently (review 2026-07-05).
     const tunings = { ...c.defaults, ...cfgFor(c.name) };
     const decided = c.decide(tunings, world, prev);
-    // PHONE-PRESENCE gate: with the phone (face) gone the dock has no one to perform for and
+    // PHONE-PRESENCE gate: with the phone (face) gone the bot has no one to perform for and
     // no perception source, so a non-bgTask thing is forced OFF and its task is killed via the
     // normal stopTask path below. A `bgTask` thing is exempt — it runs regardless. This is the
     // ONE place the gate lives, so it covers every current + future conducted thing uniformly
@@ -59,27 +59,27 @@ export function reconcile(
     states.set(c.name, self);
 
     if (c.kind === 'task') {
-      const running = fx.isTaskRunning(dock, c.taskName!);
+      const running = fx.isTaskRunning(bot, c.taskName!);
       // Log only on a genuine DESIRED edge (off↔running), not every tick — a persistent
       // can't-start (e.g. no open session yet) keeps RE-ATTEMPTING (idempotent, self-healing)
       // but must NOT spam the log. The start/stop calls below run each tick regardless.
       const edge = desired !== prev.desired;
       if (desired === 'running' && !running) {
-        fx.startTask(dock, c.taskName!, c.priority ?? 0, tunings);
-        if (edge) fx.onTransition?.(dock, c.name, prev.desired, 'running', 'start');
+        fx.startTask(bot, c.taskName!, c.priority ?? 0, tunings);
+        if (edge) fx.onTransition?.(bot, c.name, prev.desired, 'running', 'start');
       } else if (desired === 'off' && running) {
-        fx.stopTask(dock, c.taskName!);
-        if (edge) fx.onTransition?.(dock, c.name, prev.desired, 'off', 'stop');
+        fx.stopTask(bot, c.taskName!);
+        if (edge) fx.onTransition?.(bot, c.name, prev.desired, 'off', 'stop');
       } else if (edge) {
-        fx.onTransition?.(dock, c.name, prev.desired, desired, desired === 'running' ? 'running (already up)' : 'off');
+        fx.onTransition?.(bot, c.name, prev.desired, desired, desired === 'running' ? 'running (already up)' : 'off');
       }
     } else {
       // behaviour: enact every tick (idempotent setter) so a live config edit applies; log
       // only on a desired transition. The descriptor's prepareTunings (if any) normalizes
       // the merged tunings — reconcile stays name-agnostic.
-      fx.setBehaviour(dock, c.name, desired === 'running', c.prepareTunings ? c.prepareTunings(tunings) : tunings);
+      fx.setBehaviour(bot, c.name, desired === 'running', c.prepareTunings ? c.prepareTunings(tunings) : tunings);
       if (desired !== prev.desired) {
-        fx.onTransition?.(dock, c.name, prev.desired, desired, `behaviour ${desired === 'running' ? 'enabled' : 'disabled'}`);
+        fx.onTransition?.(bot, c.name, prev.desired, desired, `behaviour ${desired === 'running' ? 'enabled' : 'disabled'}`);
       }
     }
   }

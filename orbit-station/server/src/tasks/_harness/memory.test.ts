@@ -1,14 +1,14 @@
 /**
- * DockMemory — a task's DIRECT, dock-scoped handle on the durable store (NOT a wire
+ * BotMemory — a task's DIRECT, bot-scoped handle on the durable store (NOT a wire
  * capability; memory is reconstructible from shared code + `.env`). Tests the ops +
- * the dock-scoping guarantee (the dock is BOUND, so a task can only touch its own
- * dock's beliefs), over a REAL in-memory MemoryStore (only the embedder is faked).
+ * the bot-scoping guarantee (the bot is BOUND, so a task can only touch its own
+ * bot's beliefs), over a REAL in-memory MemoryStore (only the embedder is faked).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { MemoryStore, type Embedder } from '../../modules/perception/memory/store.js';
-import { DockMemory } from './memory.js';
+import { BotMemory } from './memory.js';
 
 const fakeEmbed: Embedder = async (t: string) => {
   const v = new Float32Array(8);
@@ -16,13 +16,13 @@ const fakeEmbed: Embedder = async (t: string) => {
   return v;
 };
 
-/** A shared store + two dock-scoped handles over it (alpha, beta). */
+/** A shared store + two bot-scoped handles over it (alpha, beta). */
 function fixture() {
   const store = new MemoryStore(new Database(':memory:'), fakeEmbed);
-  return { store, alpha: new DockMemory('alpha', store), beta: new DockMemory('beta', store) };
+  return { store, alpha: new BotMemory('alpha', store), beta: new BotMemory('beta', store) };
 }
 
-test('remember → recall round-trips a belief, scoped to the dock', async () => {
+test('remember → recall round-trips a belief, scoped to the bot', async () => {
   const { alpha } = fixture();
   const id = await alpha.remember({ type: 'preference', claim: 'guru prefers tea', subject: 'guru', confidence: 0.8 });
   assert.ok(id);
@@ -54,7 +54,7 @@ test('forget retires a belief from active recall', async () => {
   assert.equal((await alpha.recall({})).length, 0);
 });
 
-test('DOCK-SCOPING: recall only sees the bound dock', async () => {
+test('BOT-SCOPING: recall only sees the bound bot', async () => {
   const { alpha, beta } = fixture();
   await alpha.remember({ type: 'fact', claim: 'alpha fact' });
   await beta.remember({ type: 'fact', claim: 'beta fact' });
@@ -62,17 +62,17 @@ test('DOCK-SCOPING: recall only sees the bound dock', async () => {
   assert.deepEqual((await beta.recall({})).map((r) => r.claim), ['beta fact']);
 });
 
-test('DOCK-SCOPING: beta cannot revise/forget/inspect alpha\'s belief', async () => {
+test('BOT-SCOPING: beta cannot revise/forget/inspect alpha\'s belief', async () => {
   const { alpha, beta } = fixture();
   const id = await alpha.remember({ type: 'fact', claim: 'alpha-only secret' });
-  await assert.rejects(() => beta.revise(id, { claim: 'hijacked' }), /another dock/);
-  await assert.rejects(() => beta.forget(id), /another dock/);
+  await assert.rejects(() => beta.revise(id, { claim: 'hijacked' }), /another bot/);
+  await assert.rejects(() => beta.forget(id), /another bot/);
   assert.equal(await beta.inspect(id), undefined);
   // alpha's belief intact
   assert.deepEqual((await alpha.recall({})).map((r) => r.claim), ['alpha-only secret']);
 });
 
-test('inspect returns the belief + lineage for the owning dock', async () => {
+test('inspect returns the belief + lineage for the owning bot', async () => {
   const { alpha } = fixture();
   const id = await alpha.remember({ type: 'fact', claim: 'a fact' });
   const got = await alpha.inspect(id);

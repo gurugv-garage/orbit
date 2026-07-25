@@ -257,7 +257,7 @@ describe('ConversationState — C: auto re-listen (follow-up)', () => {
 });
 
 describe('ConversationState — follow-up opens after EVERY reply (decided)', () => {
-  // Decided: follow-up (auto re-listen) opens whenever the dock finishes speaking,
+  // Decided: follow-up (auto re-listen) opens whenever the bot finishes speaking,
   // regardless of what triggered the turn. ConversationState is trigger-agnostic —
   // it only sees speakStart/speakEnd — so BOTH cases below are the same transition;
   // these tests pin that contract explicitly (user-initiated AND not).
@@ -269,7 +269,7 @@ describe('ConversationState — follow-up opens after EVERY reply (decided)', ()
 
   it('NOT user-initiated (self-thought / task) reply → ALSO follow-up', () => {
     const { cs } = make();
-    // no tap — a proactive turn the dock started itself.
+    // no tap — a proactive turn the bot started itself.
     cs.turnStart(0); cs.speakStart(10); cs.speakEnd(100);
     assert.equal(cs.mode(100), 'followup', 'proactive turn ALSO opens follow-up');
     // and the follow-up is a real addressed window: a follow-up utterance runs.
@@ -538,7 +538,7 @@ describe('ConversationState — tapOpen provenance', () => {
   it('a barge-yield / voice-pause / wake window never claims a palm', () => {
     for (const by of ['barge-yield', 'voice-pause', 'wake'] as const) {
       const { cs } = make();
-      cs.speakStart(0);                    // dock mid-reply → the interrupting branch
+      cs.speakStart(0);                    // bot mid-reply → the interrupting branch
       cs.tapOpen(1000, by);
       cs.utteranceEnded(1500, 1600);
       assert.equal(cs.lastAdmit?.openedBy, by, `${by} window must name itself`);

@@ -1,15 +1,15 @@
 /**
- * Perception module — owns the `perception` topic, the per-dock world-state, and
+ * Perception module — owns the `perception` topic, the per-bot world-state, and
  * the processor registry's contents. The PerceptionProcessingHub itself is built in main.ts
  * (it must be the SFU's media tap, wired before the perception module inits); this
  * module registers processors onto it and aggregates their results into
  * PerceptionState, exposed over REST + pushed live on the `perception` topic.
  *
- *   GET /api/perception          all docks' world states
- *   GET /api/perception/:dockId  one dock's world state
+ *   GET /api/perception          all bots' world states
+ *   GET /api/perception/:botId  one bot's world state
  *   POST /api/perception/result  worker/sidecar processors post results here (Phase 2)
  *
- * The dock subscribes to `perception` (directed results) and re-grounds its agent;
+ * The bot subscribes to `perception` (directed results) and re-grounds its agent;
  * the browser console subscribes (undirected `state`) and renders a panel.
  */
 
@@ -40,14 +40,14 @@ import { geminiEmbedder } from './memory/embedder.js';
 import { startGateWatcher, type RaisedThought } from './attention/gate-watcher.js';
 import { startAutoSummarizer } from './auto-summarizer.js';
 import { selfCompressAndTrim, recordsSince, spanSummariesSince,
-  recordsInWindow, spanSummariesInWindow, listDockHistory, dockHistory } from './retention.js';
+  recordsInWindow, spanSummariesInWindow, listBotHistory, botHistory } from './retention.js';
 import { DEFAULT_GATE_CONFIG, type GateConfig, type GateOutcome } from './attention/gate.js';
 import { orbitDb } from '../../core/db.js';
 import { setVisionExtra, getVisionExtra, visionBase } from './vision-instruction.js';
 import { Gallery } from './face/gallery.js';
 import { describeFace, describeAllFaces, type DetectedFace } from './face/recognizer.js';
 
-/** A base64 JPEG (the dock's on-device camera frame) → its face descriptor. */
+/** A base64 JPEG (the bot's on-device camera frame) → its face descriptor. */
 async function describeBase64(b64: string): Promise<number[] | null> {
   try { return await describeFace(Buffer.from(b64, 'base64')); } catch { return null; }
 }
@@ -95,17 +95,17 @@ async function pingSidecars(): Promise<SidecarHealth[]> {
   }));
 }
 
-/** The dock most of these records belong to (the store mixes docks; a summarize
- *  window is normally one dock's). Empty string if there are none. */
-function dominantDock(recs: { dockId: string }[]): string {
+/** The bot most of these records belong to (the store mixes bots; a summarize
+ *  window is normally one bot's). Empty string if there are none. */
+function dominantBot(recs: { botId: string }[]): string {
   const tally = new Map<string, number>();
-  for (const r of recs) if (r.dockId) tally.set(r.dockId, (tally.get(r.dockId) ?? 0) + 1);
+  for (const r of recs) if (r.botId) tally.set(r.botId, (tally.get(r.botId) ?? 0) + 1);
   let best = '', n = 0;
   for (const [d, c] of tally) if (c > n) { best = d; n = c; }
   return best;
 }
 
-/** Named people in the LATEST identity record of a dock's recent records — used to
+/** Named people in the LATEST identity record of a bot's recent records — used to
  *  bias the grounding memory slice toward beliefs about who's actually here. Only
  *  RECOGNISED names (not 'unknown'/null); empty if no identity yet. */
 function presentNamesFromRecent(recent: SnapshotRecord[]): string[] {
@@ -163,7 +163,7 @@ export interface RecognizeOut {
  * In-process face API for the server brain's tools (remember/recollect/
  * confirm/forget_face) — the same operations the WS request/result flow
  * serves, minus the round-trip. Photo-first (the turn-request's attached
- * camera JPEG); falls back to the dock's live SFU frame via `streamId`.
+ * camera JPEG); falls back to the bot's live SFU frame via `streamId`.
  */
 export interface FaceToolsApi {
   enroll(opts: { name: string; photo?: string; streamId?: string }): Promise<{ ok: boolean; reason?: string }>;
@@ -199,22 +199,22 @@ export function getFaceTools(): FaceToolsApi | undefined {
  * the per-turn context block — the last summary (stamped with staleness) plus the
  * raw stream since it. Pulled synchronously when a turn is built (no Gemini on the
  * turn's critical path); the brain injects the returned string into the prompt.
- * Returns undefined when nothing has been perceived yet (a cold dock).
+ * Returns undefined when nothing has been perceived yet (a cold bot).
  */
 export interface PerceptionGroundingApi {
-  /** the grounding block for `dockId` right now, or undefined if there's nothing. */
+  /** the grounding block for `botId` right now, or undefined if there's nothing. */
   /** `coherent` (coherence-layer.md step 1): salient-events-only tail — the
    *  self-thought variant. Conversations omit it and get the full raw tail. */
-  forDock(dockId: string, opts?: { coherent?: boolean }): string | undefined;
+  forBot(botId: string, opts?: { coherent?: boolean }): string | undefined;
   /**
    * FORCE a fresh summary of the live moment NOW (docs/perception-to-brain.md 3.2
    * `force_get_current`): flush the in-flight tail (open utterance + a one-shot
-   * vision capture), summarize the just-closed window, cache it as the dock's last
+   * vision capture), summarize the just-closed window, cache it as the bot's last
    * summary (so grounding goes live), and return the summary text. Costs a Gemini
    * call + a vision capture — deliberate, agent-invoked, NOT per-turn. `streamId`
-   * is the dock's live camera stream (for the vision flush); omit if none.
+   * is the bot's live camera stream (for the vision flush); omit if none.
    */
-  forceCurrent(dockId: string, streamId?: string, windowMs?: number): Promise<{ summary: string; error?: string; window: { from: string; to: string } }>;
+  forceCurrent(botId: string, streamId?: string, windowMs?: number): Promise<{ summary: string; error?: string; window: { from: string; to: string } }>;
 }
 
 const groundingRef: { current?: PerceptionGroundingApi } = {};
@@ -223,16 +223,16 @@ const groundingRef: { current?: PerceptionGroundingApi } = {};
  *  remark; a minute later we pair it with the salient perception that followed and
  *  add the pair as a 'summary'-kind ring record (source.id 'feedback-pair') — curator
  *  evidence that a remark landed well, oddly, or into a void. */
-const selfRemarkRef: { current?: (dockId: string, text: string) => void } = {};
+const selfRemarkRef: { current?: (botId: string, text: string) => void } = {};
 
 /** BOREDOM-ON-COHERENCE pulse (coherence-layer.md step 5): epoch ms of the last
- *  SALIENT record for a dock, or null when perception is cold/unwired. */
-const salientPulseRef: { current?: (dockId: string) => number | null } = {};
-export function lastSalientAt(dockId: string): number | null {
-  return salientPulseRef.current?.(dockId) ?? null;
+ *  SALIENT record for a bot, or null when perception is cold/unwired. */
+const salientPulseRef: { current?: (botId: string) => number | null } = {};
+export function lastSalientAt(botId: string): number | null {
+  return salientPulseRef.current?.(botId) ?? null;
 }
-export function noteSelfRemark(dockId: string, text: string): void {
-  selfRemarkRef.current?.(dockId, text);
+export function noteSelfRemark(botId: string, text: string): void {
+  selfRemarkRef.current?.(botId, text);
 }
 /** The durable PERCEPTION SPAN since a checkpoint (§7c) — the "everything I've perceived since
  *  I last introspected" feed the ego reads. ONE stream, TWO fidelities: for the OLDER part of
@@ -260,13 +260,13 @@ export function dropSupersededSpeech(records: SnapshotRecord[]): SnapshotRecord[
   });
 }
 
-export function perceptionSince(dockId: string, sinceIso: string, maxRecords = 300): string {
-  const raw = dropSupersededSpeech(recordsSince(dockId, sinceIso).filter((r) => r.source.kind !== 'summary'));
+export function perceptionSince(botId: string, sinceIso: string, maxRecords = 300): string {
+  const raw = dropSupersededSpeech(recordsSince(botId, sinceIso).filter((r) => r.source.kind !== 'summary'));
   const capped = raw.slice(-maxRecords); // most-recent N raw (the consumption budget)
   const parts: string[] = [];
   // OLDER fidelity: span-summaries whose span starts at/after the checkpoint. If raw was capped,
   // the span-summaries covering the trimmed-off older gap are exactly what fills it.
-  const summaries = spanSummariesSince(dockId, sinceIso);
+  const summaries = spanSummariesSince(botId, sinceIso);
   if (summaries.length) {
     const digest = summaries.map((s) => {
       const from = (s.interval.from.slice(11, 16)); const to = s.interval.to.slice(11, 16);
@@ -278,7 +278,7 @@ export function perceptionSince(dockId: string, sinceIso: string, maxRecords = 3
   }
   // RECENT fidelity: the raw span — with OFFLINE gaps labelled. A stretch with NO records is
   // DOWNTIME (the station was off — nothing was written), NOT an empty room (an idle-but-running
-  // dock still emits records, even sparse ones). The self must read a gap as its own downtime, not
+  // bot still emits records, even sparse ones). The self must read a gap as its own downtime, not
   // the world emptying — else a restart looks like abandonment.
   if (capped.length) parts.push(stitchWithGaps(capped));
   return parts.join('\n\n');
@@ -294,13 +294,13 @@ export function perceptionSince(dockId: string, sinceIso: string, maxRecords = 3
  *  reconciled "now") + an ON-DEMAND summary of the un-summarized tail (same summarizer). Async
  *  (the tail summary is a Gemini call); introspection is already an LLM call at ≤hourly cadence, so
  *  the extra call is cheap. Falls back to `perceptionSince` (raw) only if summarization is
- *  unavailable, so a fresh dock / no-Gemini still works. */
+ *  unavailable, so a fresh bot / no-Gemini still works. */
 export async function reconciledPerceptionSince(
-  dockId: string, sinceIso: string, rollingSummary?: { text: string; toIso?: string },
+  botId: string, sinceIso: string, rollingSummary?: { text: string; toIso?: string },
 ): Promise<string> {
   const parts: string[] = [];
   // OLDER: reconciled span-summaries since the checkpoint.
-  const summaries = spanSummariesSince(dockId, sinceIso);
+  const summaries = spanSummariesSince(botId, sinceIso);
   if (summaries.length) {
     const digest = summaries.map((s) => `[earlier, ${s.interval.from.slice(11, 16)}–${s.interval.to.slice(11, 16)}] ${s.payload.text}`).join('\n');
     parts.push(`EARLIER (your reconciled memory of older spans):\n${digest}`);
@@ -311,16 +311,16 @@ export async function reconciledPerceptionSince(
   // TAIL: records newer than the rolling summary's window — summarize on demand so the ego never
   // sees raw. Boundary = max(checkpoint, rolling.to); if there's a meaningful tail, reconcile it.
   const tailSinceIso = rollTo && rollTo > sinceIso ? rollTo : sinceIso;
-  const tail = dropSupersededSpeech(recordsSince(dockId, tailSinceIso).filter((r) => r.source.kind !== 'summary')).slice(-120);
+  const tail = dropSupersededSpeech(recordsSince(botId, tailSinceIso).filter((r) => r.source.kind !== 'summary')).slice(-120);
   if (tail.length >= 2) {
     try {
       const r = await summarize(tail, { windowFromIso: tailSinceIso });
       if (r.summary && !/^\(/.test(r.summary.trim())) parts.push(`JUST NOW (reconciled from the latest, still-uncompressed moments):\n${r.summary.trim()}`);
     } catch { /* tail reconcile best-effort — a summarizer failure just omits the freshest sliver */ }
   }
-  // Fallback: if nothing reconciled was available at all (fresh dock / no Gemini), give raw so the
-  // ego isn't blind — better a noisy read than none, and a fresh dock has little to misread yet.
-  if (!parts.length) return perceptionSince(dockId, sinceIso);
+  // Fallback: if nothing reconciled was available at all (fresh bot / no Gemini), give raw so the
+  // ego isn't blind — better a noisy read than none, and a fresh bot has little to misread yet.
+  if (!parts.length) return perceptionSince(botId, sinceIso);
   return parts.join('\n\n');
 }
 
@@ -348,7 +348,7 @@ function stitchWithGaps(records: SnapshotRecord[]): string {
 }
 /** The span-digest prompt (§7c self-compression, quality path). This runs at TRIM time over a
  *  whole aged-out span (hours), and its job is different from the ~60 s "what's going on right
- *  now" situational brief: it produces the DURABLE MEMORY of a past stretch of the dock's life —
+ *  now" situational brief: it produces the DURABLE MEMORY of a past stretch of the bot's life —
  *  what a self would want to still know after the raw is gone. So it keeps the throughline, the
  *  people, the notable events and changes, and the emotional arc; compresses steady-state; and
  *  stays faithful (it must not invent — thin/absent perception should read as a quiet, empty
@@ -376,11 +376,11 @@ const SPAN_DIGEST_SYSTEM = [
 async function trimSpanDigest(records: SnapshotRecord[]): Promise<string> {
   try {
     if (!records.length) return '';
-    const dockId = records[0]!.dockId;
+    const botId = records[0]!.botId;
     const transcript = stitch(records);
     const text = await geminiText(
       `${SPAN_DIGEST_SYSTEM}\n\n=== PERCEPTION TIMELINE (span) ===\n${transcript}\n\n=== MEMORY ===`,
-      dockId, 'span-digest',
+      botId, 'span-digest',
     );
     return (text || '').trim();
   } catch { return ''; }
@@ -429,11 +429,11 @@ async function extractFactsFromSpan(records: SnapshotRecord[], memory: MemorySto
   try {
     const raw = records.filter((r) => r.source?.kind !== 'summary');
     if (raw.length < 3) return 0; // too thin to yield a durable fact
-    const dockId = raw[0]!.dockId;
+    const botId = raw[0]!.botId;
     const transcript = stitch(raw);
     const out = await geminiText(
       `${FACT_EXTRACT_SYSTEM}\n\n=== PERCEPTION TIMELINE (span) ===\n${transcript}\n\n=== JSON ===`,
-      dockId, 'fact-extract',
+      botId, 'fact-extract',
     );
     const m = out.match(/\{[\s\S]*\}/);
     if (!m) return 0;
@@ -448,12 +448,12 @@ async function extractFactsFromSpan(records: SnapshotRecord[], memory: MemorySto
       // LIGHT DEDUP: semantic recall on the same subject; a close claim → revise, else remember.
       let dupId: string | undefined;
       try {
-        const hits = await memory.recall({ dockId, subject: subject || undefined, query: claim, limit: 3 });
+        const hits = await memory.recall({ botId, subject: subject || undefined, query: claim, limit: 3 });
         dupId = hits.find((h) => sameFact(h.claim, claim))?.id;
       } catch { /* recall best-effort */ }
       try {
         if (dupId) { await memory.revise(dupId, { claim, confidence }); }
-        else { await memory.remember({ dockId, type: 'fact', subject: subject || undefined, claim, confidence, derivation: 'derived' }); }
+        else { await memory.remember({ botId, type: 'fact', subject: subject || undefined, claim, confidence, derivation: 'derived' }); }
         stored++;
       } catch { /* store best-effort */ }
     }
@@ -478,7 +478,7 @@ export function getPerceptionGrounding(): PerceptionGroundingApi | undefined {
 
 /**
  * The MEMORY facade for the brain (docs/perception-to-brain.md Decision 4 + the
- * 3.2 pull tools) — the dock's unified, evolving, per-dock memory, exposed the
+ * 3.2 pull tools) — the bot's unified, evolving, per-bot memory, exposed the
  * way an LLM agent reaches for it: discover (subjects/recent), recall (structured
  * AND/OR semantic), inspect (lineage), and mutate (remember/update/forget). Wraps
  * MemoryStore so the brain never touches sqlite directly (same facade pattern as
@@ -487,12 +487,12 @@ export function getPerceptionGrounding(): PerceptionGroundingApi | undefined {
 export interface MemoryApi {
   recall(f: RecallFilter): Promise<MemoryRow[]>;
   inspect(id: string): { memory: MemoryRow; lineage: LineageEdge[] } | undefined;
-  remember(m: { dockId: string; type: MemoryType; subject?: string; claim: string; confidence?: number }): Promise<string>;
+  remember(m: { botId: string; type: MemoryType; subject?: string; claim: string; confidence?: number }): Promise<string>;
   update(id: string, patch: { claim?: string; confidence?: number; subject?: string }): Promise<string | null>;
   forget(id: string): boolean;
-  subjects(dockId: string): string[];
-  recent(dockId: string, limit?: number): MemoryRow[];
-  count(dockId: string): number;
+  subjects(botId: string): string[];
+  recent(botId: string, limit?: number): MemoryRow[];
+  count(botId: string): number;
 }
 
 const memoryRef: { current?: MemoryApi } = {};
@@ -532,11 +532,11 @@ function applyEnrichPaths(): void {
   for (const apply of enrichPathSinks) apply({ speech: enricher_.speech, nonSpeech: enricher_.nonSpeech });
 }
 
-/** Dock-addressed OBSERVATIONS from the background audio interpreter — the brain
+/** Bot-addressed OBSERVATIONS from the background audio interpreter — the brain
  *  registers a handler and DECIDES (wake fallback for the local STT mis-hearing the
  *  robot's name: Parakeet renders "orbit" as "alright"/"hey now", so the local wake
  *  matcher never sees it, but the online interpreter hears the name in the audio). */
-export interface BgAddressedEvent { dockId: string; directive: string; transcript: string; conf: number }
+export interface BgAddressedEvent { botId: string; directive: string; transcript: string; conf: number }
 let bgAddressedHandler: ((e: BgAddressedEvent) => void) | undefined;
 export function getBgAddressedApi() {
   return { onAddressed: (h: (e: BgAddressedEvent) => void) => { bgAddressedHandler = h; } };
@@ -545,17 +545,17 @@ export function getBgAddressedApi() {
 /** The brain stamps its authoritative addressed-vs-overheard decision onto the speech snapshot
  *  (docs/TODO.md §3.0). Set when the perception module inits; the brain calls it from every branch
  *  of onAddressedFinal (ran-a-turn / wake → addressed=true; not-addressed → addressed=false). */
-let markAddressedHandler: ((dockId: string, endedAtMs: number, addressed: boolean) => void) | undefined;
-export function markSpeechAddressed(dockId: string, endedAtMs: number, addressed: boolean): void {
-  markAddressedHandler?.(dockId, endedAtMs, addressed);
+let markAddressedHandler: ((botId: string, endedAtMs: number, addressed: boolean) => void) | undefined;
+export function markSpeechAddressed(botId: string, endedAtMs: number, addressed: boolean): void {
+  markAddressedHandler?.(botId, endedAtMs, addressed);
 }
 
 /** The brain calls this the moment it WAKES the robot from an enricher-addressed utterance, so the
  *  enricher record that triggered it gets stamped `wokeRobot: true` — visible on the row (🤖). The
  *  wake happens downstream of the record write, so this patches it after the fact (by matching the
- *  most recent enriched addressed record for the dock with this text). */
-let markWokeHandler: ((dockId: string, text: string) => void) | undefined;
-export function markEnrichWoke(dockId: string, text: string): void { markWokeHandler?.(dockId, text); }
+ *  most recent enriched addressed record for the bot with this text). */
+let markWokeHandler: ((botId: string, text: string) => void) | undefined;
+export function markEnrichWoke(botId: string, text: string): void { markWokeHandler?.(botId, text); }
 
 /**
  * The proactive ATTENTION GATE control surface (docs/perception-to-brain.md Phase 5).
@@ -568,7 +568,7 @@ export interface GateApi {
   /** the brain calls this once to receive raised thoughts. */
   onRaise(fn: (t: RaisedThought) => void): void;
   /** recent gate decisions (raises + why-not), newest first — for the console. */
-  recentDecisions(limit?: number): Array<{ ts: number; dockId: string; raised: boolean; detail: string }>;
+  recentDecisions(limit?: number): Array<{ ts: number; botId: string; raised: boolean; detail: string }>;
 }
 const gateRef: { current?: GateApi } = {};
 /** The live GateApi (set when the perception module inits). */
@@ -584,13 +584,13 @@ export function getGateApi(): GateApi | undefined {
  * Mirrors GateApi.onRaise (a single consumer, set once at brain init).
  */
 export interface FinalTranscript {
-  dockId: string;
+  botId: string;
   streamId: string;
   text: string;
   /** the utterance's VAD window (ms epoch) — drives the addressed correlation. */
   startedAt: number;
   endedAt: number;
-  /** correlation id minted at segmentation (`<dockId>:<audioStartMs>`) — threads
+  /** correlation id minted at segmentation (`<botId>:<audioStartMs>`) — threads
    *  this audio segment through snapshot → admit trace → turn trigger → obs. */
   utteranceId?: string;
   /** wall-clock the transcript committed (endedAt = when the SOUND stopped;
@@ -605,11 +605,11 @@ export interface FinalTranscript {
    *  utterance's voice + whether it cleared the match threshold. */
   voice?: { name: string; score?: number; match?: boolean };
 }
-/** A LIVE interim (partial) transcript — emitted mid-utterance for the dock caption
+/** A LIVE interim (partial) transcript — emitted mid-utterance for the bot caption
  *  UI. Cosmetic: the authoritative transcript is still the endpointed FinalTranscript.
  *  seq is monotonic per utterance (resets each utterance) so a stale arrival is dropped. */
 export interface InterimTranscript {
-  dockId: string;
+  botId: string;
   streamId: string;
   text: string;
   startedAt: number;
@@ -618,21 +618,21 @@ export interface InterimTranscript {
 export interface TranscriptApi {
   /** the brain calls this once to receive final transcripts. */
   onFinal(fn: (t: FinalTranscript) => void): void;
-  /** A1.2 echo-gate: the brain reports when the dock's OWN TTS is playing, so
+  /** A1.2 echo-gate: the brain reports when the bot's OWN TTS is playing, so
    *  the STT processor drops audio then (no self-transcribe). Mirrors the brain's
    *  noteSpeech signal (the phone's speech-status frames). */
-  setSpeaking(dockId: string, speaking: boolean): void;
+  setSpeaking(botId: string, speaking: boolean): void;
   /** the brain calls this once to receive LIVE interim (partial) transcripts to
-   *  forward to the dock caption UI. Best-effort; decoupled from onFinal. */
+   *  forward to the bot caption UI. Best-effort; decoupled from onFinal. */
   onInterim(fn: (t: InterimTranscript) => void): void;
   /** the brain calls this once to receive SPEECH-ONSET events (someone started
    *  talking — fired after ~240ms of sustained voice, long before the final).
-   *  Drives the barge-in "polite pause": hold TTS while the dock is mid-reply. */
-  onSpeechStart(fn: (e: { dockId: string; at: number }) => void): void;
-  /** the brain registers HOW to check "is dock X in a listening/followup turn" — the
+   *  Drives the barge-in "polite pause": hold TTS while the bot is mid-reply. */
+  onSpeechStart(fn: (e: { botId: string; at: number }) => void): void;
+  /** the brain registers HOW to check "is bot X in a listening/followup turn" — the
    *  gate that decides whether interims are produced at all (bounds the GPU cost to
    *  active turns, not ambient speech). Until set, NO interims fire. */
-  setListeningResolver(fn: (dockId: string) => boolean): void;
+  setListeningResolver(fn: (botId: string) => boolean): void;
 }
 const transcriptRef: { current?: TranscriptApi } = {};
 /** The live TranscriptApi (set when the perception module inits). */
@@ -643,15 +643,15 @@ export function getTranscriptApi(): TranscriptApi | undefined {
 /** Read-only access to the snapshot store for other modules (the capture/judging
  *  harness needs the snapshots produced during a recorded window). */
 export interface SnapshotsApi {
-  /** Snapshots whose interval overlaps [fromIso, toIso], optionally one dock. */
-  inWindow(fromIso: string, toIso: string, dockId?: string): SnapshotRecord[];
+  /** Snapshots whose interval overlaps [fromIso, toIso], optionally one bot. */
+  inWindow(fromIso: string, toIso: string, botId?: string): SnapshotRecord[];
 }
 const snapshotsRef: { current?: SnapshotsApi } = {};
 export function getSnapshotsApi(): SnapshotsApi | undefined {
   return snapshotsRef.current;
 }
 
-/** The live per-dock `perceive` store (on-device MLKit face-track). Reachable by the
+/** The live per-bot `perceive` store (on-device MLKit face-track). Reachable by the
  *  faceFollow `face-track` capability (the fast face source — §7) and the console.
  *  Set when the perception module inits. */
 const perceiveRef: { current?: PerceiveStore } = {};
@@ -662,13 +662,13 @@ export function getPerceiveStore(): PerceiveStore | undefined {
 
 /** The camera-moving signal, set by main.ts from the MotionExecutor. Perception stays
  *  decoupled from bodylink (clean layering) — main wires the two together. Returns true
- *  if the dock's head panned within the settle window (self-motion, not world change). */
-const cameraMovingRef: { current?: (dockId: string) => boolean } = {};
-export function setCameraMoving(fn: (dockId: string) => boolean): void { cameraMovingRef.current = fn; }
+ *  if the bot's head panned within the settle window (self-motion, not world change). */
+const cameraMovingRef: { current?: (botId: string) => boolean } = {};
+export function setCameraMoving(fn: (botId: string) => boolean): void { cameraMovingRef.current = fn; }
 
 /** The body-command AUDIT sink — main.ts hands this to the MotionExecutor so every servo
  *  command (accepted OR rejected) lands on the perception timeline as a 'bodymotion' record.
- *  Keyed by dock, camera-independent (see bodycmd-log.ts). The ref is filled in init(). */
+ *  Keyed by bot, camera-independent (see bodycmd-log.ts). The ref is filled in init(). */
 const bodyCmdRef: { push?: (e: BodyCmdEntry) => void } = {};
 export function bodyCmdSink(): (e: BodyCmdEntry) => void {
   return (e) => bodyCmdRef.push?.(e);
@@ -678,22 +678,22 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   let state: PerceptionState;
   const snapshots = new SnapshotStore(); // WebRTC vision+speech snapshot records
   snapshotsRef.current = {
-    inWindow: (fromIso, toIso, dockId) =>
-      snapshots.inWindow(fromIso, toIso).filter((r) => !dockId || r.dockId === dockId),
+    inWindow: (fromIso, toIso, botId) =>
+      snapshots.inWindow(fromIso, toIso).filter((r) => !botId || r.botId === botId),
   };
   // ADDRESSED-STAMP (docs/TODO.md §3.0 seam): the BRAIN owns the authoritative addressed-vs-
   // overheard decision (tap / wake / conversation-window latch). It calls this to stamp the
   // decision onto the SPEECH snapshot, so the summarizer, fact-extraction, and the ego can tell
-  // "said TO the dock" from room chatter — instead of treating all speech identically (which made
+  // "said TO the bot" from room chatter — instead of treating all speech identically (which made
   // the ego think overheard workout instructions were addressed to it). Finds the speech record by
   // its utterance end time (± a small tolerance) and patches payload.addressed. Best-effort.
-  markAddressedHandler = (dockId, endedAtMs, addressed) => {
+  markAddressedHandler = (botId, endedAtMs, addressed) => {
     try {
       const to = isoIst(new Date(endedAtMs));
       const win = 4000; // ± tolerance: match the utterance whose end is near endedAtMs
       const from = new Date(endedAtMs - 60_000 + 5.5 * 3600_000).toISOString();
       const cands = snapshots.inWindow(from, isoIst(new Date(endedAtMs + win)))
-        .filter((r) => r.dockId === dockId && r.source.kind === 'speech');
+        .filter((r) => r.botId === botId && r.source.kind === 'speech');
       // the record whose `to` (utterance end) is closest to endedAtMs
       let best: SnapshotRecord | undefined; let bestDist = win;
       for (const r of cands) {
@@ -705,12 +705,12 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   };
   // WOKE THE ROBOT: stamp the enriched addressed record that triggered a wake (so the row shows 🤖).
   // The wake fires synchronously off the enricher result but AFTER the record is written, so we
-  // patch the most recent enriched+addressed record for the dock whose text matches.
-  markWokeHandler = (dockId, text) => {
+  // patch the most recent enriched+addressed record for the bot whose text matches.
+  markWokeHandler = (botId, text) => {
     try {
       const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
       const want = norm(text);
-      const recent = snapshots.list().filter((r) => r.dockId === dockId && r.source.kind === 'enriched'
+      const recent = snapshots.list().filter((r) => r.botId === botId && r.source.kind === 'enriched'
         && (r.payload as { addressedToRobot?: boolean }).addressedToRobot);
       // newest record whose ADDRESSED SEGMENT text matches the wake text (walk from the end). One
       // fused record carries N segments; match the addressed one, not the stitched roll-up.
@@ -724,11 +724,11 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
     } catch { /* best-effort */ }
   };
   const takes = new TakeStore();         // frozen snapshot bundles for A/B replay
-  // LIVE per-dock face-track (the on-device MLKit `perceive` stream, §7) — latest-state,
+  // LIVE per-bot face-track (the on-device MLKit `perceive` stream, §7) — latest-state,
   // NOT the heavy snapshot ring. The faceFollow `face-track` capability reads it.
   const perceive = new PerceiveStore();
   perceiveRef.current = perceive;
-  // Latest produced summary PER DOCK — the head of perception grounding (3.1). Set
+  // Latest produced summary PER BOT — the head of perception grounding (3.1). Set
   // on each successful /snapshots/summarize; read synchronously by the brain facade.
   // PERSISTED to .data (coherence-layer.md §6): the rolling picture is the coherence
   // engine's short-horizon state — a station restart used to amnesia-wipe the day
@@ -738,7 +738,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   const lastSummary = new Map<string, LastSummary>();
   try {
     const raw = JSON.parse(readFileSync(LAST_SUMMARY_FILE, 'utf8')) as Record<string, LastSummary>;
-    for (const [dock, v] of Object.entries(raw)) if (v?.text && v.window?.from) lastSummary.set(dock, v);
+    for (const [bot, v] of Object.entries(raw)) if (v?.text && v.window?.from) lastSummary.set(bot, v);
     if (lastSummary.size) console.log(`[perception] restored ${lastSummary.size} rolling summar${lastSummary.size === 1 ? 'y' : 'ies'} from disk`);
   } catch { /* first boot / no file — fine */ }
   const persistLastSummaries = () => {
@@ -747,7 +747,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       writeFileSync(LAST_SUMMARY_FILE, JSON.stringify(Object.fromEntries(lastSummary), null, 2));
     } catch (err) { console.warn(`[perception] last-summary persist failed: ${String(err)}`); }
   };
-  // The unified per-dock MEMORY store (Decision 4) — durable sqlite, gemini-embedded
+  // The unified per-bot MEMORY store (Decision 4) — durable sqlite, gemini-embedded
   // for semantic recall. Backs the recall_memory/inspect/remember/update/forget tools.
   const memory = new MemoryStore(orbitDb(), geminiEmbedder());
   const sidecars = new SidecarSupervisor(); // start/stop the MLX sidecars from the console
@@ -761,16 +761,16 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   const voiceId = new VoiceIdService(VOICE_GALLERY_PATH, VOICE_CLIPS_DIR);
   // A1.2: the brain registers onFinal (via TranscriptApi) to receive each final
   // utterance; we hold the single handler and forward speech-watch's events to it.
-  // It also reports `speaking` per dock (echo-gate) — speech-watch drops audio then.
+  // It also reports `speaking` per bot (echo-gate) — speech-watch drops audio then.
   let finalHandler: ((t: FinalTranscript) => void) | undefined;
-  // LIVE INTERIMS: the brain registers a handler (to forward partials to the dock UI)
+  // LIVE INTERIMS: the brain registers a handler (to forward partials to the bot UI)
   // and a listening-resolver (the gate — only produce interims during an active turn).
   let interimHandler: ((t: InterimTranscript) => void) | undefined;
-  let listeningResolver: ((dockId: string) => boolean) | undefined;
-  let speechStartHandler: ((e: { dockId: string; at: number }) => void) | undefined;
-  // Echo-gate: a dock is "speaking" while its TTS plays AND for a short tail after
+  let listeningResolver: ((botId: string) => boolean) | undefined;
+  let speechStartHandler: ((e: { botId: string; at: number }) => void) | undefined;
+  // Echo-gate: a bot is "speaking" while its TTS plays AND for a short tail after
   // (TTS reverb + AEC settle still leak into the mic just after speech-status off).
-  // Map dockId → epoch ms until which it counts as speaking.
+  // Map botId → epoch ms until which it counts as speaking.
   //
   // CRITICAL: the deadline is ALWAYS FINITE and self-healing. `speaking:true` does
   // NOT latch forever — it sets a bounded window that each subsequent frame extends.
@@ -783,8 +783,8 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   const speakingUntil = new Map<string, number>();
   transcriptRef.current = {
     onFinal: (fn) => { finalHandler = fn; },
-    setSpeaking: (dockId, on) => {
-      speakingUntil.set(dockId, Date.now() + (on ? SPEAK_ON_WINDOW_MS : SPEAK_TAIL_MS));
+    setSpeaking: (botId, on) => {
+      speakingUntil.set(botId, Date.now() + (on ? SPEAK_ON_WINDOW_MS : SPEAK_TAIL_MS));
     },
     onInterim: (fn) => { interimHandler = fn; },
     onSpeechStart: (fn) => { speechStartHandler = fn; },
@@ -806,15 +806,15 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   enricher_.model = process.env.PERCEPTION_ENRICH_MODEL
     || 'gemini-2.5-flash-lite';
   if (!process.env.PERCEPTION_ENRICH_MODEL) { enricher_.speech = false; enricher_.nonSpeech = false; }
-  // CONTEXT-AWARE: assemble the recent-discussion context for a dock (rolling summary
+  // CONTEXT-AWARE: assemble the recent-discussion context for a bot (rolling summary
   // + who's present) so Gemini disambiguates names/topic/homophones. Cheap (a few
   // hundred chars; audio dominates the cost).
-  const bgContext = (dockId: string): string => {
+  const bgContext = (botId: string): string => {
     const parts: string[] = [];
-    const sum = lastSummary.get(dockId)?.text;
+    const sum = lastSummary.get(botId)?.text;
     if (sum) parts.push(`Recent: ${sum.slice(0, 600)}`);
     const names = [...new Set(
-      snapshots.list().filter((r) => r.dockId === dockId && r.source.kind === 'identity')
+      snapshots.list().filter((r) => r.botId === botId && r.source.kind === 'identity')
         .slice(-8)
         .flatMap((r) => ((r.payload.faces as Array<{ name?: string | null }> | undefined) ?? [])
           .map((f) => f.name).filter((n): n is string => !!n)),
@@ -826,60 +826,60 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   // ONE context-aware call that lands the authoritative diarized transcript (+ per-segment
   // acoustic read: source/kind/salience/addressed). This REPLACES the old two enricher calls
   // (speech-details patch + per-impulse sound). Always on; parakeet is live-only.
-  const enrich = (pcm: Int16Array, rate: number, dockId: string, context: import('./processors/audio-enricher.js').EnrichContext) =>
-    enrichAudio(pcm, rate, enricher_.model, context, dockId); // model is live-selectable from the console
-  const enrichCtx = (dockId: string): import('./processors/audio-enricher.js').EnrichContext => {
+  const enrich = (pcm: Int16Array, rate: number, botId: string, context: import('./processors/audio-enricher.js').EnrichContext) =>
+    enrichAudio(pcm, rate, enricher_.model, context, botId); // model is live-selectable from the console
+  const enrichCtx = (botId: string): import('./processors/audio-enricher.js').EnrichContext => {
     const names = [...new Set(
-      snapshots.list().filter((r) => r.dockId === dockId && r.source.kind === 'identity').slice(-8)
+      snapshots.list().filter((r) => r.botId === botId && r.source.kind === 'identity').slice(-8)
         .flatMap((r) => ((r.payload.faces as Array<{ name?: string | null }> | undefined) ?? [])
           .map((f) => f.name).filter((n): n is string => !!n)),
     )];
-    return { recentTranscript: bgContext(dockId) || undefined, present: names };
+    return { recentTranscript: bgContext(botId) || undefined, present: names };
   };
   const stt = speechWatchProcessor(
     snapshots,
     (e) => finalHandler?.(e),
-    (dockId) => Date.now() < (speakingUntil.get(dockId) ?? 0),
-    // LIVE INTERIMS → brain → directed caption frame to the dock. Gated on the
+    (botId) => Date.now() < (speakingUntil.get(botId) ?? 0),
+    // LIVE INTERIMS → brain → directed caption frame to the bot. Gated on the
     // brain's listening-resolver (only during an active listening/followup turn);
     // if the brain never registers one, interims never fire (resolver stays undefined).
     (e) => interimHandler?.(e),
-    (dockId) => listeningResolver?.(dockId) ?? false,
+    (botId) => listeningResolver?.(botId) ?? false,
     enrich,
     enrichCtx,
     // the enricher's addressed in-room segments → the brain's wake fallback.
     // enricher-addressed → brain, SYNCHRONOUS (no batching between detect and send); pass the
     // enricher's ACTUAL address confidence + directive (was hardcoded 0.7/empty — wasted signal).
-    (e) => bgAddressedHandler?.({ dockId: e.dockId, directive: e.directive, transcript: e.text, conf: e.conf }),
+    (e) => bgAddressedHandler?.({ botId: e.botId, directive: e.directive, transcript: e.text, conf: e.conf }),
     registerEnrichPathSink, // live speech / non-speech trigger gates → each detector
     voiceId, // 🎙→👤 voice fingerprint on finals (observe-only)
     // SPEECH ONSET → brain (barge-in "polite pause"): someone started talking —
-    // if the dock is mid-reply the brain holds its TTS until the final decides.
+    // if the bot is mid-reply the brain holds its TTS until the final decides.
     (e) => speechStartHandler?.(e),
   ); // 🎙 speech (exposes flushAll)
-  // 🤖 bodymotion — the robot's own body/gaze stream: one record per servo command (dock-keyed,
+  // 🤖 bodymotion — the robot's own body/gaze stream: one record per servo command (bot-keyed,
   // camera-independent). Fills the module ref so main.ts's MotionExecutor wiring pushes every
   // command here. (Consolidated: the old thin camera-ego processor is gone — "is the head moving
   // now?" is answered by MotionExecutor.recentlyMoved, which vision + identity read directly.)
   const bodyLog = bodyCmdLog(snapshots);
   bodyCmdRef.push = (e) => bodyLog.push(e);
-  // Vision reuses the face processor's decoded frame (ONE ffmpeg per dock, not two). The
+  // Vision reuses the face processor's decoded frame (ONE ffmpeg per bot, not two). The
   // camera-moving signal comes from the MotionExecutor (set by main via setCameraMoving) —
   // its lastMotionAt/recentlyMoved is the real "my head just moved" signal (the single source
   // of truth for self-motion, now that the old moving/stationary bodymotion flag is gone).
   const vision = visionSnapshotProcessor(snapshots, (sid) => face.currentFrame(sid),
-    (dockId) => cameraMovingRef.current?.(dockId) ?? false); // 👁 vision + self-motion tag
+    (botId) => cameraMovingRef.current?.(botId) ?? false); // 👁 vision + self-motion tag
 
-  /** Publish a result directed to its dock + an undirected copy (state/console). */
+  /** Publish a result directed to its bot + an undirected copy (state/console). */
   function fanResult(r: PerceptionResult): void {
-    bus.publish({ topic: 'perception', kind: r.kind, payload: r, source: 'station', to: r.dockId });
+    bus.publish({ topic: 'perception', kind: r.kind, payload: r, source: 'station', to: r.botId });
     bus.publish({ topic: 'perception', kind: r.kind, payload: r, source: 'station' });
   }
 
   return {
     name: 'perception',
     topic: 'perception',
-    description: 'stream-processing results + per-dock world-state (presence, identity, …)',
+    description: 'stream-processing results + per-bot world-state (presence, identity, …)',
 
     init(b: Bus) {
       bus = b;
@@ -897,15 +897,15 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       hub.register(vision); // 👁 vision (qwen, no identity)
       hub.register(identitySnapshotProcessor(snapshots, // 👤 identity (face-api + boxes)
         (sid) => face.recognizeAllCurrent(sid),
-        // ego-aware: don't drop people mid-move. Same dock-keyed self-motion signal vision uses
+        // ego-aware: don't drop people mid-move. Same bot-keyed self-motion signal vision uses
         // (motion.recentlyMoved via setCameraMoving) — the old bodymotion.current() flag is gone.
-        (dockId) => cameraMovingRef.current?.(dockId) ?? false));
+        (botId) => cameraMovingRef.current?.(botId) ?? false));
 
-      // Summarize a dock's recent window and cache it as `lastSummary` (so grounding
+      // Summarize a bot's recent window and cache it as `lastSummary` (so grounding
       // goes live). Shared by force_get_current, the console, and the A1.5
       // auto-summarizer. `flush` (default true) force-ends the in-flight tail first.
       const summarizeWindowAndCache = async (
-        dockId: string, opts?: { streamId?: string; windowMs?: number; flush?: boolean; cache?: boolean; captures?: number },
+        botId: string, opts?: { streamId?: string; windowMs?: number; flush?: boolean; cache?: boolean; captures?: number },
       ): Promise<{ summary: string; error?: string; window: { from: string; to: string } }> => {
         // Anchor the window START before the (possibly multi-second) captures, so the
         // window is GUARANTEED to span every fresh read regardless of inference time.
@@ -931,7 +931,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         const fromIso = isoIst(new Date(Date.now() - windowMs));
         // exclude prior SUMMARY records: a summary must digest the streams, not itself.
         const recs = dropSupersededSpeech(snapshots.inWindowWithState(fromIso, toIso)
-          .filter((r) => r.dockId === dockId && r.source.kind !== 'summary'));
+          .filter((r) => r.botId === botId && r.source.kind !== 'summary'));
         // KEYFRAMES as the tie-breaker: the small VLM (qwen-3B) is inconsistent and, on a
         // sparse window, a single wrong sentence ("a person on a pull-up bar" for straps on a
         // hook) becomes the headline with nothing to check it. Send the actual keyframes so
@@ -947,8 +947,8 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         // NOT overwrite the 60s background sense — it's a momentary answer, not the
         // ongoing context — so it passes cache:false.
         if (result.summary && !result.error && opts?.cache !== false) {
-          lastSummary.set(dockId, {
-            dockId, text: result.summary,
+          lastSummary.set(botId, {
+            botId, text: result.summary,
             window: { from: fromIso, to: toIso }, computedAt: Date.now(),
           });
           persistLastSummaries();
@@ -956,7 +956,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           // Durable facts come from the trim pass (extractFactsFromSpan), not from these
           // pulses; the Studio shows them, and the summarize input above excludes them.
           snapshots.add(makeSnapshot({
-            dockId,
+            botId,
             source: { id: 'rolling-summary', kind: 'summary', device: 'station', host: 'station' },
             model: { name: 'gemini-summarizer', endpoint: 'in-process' },
             from: new Date(fromIso), to: new Date(toIso),
@@ -970,15 +970,15 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       };
 
       // Perception grounding facade for the brain (3.1): synchronously build the
-      // per-turn context block for a dock — last summary (with staleness) + the raw
-      // stream since it, from this dock's records. No network; the brain injects it.
+      // per-turn context block for a bot — last summary (with staleness) + the raw
+      // stream since it, from this bot's records. No network; the brain injects it.
       groundingRef.current = {
-        forDock(dockId: string, opts?: { coherent?: boolean }): string | undefined {
+        forBot(botId: string, opts?: { coherent?: boolean }): string | undefined {
           const now = Date.now();
-          // this dock's recent records (the store mixes docks; records are tagged).
-          const recent = dropSupersededSpeech(snapshots.list().filter((r) => r.dockId === dockId && r.source.kind !== 'summary'));
+          // this bot's recent records (the store mixes bots; records are tagged).
+          const recent = dropSupersededSpeech(snapshots.list().filter((r) => r.botId === botId && r.source.kind !== 'summary'));
           const block = buildGrounding({
-            last: lastSummary.get(dockId) ?? null,
+            last: lastSummary.get(botId) ?? null,
             recent,
             now,
             nowIso: isoIst(new Date(now)),
@@ -987,12 +987,12 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           // PASSIVE long-term memory: append a small, confidence-ranked slice of durable
           // beliefs about WHO IS PRESENT (so the agent knows what it knows without calling
           // recall_memory). Best-effort + synchronous: read recent active beliefs for this
-          // dock and let the pure slice filter/rank/cap. Present-subject relevance is a
+          // bot and let the pure slice filter/rank/cap. Present-subject relevance is a
           // light filter — if we can name who's here, prefer their beliefs.
           let memBlock = '';
           try {
             const present = presentNamesFromRecent(recent);   // names in the latest identity record
-            const rows = memory.recent(dockId, 40);            // active beliefs, recent-first
+            const rows = memory.recent(botId, 40);            // active beliefs, recent-first
             const cand = rows
               // prefer beliefs about a present person; if we know nobody's here, keep all
               // (high-confidence general facts still worth surfacing).
@@ -1004,23 +1004,23 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           const out = [block, memBlock].filter(Boolean).join('\n\n');
           return out || undefined;
         },
-        async forceCurrent(dockId, streamId, windowMs) {
+        async forceCurrent(botId, streamId, windowMs) {
           // Flush the in-flight tail (so "right now" is captured), then summarize a TIGHT
           // window around it. captures:FORCE_GET_CAPTURES — take several fresh reads so the
           // summarizer reconciles the inconsistent small-model object-ID (majority wins).
           // cache:false — this momentary read must not overwrite the 60s background sense
           // (lastSummary). force_get_current is the deliberate, on-demand path; the A1.5
           // auto-summarizer caches via the same helper (single capture).
-          return summarizeWindowAndCache(dockId, {
+          return summarizeWindowAndCache(botId, {
             streamId, windowMs, flush: true, cache: false, captures: FORCE_GET_CAPTURES,
           });
         },
       };
 
-      salientPulseRef.current = (dockId: string) => {
+      salientPulseRef.current = (botId: string) => {
         let latest: string | null = null;
         for (const r of snapshots.list()) {
-          if (r.dockId !== dockId || r.source.kind === 'summary' || !isSalient(r)) continue;
+          if (r.botId !== botId || r.source.kind === 'summary' || !isSalient(r)) continue;
           if (r.source.kind === 'bodymotion') continue; // the robot's own motion is not a world event
           if (!latest || r.interval.to > latest) latest = r.interval.to;
         }
@@ -1029,25 +1029,25 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
 
       // FEEDBACK PAIRS: remark → wait one minute → pair with the salient reaction.
       const REACTION_WINDOW_MS = 60_000;
-      selfRemarkRef.current = (dockId: string, text: string) => {
+      selfRemarkRef.current = (botId: string, text: string) => {
         const saidAtIso = isoIst(new Date());
         const t = setTimeout(() => {
           try {
             const reactions = snapshots.list()
-              .filter((r) => r.dockId === dockId && r.interval.from > saidAtIso && r.source.kind !== 'summary')
+              .filter((r) => r.botId === botId && r.interval.from > saidAtIso && r.source.kind !== 'summary')
               .filter(isSalient)
               .slice(-4)
               .map((r) => `${r.source.kind}: ${(r.payload.text ?? '').toString().trim()}`)
               .filter((l) => l.length > 8);
             const reaction = reactions.length ? reactions.join(' · ') : 'no visible reaction';
             snapshots.add(makeSnapshot({
-              dockId,
+              botId,
               source: { id: 'feedback-pair', kind: 'summary', device: 'station', host: 'station' },
               model: { name: 'feedback-loop', endpoint: 'in-process' },
               from: new Date(Date.now() - REACTION_WINDOW_MS), to: new Date(),
               payload: { text: `orbit remarked unprompted: "${text}". Reaction in the following minute: ${reaction}.` },
             }));
-            console.log(`[coherence] feedback pair recorded for ${dockId} (${reactions.length} reaction records)`);
+            console.log(`[coherence] feedback pair recorded for ${botId} (${reactions.length} reaction records)`);
           } catch (err) { console.warn(`[coherence] feedback pair failed: ${String(err)}`); }
         }, REACTION_WINDOW_MS);
         t.unref?.();
@@ -1065,9 +1065,9 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         remember: (m) => memory.remember({ ...m, derivation: 'observed' }),
         update: (id, patch) => memory.revise(id, patch),
         forget: (id) => memory.forget(id),
-        subjects: (dockId) => memory.subjects(dockId),
-        recent: (dockId, limit) => memory.recent(dockId, limit),
-        count: (dockId) => memory.count(dockId),
+        subjects: (botId) => memory.subjects(botId),
+        recent: (botId, limit) => memory.recent(botId, limit),
+        count: (botId) => memory.count(botId),
       };
 
       // PROACTIVE ATTENTION GATE (Phase 5) — watches the snapshot stream and raises a
@@ -1077,16 +1077,16 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       // recent decisions.
       const gateCfg: GateConfig = { ...DEFAULT_GATE_CONFIG };
       let raiseHandler: ((t: RaisedThought) => void) | undefined;
-      const decisions: Array<{ ts: number; dockId: string; raised: boolean; detail: string }> = [];
-      const noteDecision = (dockId: string, o: GateOutcome) => {
+      const decisions: Array<{ ts: number; botId: string; raised: boolean; detail: string }> = [];
+      const noteDecision = (botId: string, o: GateOutcome) => {
         // log only RAISES and the gate being enabled-but-quiet for an interesting
         // reason (skip the constant "gate disabled" noise).
         if (!o.raise && (o.reason === 'gate disabled' || o.reason === 'nothing worth raising')) return;
-        decisions.push({ ts: Date.now(), dockId, raised: o.raise, detail: o.raise ? `${o.kind}: ${o.text}` : o.reason });
+        decisions.push({ ts: Date.now(), botId, raised: o.raise, detail: o.raise ? `${o.kind}: ${o.text}` : o.reason });
         if (decisions.length > 50) decisions.splice(0, decisions.length - 50);
       };
       startGateWatcher(snapshots, () => gateCfg, (t) => raiseHandler?.(t), noteDecision,
-        (dockId) => cameraMovingRef.current?.(dockId) ?? false);
+        (botId) => cameraMovingRef.current?.(botId) ?? false);
 
       // Durable perception retention + SELF-COMPRESSION (§7c). The ONE summarizer pass, at trim,
       // per closed clock-hour, produces TWO outputs (apart from each other, one checkpoint):
@@ -1107,30 +1107,30 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       (trimTimer as { unref?: () => void }).unref?.();
 
       // A1.5 auto-summarizer: keep grounding's lastSummary fresh without a manual
-      // /summarize. Per active dock (those with recent records), on a debounced
-      // cadence, fuse the recent window + cache it. Cheap: skips idle docks +
+      // /summarize. Per active bot (those with recent records), on a debounced
+      // cadence, fuse the recent window + cache it. Cheap: skips idle bots +
       // throttles busy ones (shouldSummarize). OFF if PERCEPTION_AUTO_SUMMARY=0.
       if (process.env.PERCEPTION_AUTO_SUMMARY !== '0') {
-        // Count records per dock from one store scan, memoized for a beat so the
-        // auto-summarizer's activeDocks()+countFor(d)×N calls in a single tick
-        // share ONE pass over snapshots (instead of rescanning per dock).
+        // Count records per bot from one store scan, memoized for a beat so the
+        // auto-summarizer's activeBots()+countFor(d)×N calls in a single tick
+        // share ONE pass over snapshots (instead of rescanning per bot).
         let countCache: { at: number; map: Map<string, number> } | null = null;
-        const dockCounts = (): Map<string, number> => {
+        const botCounts = (): Map<string, number> => {
           const now = Date.now();
           if (countCache && now - countCache.at < 1_000) return countCache.map;
           const m = new Map<string, number>();
           for (const r of snapshots.list()) {
             if (r.source.kind === 'summary') continue; // the pulse must not feed its own trigger
             if ((r.payload as { gap?: boolean }).gap) continue; // frame-accounting gaps aren't new CONTENT — don't trigger a summary of "nothing happened"
-            m.set(r.dockId, (m.get(r.dockId) ?? 0) + 1);
+            m.set(r.botId, (m.get(r.botId) ?? 0) + 1);
           }
           countCache = { at: now, map: m };
           return m;
         };
         startAutoSummarizer({
           store: snapshots,
-          activeDocks: () => [...dockCounts().keys()],
-          countFor: (d) => dockCounts().get(d) ?? 0,
+          activeBots: () => [...botCounts().keys()],
+          countFor: (d) => botCounts().get(d) ?? 0,
           summarizeAndCache: async (d) => { await summarizeWindowAndCache(d, { flush: true }); },
           log: (m) => console.log(m),
         });
@@ -1243,14 +1243,14 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         knownNames() { return gallery.names(); },
       };
 
-      // Agent-driven enrollment over the WS: the dock's `remember_face` tool
+      // Agent-driven enrollment over the WS: the bot's `remember_face` tool
       // publishes `perception`/`enroll-request {name}`; we enroll the face it's
       // currently streaming (streamId = the app's peer id = msg.source) and reply
-      // `enroll-result` directed back to that dock.
+      // `enroll-result` directed back to that bot.
       bus.on('perception', (msg) => {
         if (msg.source === 'station') return;
         const p = msg.payload as { name?: string; reqId?: string; photo?: string } | null;
-        // The dock sends `photo` = its CLEAN on-device camera JPEG (base64). We
+        // The bot sends `photo` = its CLEAN on-device camera JPEG (base64). We
         // recognize/enroll from THAT directly — no dependency on the live WebRTC
         // stream (which decodes lossily and drops). This is the on-demand path.
         if (msg.kind === 'enroll-request') {
@@ -1273,10 +1273,10 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           const reqId = p?.reqId;
           void describeAllBase64(p?.photo ?? '').then((faces) => {
             // Classify EVERY face: confident name, tentative name, or unknown —
-            // each tagged with its side (left/center/right) so the dock can say
+            // each tagged with its side (left/center/right) so the bot can say
             // "Guru on the left, someone I don't know on the right". The
             // confident/tentative split is [classifyDistance] — ONE definition;
-            // the raw confidence rides along for display only (the dock must
+            // the raw confidence rides along for display only (the bot must
             // act on the categorical fields, never re-threshold the float).
             const people = faces.map((f) => {
               const m = gallery.match(f.descriptor, TENTATIVE_THRESHOLD);
@@ -1288,7 +1288,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
                 side: sideOf(f.cx),
               };
             });
-            // Back-compat single fields (the dock caches one identity): pick the
+            // Back-compat single fields (the bot caches one identity): pick the
             // best confident match, else the best tentative.
             const confident = people.filter((x) => x.name).sort((a, b) => b.confidence - a.confidence);
             const tentatives = people.filter((x) => !x.name && x.tentative).sort((a, b) => b.confidence - a.confidence);
@@ -1317,7 +1317,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       // The `perceive` stream (docs/decision-traces/facefollow-and-actuator-lease.md §7):
       // the phone forwards its on-device MLKit face perception (~1 Hz, deduped on the
       // phone) as topic `perceive`, kind `frame`. We resolve the originating peer to its
-      // dock (same peer→dock mapping snapshots use) and stash it as the dock's LIVE
+      // bot (same peer→bot mapping snapshots use) and stash it as the bot's LIVE
       // latest face-track — NOT the heavy snapshot ring (this is high-rate geometry the
       // faceFollow loop reads, history nobody needs).
       bus.on('perceive', (msg) => {
@@ -1331,16 +1331,16 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         if (msg.kind === 'telemetry') {
           const t = msg.payload as { framesIn?: number; facePasses?: number; faceHits?: number; lastFaceMsAgo?: number; intervalMs?: number } | null;
           if (t) {
-            const dockId = getHub().resolveDock(msg.source);
-            console.log(`[perceive-tel] ${dockId} framesIn=${t.framesIn} passes=${t.facePasses} hits=${t.faceHits} lastFace=${t.lastFaceMsAgo}ms interval=${t.intervalMs}ms`);
+            const botId = getHub().resolveBot(msg.source);
+            console.log(`[perceive-tel] ${botId} framesIn=${t.framesIn} passes=${t.facePasses} hits=${t.faceHits} lastFace=${t.lastFaceMsAgo}ms interval=${t.intervalMs}ms`);
           }
           return;
         }
         if (msg.kind !== 'frame') return;
         const payload = msg.payload as PerceivePayload | null;
         if (!payload || !Array.isArray(payload.faces)) return;
-        const dockId = getHub().resolveDock(msg.source);
-        perceive.update(dockId, payload);
+        const botId = getHub().resolveBot(msg.source);
+        perceive.update(botId, payload);
         // TODO(perceive→ring): optionally fold payload.identity into the SnapshotStore
         // (the ring already models that kind) so it joins the recall record. Deferred:
         // the on-device identity here would need the same CONFIRM/DROP hysteresis the
@@ -1349,15 +1349,15 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         // (Emotion is no longer on this stream — the station's face-api handles it.)
       });
 
-      // Generic reconnect snapshot: when a dock (re)joins, push it its current
+      // Generic reconnect snapshot: when a bot (re)joins, push it its current
       // world-state so the agent re-grounds immediately (identity is one field).
       bus.on('station', (msg) => {
         if (msg.kind !== 'peer-joined') return;
-        const p = msg.payload as { caps?: string[]; id?: string; dock?: string } | null;
+        const p = msg.payload as { caps?: string[]; id?: string; bot?: string } | null;
         // re-ground whichever component renders identity/face state (the phone
         // declares the 'face' cap) — routing by capability, not role.
-        if (!p?.dock || !(p.caps ?? []).includes('face')) return;
-        const ws = state.get(p.dock);
+        if (!p?.bot || !(p.caps ?? []).includes('face')) return;
+        const ws = state.get(p.bot);
         if (ws) bus.publish({ topic: 'perception', kind: 'snapshot', payload: ws, source: 'station', to: p.id });
       });
     },
@@ -1370,42 +1370,42 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         return true;
       }
       // ── HISTORY (offline review) — the persisted perception on disk (§7c), so the console
-      // can show a dock that ISN'T live-streaming right now. Keyed by STABLE dock name, so an
-      // offline dock (and one reconnecting with a new peerId) is the same history.
-      // GET /docks → [{ dock, from, to, lastSeen, hasSummaries, days }] — every dock with
+      // can show a bot that ISN'T live-streaming right now. Keyed by STABLE bot name, so an
+      // offline bot (and one reconnecting with a new peerId) is the same history.
+      // GET /bots → [{ bot, from, to, lastSeen, hasSummaries, days }] — every bot with
       //   on-disk history. The console UNIONS this with /media/status producers (live ∪ history)
       //   to build its source selector; `live` is computed client-side against that producer list.
-      if (req.method === 'GET' && subPath === '/docks') {
-        json(res, 200, listDockHistory());
+      if (req.method === 'GET' && subPath === '/bots') {
+        json(res, 200, listBotHistory());
         return true;
       }
-      // GET /history?dock=X[&from=ISO&to=ISO] → the persisted timeline for a pinned window,
+      // GET /history?bot=X[&from=ISO&to=ISO] → the persisted timeline for a pinned window,
       //   in the SAME SnapshotRecord shape as /snapshots (so the console timeline renders it
       //   unchanged; span-summaries ride in as kind:'summary' rows = the older, lossy fidelity).
-      //   Defaults to the full retained span for the dock when from/to are omitted.
+      //   Defaults to the full retained span for the bot when from/to are omitted.
       if (req.method === 'GET' && subPath === '/history') {
         const u = new URL(req.url ?? '', 'http://x');
-        const dock = u.searchParams.get('dock') ?? '';
-        if (!dock) { json(res, 400, { error: 'dock query param required' }); return true; }
-        const hist = dockHistory(dock);
+        const bot = u.searchParams.get('bot') ?? '';
+        if (!bot) { json(res, 400, { error: 'bot query param required' }); return true; }
+        const hist = botHistory(bot);
         const fromIso = u.searchParams.get('from') || hist?.from || isoIst(new Date(Date.now() - 6 * 3600_000));
         const toIso = u.searchParams.get('to') || hist?.to || isoIst(new Date());
         // raw records + the compressed older tail, merged and sorted (the timeline expects one feed).
         const recs = [
-          ...recordsInWindow(dock, fromIso, toIso),
-          ...spanSummariesInWindow(dock, fromIso, toIso),
+          ...recordsInWindow(bot, fromIso, toIso),
+          ...spanSummariesInWindow(bot, fromIso, toIso),
         ].sort((a, b) => (a.interval.from < b.interval.from ? -1 : a.interval.from > b.interval.from ? 1 : 0));
-        json(res, 200, { dock, window: { from: fromIso, to: toIso }, records: recs });
+        json(res, 200, { bot, window: { from: fromIso, to: toIso }, records: recs });
         return true;
       }
-      // The dock's LATEST on-device face-track (the `perceive` stream, §7) — live state
-      // for the console + debugging. GET /api/perception/:dockId/perceive → { ts, payload }
-      // or { error } when nothing's arrived. Must precede the bare /:dockId catch-all.
+      // The bot's LATEST on-device face-track (the `perceive` stream, §7) — live state
+      // for the console + debugging. GET /api/perception/:botId/perceive → { ts, payload }
+      // or { error } when nothing's arrived. Must precede the bare /:botId catch-all.
       const pm = subPath.match(/^\/([^/]+)\/perceive$/);
       if (pm && req.method === 'GET') {
-        const dockId = decodeURIComponent(pm[1]!);
-        const entry = perceive.latest(dockId);
-        json(res, 200, entry ?? { error: 'no perceive frame', dockId });
+        const botId = decodeURIComponent(pm[1]!);
+        const entry = perceive.latest(botId);
+        json(res, 200, entry ?? { error: 'no perceive frame', botId });
         return true;
       }
       // ── SIDECAR HEALTH — the two MLX apps are the only out-of-process pieces
@@ -1450,7 +1450,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       // ── DEBUG: run face recognition on an arbitrary photo (base64 JPEG) ──
       // POST /recognize {photoB64} → RecognizeOut. The off-device adjudicator for
       // visual_search false-positives: "who does the gallery think is in THIS
-      // saved frame, at what confidence?" — without standing in front of the dock.
+      // saved frame, at what confidence?" — without standing in front of the bot.
       if (req.method === 'POST' && subPath === '/recognize') {
         const b = await parseBody<{ photoB64?: string }>(req);
         if (!b.photoB64) { json(res, 400, { error: 'photoB64 (base64 JPEG) required' }); return true; }
@@ -1461,21 +1461,21 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         return true;
       }
 
-      // ── MEMORY (Decision 4) — the console's memory inspector (4c). dock-scoped. ──
-      // GET /memory?dock=X[&query=&subject=&type=&inactive=1] → recall/list
+      // ── MEMORY (Decision 4) — the console's memory inspector (4c). bot-scoped. ──
+      // GET /memory?bot=X[&query=&subject=&type=&inactive=1] → recall/list
       if (req.method === 'GET' && subPath === '/memory') {
         const u = new URL(req.url ?? '', 'http://x');
-        const dock = u.searchParams.get('dock') ?? '';
-        if (!dock) { json(res, 400, { error: 'dock query param required' }); return true; }
+        const bot = u.searchParams.get('bot') ?? '';
+        if (!bot) { json(res, 400, { error: 'bot query param required' }); return true; }
         const rows = await memory.recall({
-          dockId: dock,
+          botId: bot,
           query: u.searchParams.get('query') || undefined,
           subject: u.searchParams.get('subject') || undefined,
           type: (u.searchParams.get('type') as MemoryType) || undefined,
           includeInactive: u.searchParams.get('inactive') === '1',
           limit: Number(u.searchParams.get('limit') ?? 50),
         });
-        json(res, 200, { count: memory.count(dock), subjects: memory.subjects(dock), memories: rows });
+        json(res, 200, { count: memory.count(bot), subjects: memory.subjects(bot), memories: rows });
         return true;
       }
       // GET /memory/item/:id → one memory + its lineage (the "why" view)
@@ -1487,11 +1487,11 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         json(res, 200, { memory: m, lineage: memory.lineage(id) });
         return true;
       }
-      // POST /memory {dock, type, subject?, claim, confidence?} → remember (console add)
+      // POST /memory {bot, type, subject?, claim, confidence?} → remember (console add)
       if (req.method === 'POST' && subPath === '/memory') {
-        const b = await parseBody<{ dock?: string; type?: MemoryType; subject?: string; claim?: string; confidence?: number }>(req);
-        if (!b.dock || !b.claim?.trim()) { json(res, 400, { error: 'dock + claim required' }); return true; }
-        const id = await memory.remember({ dockId: b.dock, type: b.type || 'fact', subject: b.subject, claim: b.claim.trim(), confidence: b.confidence });
+        const b = await parseBody<{ bot?: string; type?: MemoryType; subject?: string; claim?: string; confidence?: number }>(req);
+        if (!b.bot || !b.claim?.trim()) { json(res, 400, { error: 'bot + claim required' }); return true; }
+        const id = await memory.remember({ botId: b.bot, type: b.type || 'fact', subject: b.subject, claim: b.claim.trim(), confidence: b.confidence });
         json(res, 200, { ok: true, id });
         return true;
       }
@@ -1517,15 +1517,15 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       if (req.method === 'GET' && subPath === '/snapshots') {
         const q = new URL(req.url ?? '', 'http://x').searchParams;
         const limit = Number(q.get('limit') ?? 300);
-        // ?dock=X scopes to one dock/stream's snapshots (the console source selector);
+        // ?bot=X scopes to one bot/stream's snapshots (the console source selector);
         // omitted/all = the merged feed across every producer.
-        const dock = q.get('dock');
+        const bot = q.get('bot');
         // ?kind=X scopes to one stream (e.g. 'bodymotion' for the body-command stream).
         // Filter BEFORE limiting so you get the last N OF THAT KIND, not the last N overall
         // (else a rare kind is buried under high-rate vision/speech and returns empty).
         const kind = q.get('kind');
         let recs = snapshots.list();
-        if (dock && dock !== 'all') recs = recs.filter((r) => r.dockId === dock);
+        if (bot && bot !== 'all') recs = recs.filter((r) => r.botId === bot);
         if (kind && kind !== 'all') recs = recs.filter((r) => r.source.kind === kind);
         json(res, 200, recs.slice(-limit));
         return true;
@@ -1555,7 +1555,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       if (req.method === 'POST' && subPath === '/snapshots/summarize') {
         const body = await parseBody<
           { windowMs?: number; fromIso?: string; toIso?: string;
-            withKeyframes?: boolean; maxKeyframes?: number; model?: string; dock?: string }>(req);
+            withKeyframes?: boolean; maxKeyframes?: number; model?: string; bot?: string }>(req);
         // Prefer EXPLICIT bounds (the client pins the window at click time so the
         // log and the LLM input agree exactly). Fall back to windowMs = [now-w, now]
         // for older callers. inWindowWithState = overlap + carried-in state streams.
@@ -1564,30 +1564,30 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         // inWindowWithState carries forward the last identity/bodymotion BEFORE the
         // window, so the summary knows the camera/presence state it ENTERED with
         // (a pan or a person that last changed before the window isn't lost).
-        // ?dock scopes the summary to one source (the console selector); else all.
+        // ?bot scopes the summary to one source (the console selector); else all.
         // Exclude prior SUMMARY records: a summary must digest the raw streams, not itself
         // (the comment below promised this; the filter was missing → summaries fed on their
         // own past output, drifting). Matches the auto/background path.
         let recs = snapshots.inWindowWithState(fromIso, toIso)
           .filter((r) => r.source.kind !== 'summary')
-          .filter((r) => !body.dock || body.dock === 'all' || r.dockId === body.dock);
-        // OFFLINE HISTORY: when this window is scoped to one dock and the ring has nothing for it
-        // (an offline dock, or a window older than the ~1000-record ring), fall back to the durable
+          .filter((r) => !body.bot || body.bot === 'all' || r.botId === body.bot);
+        // OFFLINE HISTORY: when this window is scoped to one bot and the ring has nothing for it
+        // (an offline bot, or a window older than the ~1000-record ring), fall back to the durable
         // on-disk records so "Summarize" works over persisted history, not just the live tail (§7c).
         // Ring-first keeps the live path exact (carried-in state streams); disk is the fallback only.
-        if (!recs.length && body.dock && body.dock !== 'all') {
-          recs = recordsInWindow(body.dock, fromIso, toIso).filter((r) => r.source.kind !== 'summary');
+        if (!recs.length && body.bot && body.bot !== 'all') {
+          recs = recordsInWindow(body.bot, fromIso, toIso).filter((r) => r.source.kind !== 'summary');
         }
         const keyframes = body.withKeyframes
           ? snapshots.keyframesInWindow(fromIso, toIso, body.maxKeyframes ?? 6) : undefined;
         const result = await summarize(recs, { keyframes, model: body.model, windowFromIso: fromIso });
-        // Cache it as the head of grounding (3.1) for whichever dock this window is
-        // about — the dominant dockId in the summarized records. A real (non-empty,
+        // Cache it as the head of grounding (3.1) for whichever bot this window is
+        // about — the dominant botId in the summarized records. A real (non-empty,
         // non-error) summary only; an error/empty leaves the prior summary in place.
-        const dockId = dominantDock(recs);
-        if (dockId && result.summary && !result.error) {
-          lastSummary.set(dockId, {
-            dockId, text: result.summary,
+        const botId = dominantBot(recs);
+        if (botId && result.summary && !result.error) {
+          lastSummary.set(botId, {
+            botId, text: result.summary,
             window: { from: fromIso, to: toIso }, computedAt: Date.now(),
           });
           persistLastSummaries();
@@ -1595,7 +1595,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           // Durable facts come from the trim pass (extractFactsFromSpan), not from these
           // pulses; the Studio shows them, and the summarize input above excludes them.
           snapshots.add(makeSnapshot({
-            dockId,
+            botId,
             source: { id: 'rolling-summary', kind: 'summary', device: 'station', host: 'station' },
             model: { name: 'gemini-summarizer', endpoint: 'in-process' },
             from: new Date(fromIso), to: new Date(toIso),
@@ -1698,14 +1698,14 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         return true;
       }
       // DEBUG: serve a saved enricher WAV so the Studio can PLAY the exact audio a row was made
-      // from. GET /api/perception/enrich-audio/:dock/:startedAtMs → the wav (or 404 if not saved,
+      // from. GET /api/perception/enrich-audio/:bot/:startedAtMs → the wav (or 404 if not saved,
       // e.g. PERCEPTION_ENRICH_SAVE off or pruned). The console picks the nearest saved file to the
       // row's start, since the filename is <startedAtMs>_v<voiced%>.wav.
       {
         const am = subPath.match(/^\/enrich-audio\/([^/]+)\/(\d+)$/);
         if (am && req.method === 'GET') {
-          const dock = decodeURIComponent(am[1]!); const want = Number(am[2]!);
-          const dir = dataPath('enrich-audio', dock);
+          const bot = decodeURIComponent(am[1]!); const want = Number(am[2]!);
+          const dir = dataPath('enrich-audio', bot);
           try {
             const fs = await import('node:fs');
             const files = fs.readdirSync(dir).filter((f) => f.endsWith('.wav'));
@@ -1752,7 +1752,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         json(res, 200, { removed });
         return true;
       }
-      // Enroll the face currently on screen for a dock: { streamId, name }.
+      // Enroll the face currently on screen for a bot: { streamId, name }.
       if (req.method === 'POST' && subPath === '/enroll') {
         const body = await parseBody<{ streamId?: string; name?: string }>(req);
         if (!body.streamId || !body.name) {
@@ -1800,22 +1800,22 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         json(res, 200, { names: voiceId.gallery.names(), people: voiceId.gallery.people() });
         return true;
       }
-      // Recent fingerprinted utterances for a dock — the enroll UI's pick list
-      // ("speak a few lines, then select which were you"): ?dock=<dockId>.
+      // Recent fingerprinted utterances for a bot — the enroll UI's pick list
+      // ("speak a few lines, then select which were you"): ?bot=<botId>.
       if (req.method === 'GET' && subPath === '/voice/recent') {
-        const dock = new URL(req.url ?? '', 'http://x').searchParams.get('dock') ?? '';
-        json(res, 200, { recent: voiceId.recent(dock) });
+        const bot = new URL(req.url ?? '', 'http://x').searchParams.get('bot') ?? '';
+        json(res, 200, { recent: voiceId.recent(bot) });
         return true;
       }
-      // Enroll selected recent utterances as one person: { dock, name, ids }.
+      // Enroll selected recent utterances as one person: { bot, name, ids }.
       if (req.method === 'POST' && subPath === '/voice/enroll') {
-        const body = await parseBody<{ dock?: string; name?: string; ids?: number[] }>(req);
-        if (!body.dock || !body.name?.trim() || !Array.isArray(body.ids) || !body.ids.length) {
-          json(res, 400, { error: 'voice enroll needs dock + name + ids[]' });
+        const body = await parseBody<{ bot?: string; name?: string; ids?: number[] }>(req);
+        if (!body.bot || !body.name?.trim() || !Array.isArray(body.ids) || !body.ids.length) {
+          json(res, 400, { error: 'voice enroll needs bot + name + ids[]' });
           return true;
         }
         // Near-identical re-enrollments dedup server-side (counted, not stored).
-        const r = voiceId.enrollFromRecent(body.dock, body.name.trim(), body.ids);
+        const r = voiceId.enrollFromRecent(body.bot, body.name.trim(), body.ids);
         const ok = r.enrolled > 0 || r.duplicates > 0; // a dup means "already known", not a failure
         bus.publish({ topic: 'perception', kind: 'enroll-result', payload: { name: body.name.trim(), ok, voice: true }, source: 'station' });
         json(res, ok ? 200 : 409, { ok, ...r });
@@ -1846,18 +1846,18 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           return true;
         }
       }
-      // Serve a speech row's utterance audio: GET /utterance-audio/:dock/:startedAtMs
+      // Serve a speech row's utterance audio: GET /utterance-audio/:bot/:startedAtMs
       // (the bounded always-on dump speech-watch writes; exact filename match).
-      // The dock segment is re-validated AFTER decoding — `[^/]+` alone admits
-      // percent-encoded `../` (path traversal); dock names are plain slugs.
+      // The bot segment is re-validated AFTER decoding — `[^/]+` alone admits
+      // percent-encoded `../` (path traversal); bot names are plain slugs.
       {
         const um = subPath.match(/^\/utterance-audio\/([^/]+)\/(\d+)$/);
         if (um && req.method === 'GET') {
-          const dock = decodeURIComponent(um[1]!);
-          if (!/^[a-zA-Z0-9_-]+$/.test(dock)) { json(res, 404, { error: 'bad dock' }); return true; }
+          const bot = decodeURIComponent(um[1]!);
+          if (!/^[a-zA-Z0-9_-]+$/.test(bot)) { json(res, 404, { error: 'bad bot' }); return true; }
           try {
             const fs = await import('node:fs');
-            const buf = fs.readFileSync(utteranceWavPath(dock, Number(um[2]!)));
+            const buf = fs.readFileSync(utteranceWavPath(bot, Number(um[2]!)));
             res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': String(buf.length) });
             res.end(buf);
           } catch { json(res, 404, { error: 'utterance audio not available (pruned?)' }); }
@@ -1865,24 +1865,24 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         }
       }
       if (req.method === 'GET' && subPath.length > 1) {
-        const dockId = decodeURIComponent(subPath.slice(1));
-        json(res, 200, state.get(dockId) ?? { error: 'unknown dock', dockId });
+        const botId = decodeURIComponent(subPath.slice(1));
+        json(res, 200, state.get(botId) ?? { error: 'unknown bot', botId });
         return true;
       }
       // Worker/sidecar processors POST results here; we fold + fan them like any
-      // in-process result (directed to the dock + broadcast for the console/state).
+      // in-process result (directed to the bot + broadcast for the console/state).
       if (req.method === 'POST' && subPath === '/result') {
         const body = await parseBody<PerceptionResult>(req);
-        if (!body.kind || !body.dockId || !body.streamId) {
-          json(res, 400, { error: 'result needs kind, dockId, streamId' });
+        if (!body.kind || !body.botId || !body.streamId) {
+          json(res, 400, { error: 'result needs kind, botId, streamId' });
           return true;
         }
         const r = makeResult({
-          kind: body.kind, dockId: body.dockId, streamId: body.streamId,
+          kind: body.kind, botId: body.botId, streamId: body.streamId,
           payload: body.payload ?? {}, confidence: body.confidence,
           source: body.source ?? 'external', ts: body.ts,
         });
-        // Direct to the dock (agent re-grounds) + broadcast (state folds it in).
+        // Direct to the bot (agent re-grounds) + broadcast (state folds it in).
         fanResult(r);
         json(res, 200, { ok: true });
         return true;

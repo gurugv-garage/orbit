@@ -7,35 +7,35 @@ interface ParamSpec { type: string; unit: string; range: [number | null, number 
 interface PartSpec { description?: string; home?: Record<string, number>; params: Record<string, ParamSpec>; }
 interface Profile { body: { device_id: string; name: string; parts: Record<string, PartSpec> }; }
 type BodyState = Record<string, Record<string, number>>;
-interface DockInfo { name: string; components: Array<{ component: string; caps?: string[]; online: boolean }>; }
+interface BotInfo { name: string; components: Array<{ component: string; caps?: string[]; online: boolean }>; }
 interface Health { rssi?: number; heap_free?: number; reconnects?: number; ts?: number; }
-interface Digest { dock: string; online: boolean; state: BodyState; health?: Health; ts: number; }
+interface Digest { bot: string; online: boolean; state: BodyState; health?: Health; ts: number; }
 
 /** colour the RSSI glance: green strong, amber usable, red marginal. */
 const rssiColor = (rssi?: number): string =>
   rssi == null ? 'var(--dim)' : rssi >= -67 ? 'var(--good)' : rssi >= -75 ? 'var(--accent)' : 'var(--bad)';
 
-/** docks that have a body slot at all (declared or observed). */
-const hasBody = (d: DockInfo) =>
+/** bots that have a body slot at all (declared or observed). */
+const hasBody = (d: BotInfo) =>
   d.components.some((c) => (c.caps ?? []).includes('servo') || c.component === 'body');
-const bodyOnline = (d: DockInfo) =>
+const bodyOnline = (d: BotInfo) =>
   d.components.some(
     (c) => ((c.caps ?? []).includes('servo') || c.component === 'body') && c.online,
   );
 
-// ── URL-hash dock persistence (mirrors the Cost view) — the selected dock
-// rides #bodylink?dock=<name> so it survives a refresh. ──────────────────────
-const dockFromHash = (): string =>
-  new URLSearchParams(location.hash.split('?')[1] ?? '').get('dock') ?? '';
-const writeDockHash = (dock: string): void => {
+// ── URL-hash bot persistence (mirrors the Cost view) — the selected bot
+// rides #bodylink?bot=<name> so it survives a refresh. ──────────────────────
+const botFromHash = (): string =>
+  new URLSearchParams(location.hash.split('?')[1] ?? '').get('bot') ?? '';
+const writeBotHash = (bot: string): void => {
   const view = location.hash.replace('#', '').split('?')[0] || 'bodylink';
   // replaceState so switching bodies doesn't pile up in history, but survives refresh.
-  history.replaceState(null, '', dock ? `#${view}?dock=${encodeURIComponent(dock)}` : `#${view}`);
+  history.replaceState(null, '', bot ? `#${view}?bot=${encodeURIComponent(bot)}` : `#${view}`);
 };
 
 export function BodyLink() {
-  const [docks, setDocks] = useState<DockInfo[]>([]);
-  const [dock, setDock] = useState<string>(dockFromHash);
+  const [bots, setBots] = useState<BotInfo[]>([]);
+  const [bot, setBot] = useState<string>(botFromHash);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [state, setState] = useState<BodyState>({});
   const [online, setOnline] = useState(false);
@@ -45,27 +45,27 @@ export function BodyLink() {
   const [probe, setProbe] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
 
-  // Switch bodies: reset the per-dock view (stale rssi/probe/profile must NOT
+  // Switch bodies: reset the per-bot view (stale rssi/probe/profile must NOT
   // linger from the previously selected body) and persist the choice in the URL.
-  const selectDock = useCallback((name: string) => {
-    setDock((cur) => {
+  const selectBot = useCallback((name: string) => {
+    setBot((cur) => {
       if (cur === name) return cur;
       setProfile(null);
       setHealth(null);   // clear stale passive metrics until the new body's digest lands
       setProbe(null);    // clear the old active-probe result
       setState({});      // drop the previous body's joint state
-      setOnline(false);  // until the new dock's state/digest confirms
-      writeDockHash(name);
+      setOnline(false);  // until the new bot's state/digest confirms
+      writeBotHash(name);
       return name;
     });
   }, []);
 
   const checkHealth = useCallback(() => {
-    if (!dock) return;
+    if (!bot) return;
     setProbing(true);
     setProbe('pinging…');
     api.post<{ report?: { sent: number; received: number; lossPct: number; rttMin?: number; rttAvg?: number; rttMax?: number }; error?: string }>(
-      `/bodylink/health-check?dock=${encodeURIComponent(dock)}`, {})
+      `/bodylink/health-check?bot=${encodeURIComponent(bot)}`, {})
       .then((r) => {
         if (r.error || !r.report) { setProbe(`✗ ${r.error ?? 'no report'}`); return; }
         const h = r.report;
@@ -76,59 +76,59 @@ export function BodyLink() {
       })
       .catch((e) => setProbe(`✗ ${e instanceof Error ? e.message : String(e)}`))
       .finally(() => setProbing(false));
-  }, [dock]);
+  }, [bot]);
 
-  // dock list: anything with a body slot. Honour the URL's ?dock= if it still
+  // bot list: anything with a body slot. Honour the URL's ?bot= if it still
   // has a body; else default to the first ONLINE body. Persist the resolved pick.
   useEffect(() => {
-    api.get<DockInfo[]>('/docks').then((all) => {
+    api.get<BotInfo[]>('/bots').then((all) => {
       const bodied = all.filter(hasBody);
-      setDocks(bodied);
-      setDock((cur) => {
-        const wanted = cur || dockFromHash();
+      setBots(bodied);
+      setBot((cur) => {
+        const wanted = cur || botFromHash();
         const resolved =
           (wanted && bodied.some((d) => d.name === wanted) ? wanted : '') ||
           (bodied.find(bodyOnline) ?? bodied[0])?.name || '';
-        if (resolved && resolved !== dockFromHash()) writeDockHash(resolved);
+        if (resolved && resolved !== botFromHash()) writeBotHash(resolved);
         return resolved;
       });
     }).catch(() => {});
   }, []);
 
   const load = useCallback(() => {
-    if (!dock) return;
-    const q = `?dock=${encodeURIComponent(dock)}`;
+    if (!bot) return;
+    const q = `?bot=${encodeURIComponent(bot)}`;
     api.get<Profile | { error: string }>(`/bodylink/profile${q}`)
       .then((p) => setProfile('body' in p ? p : null)).catch(() => {});
     api.get<{ online?: boolean; state?: BodyState }>(`/bodylink/state${q}`)
       .then((s) => { setState(s.state ?? {}); setOnline(s.online ?? false); }).catch(() => {});
-  }, [dock]);
+  }, [bot]);
   useEffect(load, [load]);
 
-  // Live updates ride the ~1 Hz digest (it carries the dock, so multi-dock
-  // fan-in filters cleanly; raw `state` frames don't name their dock).
+  // Live updates ride the ~1 Hz digest (it carries the bot, so multi-bot
+  // fan-in filters cleanly; raw `state` frames don't name their bot).
   useStationEvents('bodylink', useCallback((e) => {
     if (e.kind === 'digest') {
       const d = e.payload as Digest;
-      if (d.dock !== dock) return;
+      if (d.bot !== bot) return;
       setState(d.state ?? {});
       setOnline(d.online);
       if (d.health) setHealth(d.health);   // live passive metrics — no button
     } else if (e.kind === 'profile') {
       load(); // a body (re)connected somewhere — re-resolve our view
     }
-  }, [dock, load]));
+  }, [bot, load]));
 
-  const picker = docks.length > 1 && (
+  const picker = bots.length > 1 && (
     <div style={{ marginBottom: 12 }}>
-      <span className="muted" style={{ fontSize: 11, marginRight: 8 }}>body (per dock):</span>
+      <span className="muted" style={{ fontSize: 11, marginRight: 8 }}>body (per bot):</span>
       <div className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
-        {docks.map((d) => {
+        {bots.map((d) => {
           const on = bodyOnline(d);
           return (
-            <button key={d.name} onClick={() => selectDock(d.name)}
+            <button key={d.name} onClick={() => selectBot(d.name)}
               title={on ? 'online' : 'offline'}
-              style={dock === d.name ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}>
+              style={bot === d.name ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}}>
               <span style={{ color: on ? 'var(--good)' : 'var(--dim)', marginRight: 4 }}>●</span>
               {d.name}
             </button>
@@ -145,7 +145,7 @@ export function BodyLink() {
         <p className="subtitle">Drive the body directly — same motion executor the brain uses.</p>
         {picker}
         <div className="empty">
-          No body profile{dock ? ` for ${dock}` : ''}. Flash/boot the ESP32 (it dials
+          No body profile{bot ? ` for ${bot}` : ''}. Flash/boot the ESP32 (it dials
           into <code>/ws</code> and sends its profile), or run <code>npm run smoke:brain</code>.
         </div>
       </section>
@@ -156,7 +156,7 @@ export function BodyLink() {
     <section>
       <h2 className="title">Body Console</h2>
       <p className="subtitle">
-        {dock} · {profile.body.name} · <span className="mono">{profile.body.device_id}</span>
+        {bot} · {profile.body.name} · <span className="mono">{profile.body.device_id}</span>
         {' '}· <span style={{ color: online ? 'var(--good)' : 'var(--bad)' }}>{online ? 'online' : 'offline'}</span>
       </p>
       {/* link health — passive metrics live from the heartbeat (always on),
@@ -184,10 +184,10 @@ export function BodyLink() {
             : probe.startsWith('✗') ? 'var(--bad)' : 'var(--dim)' }}>{probe}</span>}
       </p>
       {picker}
-      <Moves dock={dock} online={online} />
+      <Moves bot={bot} online={online} />
       <div className="grid">
         {Object.entries(profile.body.parts).map(([part, spec]) => (
-          <PartControl key={`${dock}/${part}`} dock={dock} part={part} spec={spec} state={state[part] ?? {}} />
+          <PartControl key={`${bot}/${part}`} bot={bot} part={part} spec={spec} state={state[part] ?? {}} />
         ))}
       </div>
     </section>
@@ -409,16 +409,16 @@ const MOVES: Array<{ id: string; label: string; emoji: string; len: 'short' | 'l
   },
 ];
 
-function Moves({ dock, online }: { dock: string; online: boolean }) {
+function Moves({ bot, online }: { bot: string; online: boolean }) {
   const [running, setRunning] = useState<string | null>(null);
 
   const play = (id: string, steps: Step[]) => {
     setRunning(id);
-    api.post('/bodylink/play', { dock, steps })
+    api.post('/bodylink/play', { bot, steps })
       .catch(() => {})
       .finally(() => setTimeout(() => setRunning((r) => (r === id ? null : r)), 1200));
   };
-  const stop = () => { setRunning(null); api.post('/bodylink/play', { dock, steps: [HOME] }).catch(() => {}); };
+  const stop = () => { setRunning(null); api.post('/bodylink/play', { bot, steps: [HOME] }).catch(() => {}); };
 
   return (
     <div className="card" style={{ marginBottom: 12 }}>
@@ -440,7 +440,7 @@ function Moves({ dock, online }: { dock: string; online: boolean }) {
   );
 }
 
-function PartControl({ dock, part, spec, state }: { dock: string; part: string; spec: PartSpec; state: Record<string, number> }) {
+function PartControl({ bot, part, spec, state }: { bot: string; part: string; spec: PartSpec; state: Record<string, number> }) {
   const main = 'pulse_width_us' in spec.params ? 'pulse_width_us' : Object.keys(spec.params)[0]!;
   const ps = spec.params[main]!;
   const lo = ps.range[0] ?? 0;
@@ -475,7 +475,7 @@ function PartControl({ dock, part, spec, state }: { dock: string; part: string; 
     // Console drives the FULL hardware range — only the servo's µs bounds clamp.
     const clamped = Math.max(lo, Math.min(hi, Math.round(v)));
     setVal(clamped);
-    api.post('/bodylink/command', { dock, parts: { [part]: { [main]: clamped, duration_ms: durationMs } } }).catch(() => {});
+    api.post('/bodylink/command', { bot, parts: { [part]: { [main]: clamped, duration_ms: durationMs } } }).catch(() => {});
   };
   /** nudge by ±µs for fine calibration toward a gear stop. */
   const nudge = (d: number) => send(val + d);

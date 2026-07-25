@@ -53,7 +53,7 @@ export interface ReprocessRun {
  *  `startedAtEpoch` (so segment times map to absolute IST like the live snapshots).
  *  Returns a result run ready to append to the manifest. */
 export async function reprocessStt(opts: {
-  audioPath: string; dockId: string; streamId: string;
+  audioPath: string; botId: string; streamId: string;
   startedAtEpoch: number; model?: string; prompt?: string; label: string; job?: string;
   /** for the 'enrich' engine: recent authoritative transcript + who's present (context). */
   enrichContext?: EnrichContext;
@@ -95,7 +95,7 @@ export async function reprocessStt(opts: {
     return {
       ts: isoIst(from),
       source: { id: opts.streamId, kind: 'speech', device: 'reprocess', host: 'station' },
-      dockId: opts.dockId,
+      botId: opts.botId,
       model: { name: modelName, endpoint },
       interval: { from: isoIst(from), to: isoIst(to), durationMs: Math.round((s.end - s.start) * 1000) },
       payload: {

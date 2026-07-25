@@ -1,9 +1,9 @@
 /**
- * DockBrainSession — one dock's brain lane (docs/decision-traces/server-brain-impl.md §3.1).
+ * BotBrainSession — one bot's brain lane (docs/decision-traces/server-brain-impl.md §3.1).
  *
  * Owns the pi Agent, the turn lifecycle, history hygiene, and the wire
  * conversation with the phone (speak frames, turn-status) — a 1:1 port of
- * the battle-tested semantics in the app's DockAgent.kt:
+ * the battle-tested semantics in the app's BotAgent.kt:
  *
  *   - SUPERSEDE: a new turn-request aborts the active turn and AWAITS the
  *     full unwind before prompting (pi's Agent is one-run-at-a-time; racing
@@ -44,8 +44,8 @@ import {
   type ToolResultMessage,
 } from '@earendil-works/pi-ai';
 import type { Bus } from '../../core/bus.js';
-import { dockConditions } from '../../core/conditions.js';
-import type { Directory } from '../docks/directory.js';
+import { botConditions } from '../../core/conditions.js';
+import type { Directory } from '../bots/directory.js';
 import type { MotionExecutor } from '../bodylink/motion.js';
 import type { FaceToolsApi, PerceptionGroundingApi, MemoryApi } from '../perception/index.js';
 import { gesturesFromConfig } from '../bodylink/motion.js';
@@ -62,9 +62,9 @@ import { RpcBroker } from './rpc.js';
 import { makeReplayStreamFn, wrapToolsForReplay, type ReplayScript } from './replay.js';
 import { SentenceStreamer } from './sentence.js';
 import { SessionStore, type SessionMeta } from './store.js';
-import { loadDockSkills, type DockSkills } from './skills.js';
+import { loadBotSkills, type BotSkills } from './skills.js';
 import { buildFileTools, FILE_TOOLS_PROMPT } from './filetools.js';
-import { buildDockTools, buildGrantTools, buildSlackTools, buildWhatsAppTools, buildResearchTools, buildWebSearchTools, buildMemoryTools, buildFeedbackTools, buildObsTools, buildSessionTools, buildQuietTools, fireFace, type ToolTurnContext } from './tools.js';
+import { buildBotTools, buildGrantTools, buildSlackTools, buildWhatsAppTools, buildResearchTools, buildWebSearchTools, buildMemoryTools, buildFeedbackTools, buildObsTools, buildSessionTools, buildQuietTools, fireFace, type ToolTurnContext } from './tools.js';
 import { FACES, type MoveStep } from './schemas.js';
 import type { VideoRecorderApi } from '../perception/record/recorder.js';
 import * as slack from '../../integrations/slack.js';
@@ -96,7 +96,7 @@ export interface TurnRequest {
    *  window + how it opened + time left) — provenance surfaced in observability so
    *  "why did this turn run" is never a mystery. */
   trigger: { kind: string; text: string; via?: string; window?: AdmitTrace;
-    /** segmentation-minted id of the admitting utterance (`<dockId>:<audioStartMs>`)
+    /** segmentation-minted id of the admitting utterance (`<botId>:<audioStartMs>`)
      *  — joins this turn to its conv_events/perception rows on the timeline. */
     utteranceId?: string };
   context?: { state?: string; battery?: number };
@@ -137,21 +137,21 @@ export interface SessionDeps {
   getFaces: () => FaceToolsApi | undefined;
   /** perception grounding (docs/perception-to-brain.md 3.1): the per-turn context
    *  block (last summary + raw-since), pulled synchronously and injected into the
-   *  prompt. Undefined → no perception grounding (the dock behaves as before). */
+   *  prompt. Undefined → no perception grounding (the bot behaves as before). */
   getGrounding?: () => PerceptionGroundingApi | undefined;
-  /** the dock's unified memory facade (recall/inspect/remember/update/forget tools).
+  /** the bot's unified memory facade (recall/inspect/remember/update/forget tools).
    *  Undefined → memory tools not offered. */
   getMemory?: () => MemoryApi | undefined;
-  /** the dock's current EGO document (docs/decision-traces/ego.md) — its evolving inner
+  /** the bot's current EGO document (docs/decision-traces/ego.md) — its evolving inner
    *  self, injected each turn as WHO IS SPEAKING so it can feel/answer from a real inner
-   *  life. Undefined → no ego injected (the dock speaks as before). */
-  getSelf?: (dock: string) => string | undefined;
+   *  life. Undefined → no ego injected (the bot speaks as before). */
+  getSelf?: (bot: string) => string | undefined;
   /** live video recorder (record_video tool). Undefined → tool not offered. */
   recordVideo?: VideoRecorderApi;
   /** effective config value by key (shared ConfigStore). */
   config: (key: string) => unknown;
   log?: (line: string) => void;
-  /** the dock's speech lane went QUIET — the whole user-perceived turn is over:
+  /** the bot's speech lane went QUIET — the whole user-perceived turn is over:
    *  either the TTS tail drained after the loop closed (the TurnSettled moment),
    *  or a turn completed without ever speaking. The busy-queue drain hangs off
    *  this (WI-1, busy-queue-black-hole.md Addendum 3): it fires for EVERY turn
@@ -159,26 +159,26 @@ export interface SessionDeps {
    *  but one, the ghost class). NOT fired for cancelled/superseded turns: a
    *  tap-interrupt means the user is about to speak (the queue holds; it drains
    *  at the interrupting turn's settle). */
-  onSettled?: (dock: string) => void;
+  onSettled?: (bot: string) => void;
   /** test seam: scripted LLM transport (pi StreamFn). Default: pi-ai providers. */
   streamFn?: import('@earendil-works/pi-agent-core').StreamFn;
   /** stop every task instance running under a parent conversational session
    *  (the lifetime cascade — tasks §5). Set by the brain module; the
    *  supervisor is the source of truth for what's running. */
-  stopTasksForParent?: (dock: string, parentSessionId: string) => void;
+  stopTasksForParent?: (bot: string, parentSessionId: string) => void;
   /** does this conversational session have any running tasks? (idle-close guard
    *  — tasks §5: a task keeps its parent session alive). */
-  hasRunningTasks?: (dock: string, parentSessionId: string) => boolean;
-  /** the dock's model-facing task tools, built per-turn with the live session id
+  hasRunningTasks?: (bot: string, parentSessionId: string) => boolean;
+  /** the bot's model-facing task tools, built per-turn with the live session id
    *  as the parent (tasks §6). Undefined → tasks disabled / not wired. */
-  getTaskTools?: (dock: string, parentSessionId: () => string | undefined) => import('@earendil-works/pi-agent-core').AgentTool<any>[];
+  getTaskTools?: (bot: string, parentSessionId: () => string | undefined) => import('@earendil-works/pi-agent-core').AgentTool<any>[];
   /** SNAPSHOT per-session context (provenance/config/models/perception/…) onto
    *  the observability session record. Called on each turn end so EVERY session
    *  is instrumented (observability is the source of truth). Undefined → skip. */
-  enrichSession?: (dock: string, sessionId: string, span?: { from: number; to: number }) => Promise<void> | void;
-  /** called when a SELF-thought turn actually SPOKE (dock, the spoken text) — the
+  enrichSession?: (bot: string, sessionId: string, span?: { from: number; to: number }) => Promise<void> | void;
+  /** called when a SELF-thought turn actually SPOKE (bot, the spoken text) — the
    *  coherence feedback loop pairs it with the next minute's perceived reaction. */
-  onSelfRemark?: (dock: string, text: string) => void;
+  onSelfRemark?: (bot: string, text: string) => void;
   /** feedback capture entrypoint (record_feedback tool). Undefined → tool off. */
   feedbackCapture?: import('./tools.js').FeedbackCaptureFn;
   /** observability read access (inspect_observability tool). Undefined → tool off. */
@@ -190,10 +190,10 @@ export interface SessionDeps {
 type FailCode = 'timeout' | 'llm_error' | 'busy';
 
 /** Presence-session resume gate (§3.0): should `ensurePresenceSession` RESUME
- *  the dock's most-recent session (vs. open a fresh one) when the phone (re)appears?
+ *  the bot's most-recent session (vs. open a fresh one) when the phone (re)appears?
  *  Yes iff it's closed AND its last turn ended within the idle window — a brief
  *  drop / app restart continues the same engagement; a long absence starts anew.
- *  Pure so the boundary is unit-tested without a full DockBrainSession. */
+ *  Pure so the boundary is unit-tested without a full BotBrainSession. */
 export function resumableOnPresence(recent: SessionMeta | undefined, now: number): recent is SessionMeta {
   return !!recent && recent.closedAt != null
     // a CONSOLE close is a human's explicit boundary — presence must not undo it
@@ -204,8 +204,8 @@ export function resumableOnPresence(recent: SessionMeta | undefined, now: number
     && now - recent.lastTurnEndedAt <= SESSION_IDLE_MIN * 60_000;
 }
 
-export class DockBrainSession {
-  readonly dock: string;
+export class BotBrainSession {
+  readonly bot: string;
   #d: SessionDeps;
 
   #agent?: Agent;
@@ -219,9 +219,9 @@ export class DockBrainSession {
   // confirm dialog; auto-approves subsequent mutations for the rest of THIS
   // session (re-arms on close). Session-scoped, not persisted.
   #approveAllMutations = false;
-  // per-dock skills (pi progressive disclosure), reloaded each turn so a
+  // per-bot skills (pi progressive disclosure), reloaded each turn so a
   // freshly-installed SKILL.md applies next-turn with no session restart.
-  #skills: DockSkills = { skills: [], promptBlock: '' };
+  #skills: BotSkills = { skills: [], promptBlock: '' };
 
   // the in-flight turn's FULL lifecycle promise (#runTurn incl. finally) and
   // the newest request — supersede ordering (see handleTurnRequest).
@@ -289,7 +289,7 @@ export class DockBrainSession {
   /** set by the end_session tool: close the session at the NEXT settle (an
    *  in-turn close would cancel the turn that asked for it — see buildSessionTools). */
   #endRequested = false;
-  /** QUIET MODE (🤐): while set, the dock does NOT SPEAK — addressed turns are
+  /** QUIET MODE (🤐): while set, the bot does NOT SPEAK — addressed turns are
    *  skipped whole (no LLM), self-thought + spoken mood bits are suppressed, the
    *  wake ack is silenced. Perception intake and body motion/idle-moods keep
    *  running (motion never routes through the speak path). Values: undefined =
@@ -320,11 +320,11 @@ export class DockBrainSession {
   #stepTextAt: number | undefined;
   #toolStarts = new Map<string, number>();
 
-  constructor(dock: string, deps: SessionDeps) {
-    this.dock = dock;
+  constructor(bot: string, deps: SessionDeps) {
+    this.bot = bot;
     this.#d = deps;
-    this.#baseTools = buildDockTools({
-      dock,
+    this.#baseTools = buildBotTools({
+      bot,
       rpc: deps.rpc,
       motion: deps.motion,
       getFaces: deps.getFaces,
@@ -350,7 +350,7 @@ export class DockBrainSession {
   }
 
   /** A record_video clip finished: upload it to Slack (if asked / configured) and
-   *  surface it back on the dock as an autonomous follow-up turn. Off the turn that
+   *  surface it back on the bot as an autonomous follow-up turn. Off the turn that
    *  started it — record_video returned immediately. Best-effort. */
   async #onClipReady(info: { path: string; caption?: string; slackChannel?: string }): Promise<void> {
     const channel = info.slackChannel ?? slack.slackDefaultChannel();
@@ -362,7 +362,7 @@ export class DockBrainSession {
         });
         slackNote = ` and sent it to Slack`;
       } catch (err) {
-        this.#d.log?.(`[brain] ${this.dock}: clip Slack upload failed: ${String(err)}`);
+        this.#d.log?.(`[brain] ${this.bot}: clip Slack upload failed: ${String(err)}`);
         slackNote = ` but couldn't send it to Slack`;
       }
     }
@@ -373,24 +373,24 @@ export class DockBrainSession {
     });
   }
 
-  readonly #baseTools: ReturnType<typeof buildDockTools>;
+  readonly #baseTools: ReturnType<typeof buildBotTools>;
 
-  /** This dock's cross-dock grants from the `brainGrants` config json:
-   *  { <thisDock>: { <targetDock>: [caps…] } } → the inner map. */
+  /** This bot's cross-bot grants from the `brainGrants` config json:
+   *  { <thisBot>: { <targetBot>: [caps…] } } → the inner map. */
   #grants(): Record<string, string[]> {
     const all = this.#d.config('brainGrants') as Record<string, Record<string, string[]>> | undefined;
-    const mine = all?.[this.dock];
+    const mine = all?.[this.bot];
     return mine && typeof mine === 'object' ? mine : {};
   }
 
-  /** Load this dock's skills (gated by `brainSkills` config, default on).
-   *  Non-fatal: any error → no skills, dock behaves as before. */
-  async #loadSkills(): Promise<DockSkills> {
+  /** Load this bot's skills (gated by `brainSkills` config, default on).
+   *  Non-fatal: any error → no skills, bot behaves as before. */
+  async #loadSkills(): Promise<BotSkills> {
     if (this.#d.config('brainSkills') === false) return { skills: [], promptBlock: '' };
     try {
-      return await loadDockSkills(this.#d.store.root, this.dock);
+      return await loadBotSkills(this.#d.store.root, this.bot);
     } catch (err) {
-      this.#d.log?.(`[brain] ${this.dock}: skill load failed (ignored): ${String(err)}`);
+      this.#d.log?.(`[brain] ${this.bot}: skill load failed (ignored): ${String(err)}`);
       return { skills: [], promptBlock: '' };
     }
   }
@@ -430,7 +430,7 @@ export class DockBrainSession {
     return 'idle';
   }
 
-  /** Live conversation snapshot (the GET /:dock/conversation probe). */
+  /** Live conversation snapshot (the GET /:bot/conversation probe). */
   conversation(): ReturnType<ConversationState['snapshot']> {
     return this.#conv.snapshot(Date.now());
   }
@@ -458,7 +458,7 @@ export class DockBrainSession {
    *  frames), or — after the loop already ended — the phone's still-draining
    *  TTS queue. cancel() early-returns when no turn is active, so post-turn
    *  interrupts (the common case: TTS plays after turn end) previously sent NO
-   *  signal and the dock talked to the end of its buffer (live 2026-07-13).
+   *  signal and the bot talked to the end of its buffer (live 2026-07-13).
    *  The bare `cancelled` frame makes the phone silence (app build 31+; older
    *  builds ignore it — no worse than before). */
   #interruptSpeech(why: SpeechStopReason): void {
@@ -473,12 +473,12 @@ export class DockBrainSession {
   }
 
   /** ADDRESS open-only (the palm gesture) — never toggles listening off. Like
-   *  {@link tap} it interrupts an in-flight reply, but it always leaves the dock
+   *  {@link tap} it interrupts an in-flight reply, but it always leaves the bot
    *  LISTENING (fixes the palm-during-speaking → followup → tap-off → dropped
    *  utterance bug). */
   tapOpen(by: 'palm' | 'barge-yield' | 'voice-pause' | 'wake', now = Date.now()): void {
     // QUIET MODE (🤐): the PALM ("listen to me") is ignored while quiet — a quiet
-    // dock never opens a listening window it can't reply from. This is also the
+    // bot never opens a listening window it can't reply from. This is also the
     // gate for wake() (which calls tapOpen) and wake+command's adopt. Only a TAP
     // (tap(), the deliberate engage gesture) exits quiet. No-op cleanly.
     if (this.isQuiet(now)) return;
@@ -494,7 +494,7 @@ export class DockBrainSession {
 
   /** WAKE (conductor `wakeUp` behaviour): the wake phrase was heard while idle. Open the
    *  listening window AND acknowledge with a short spoken prompt ("did you call me?"), so the
-   *  user knows the dock is now listening.
+   *  user knows the bot is now listening.
    *
    *  WI-4 (busy-queue-black-hole.md): the ack is a CANNED utterance through the
    *  standard frame envelope — no LLM. It used to be an autonomous turn asking the
@@ -529,11 +529,11 @@ export class DockBrainSession {
    *  phone face shows/hides the 🤐 (with a countdown when timed). */
   setQuiet(untilMs: number | null): void {
     this.#quietUntil = untilMs == null ? undefined : untilMs;
-    this.#d.log?.(`[quiet] ${this.dock} ${untilMs == null ? 'OFF' : untilMs === Infinity ? 'ON (indefinite)' : `ON until ${new Date(untilMs).toISOString()}`}`);
+    this.#d.log?.(`[quiet] ${this.bot} ${untilMs == null ? 'OFF' : untilMs === Infinity ? 'ON (indefinite)' : `ON until ${new Date(untilMs).toISOString()}`}`);
     this.#emitQuiet();
   }
 
-  /** Whether the dock is currently quiet. Lazily expires a timed lock (and emits
+  /** Whether the bot is currently quiet. Lazily expires a timed lock (and emits
    *  the un-quiet frame) so a screenshot / probe never shows stale quiet. */
   isQuiet(now = Date.now()): boolean {
     if (this.#quietUntil == null) return false;
@@ -573,7 +573,7 @@ export class DockBrainSession {
   /** VAD activity from the phone — extends an open listening/followup window. */
   vadActivity(active = true, now = Date.now()): void { this.#conv.vadActivity(now, active); }
 
-  /** A new face arrived in the dock's camera (low-priority listen). */
+  /** A new face arrived in the bot's camera (low-priority listen). */
   faceArrival(now = Date.now()): void {
     if (this.isQuiet(now)) return; // 🤐 a new face can't open a listen window while quiet
     this.#conv.faceArrival(now);
@@ -613,7 +613,7 @@ export class DockBrainSession {
   }
   isListening(): boolean { return this.#conv.isListening(Date.now()); }
 
-  /** Hold / release the dock's TTS playback mid-reply (the barge-in "polite
+  /** Hold / release the bot's TTS playback mid-reply (the barge-in "polite
    *  pause"). Unlike cancel, nothing is dropped: the phone silences playback
    *  but keeps its queue + speaking signal, and hold=false continues where it
    *  stopped. The turn/conversation state here is untouched — a paused reply
@@ -629,7 +629,7 @@ export class DockBrainSession {
     try {
       this.#ensureSession();
     } catch (err) {
-      this.#d.log?.(`[brain] ${this.dock}: pre-warm failed: ${String(err)}`);
+      this.#d.log?.(`[brain] ${this.bot}: pre-warm failed: ${String(err)}`);
     }
   }
 
@@ -666,11 +666,11 @@ export class DockBrainSession {
     }
   }
 
-  /** Inject a station-originated (task) turn into this dock's lane. The turn only
+  /** Inject a station-originated (task) turn into this bot's lane. The turn only
    *  ever STARTS in a free lane and is superseded by any user turn exactly like a
    *  normal turn — users are never starved (docs/tasks.md §7a). */
   enqueueAutonomousTurn(req: TurnRequest & { expiresAt?: number; coalesceKey?: string }): void {
-    // QUIET MODE (🤐): a quiet dock makes NO unprompted speech — drop every
+    // QUIET MODE (🤐): a quiet bot makes NO unprompted speech — drop every
     // autonomous turn (task reminders/notify, greetings, self-thought). This is
     // the single chokepoint for ALL station-originated turns, so a source that
     // doesn't route through raiseSelfThought (e.g. task signals) is covered too.
@@ -729,7 +729,7 @@ export class DockBrainSession {
         });
         if (decision === 'drop') {
           this.#autoQueue.shift(); // stale news — discard, never spoken
-          this.#d.log?.(`[brain] ${this.dock}: ${head.trigger.kind} turn dropped (stale)`);
+          this.#d.log?.(`[brain] ${this.bot}: ${head.trigger.kind} turn dropped (stale)`);
           continue;
         }
         if (decision === 'defer') {
@@ -762,21 +762,21 @@ export class DockBrainSession {
     this.#cancelled = true;
     this.#speechGate.cancel(); // a gated move must not fire into the interruption
     this.#turnAbort.abort();
-    this.#d.motion.stop(this.dock);
-    this.#d.rpc.rejectAllForDock(this.dock, 'turn cancelled');
+    this.#d.motion.stop(this.bot);
+    this.#d.rpc.rejectAllForBot(this.bot, 'turn cancelled');
     this.#agent?.abort();
     this.#sendToVoice('cancelled', { turnId: this.#activeTurnId });
   }
 
-  /** The dock's voice component went offline: the turn dies (visibly), the
+  /** The bot's voice component went offline: the turn dies (visibly), the
    *  session survives. */
-  onDockOffline(): void {
+  onBotOffline(): void {
     if (!this.#turnActive) return;
     this.#cancelled = true;
     this.#speechGate.cancel();
     this.#turnAbort.abort();
-    this.#d.motion.stop(this.dock);
-    this.#d.rpc.rejectAllForDock(this.dock, 'dock went offline');
+    this.#d.motion.stop(this.bot);
+    this.#d.rpc.rejectAllForBot(this.bot, 'bot went offline');
     this.#agent?.abort();
   }
 
@@ -835,31 +835,31 @@ export class DockBrainSession {
   ensurePresenceSession(now = Date.now()): void {
     // idle boundary may have lapsed while we slept → let the normal close run first.
     this.maybeIdleClose(now);
-    if (this.#d.store.openSession(this.dock)) return; // already present
+    if (this.#d.store.openSession(this.bot)) return; // already present
     // most-recent closed session still inside the idle window → resume it.
-    const recent = this.#d.store.sessions(this.dock)[0];
-    if (resumableOnPresence(recent, now) && this.#d.store.reopen(this.dock, recent!.sessionId)) {
-      this.#meta = this.#d.store.openSession(this.dock);
+    const recent = this.#d.store.sessions(this.bot)[0];
+    if (resumableOnPresence(recent, now) && this.#d.store.reopen(this.bot, recent!.sessionId)) {
+      this.#meta = this.#d.store.openSession(this.bot);
       this.#agent = undefined; // next turn lazy-loads this transcript
-      this.#d.log?.(`[brain] ${this.dock}: presence resumed session ${recent.sessionId}`);
+      this.#d.log?.(`[brain] ${this.bot}: presence resumed session ${recent.sessionId}`);
       return;
     }
-    const meta = this.#d.store.open(this.dock);
+    const meta = this.#d.store.open(this.bot);
     this.#meta = meta;
     this.#agent = undefined;
-    this.#d.log?.(`[brain] ${this.dock}: presence opened session ${meta.sessionId}`);
+    this.#d.log?.(`[brain] ${this.bot}: presence opened session ${meta.sessionId}`);
   }
 
   /** Emit a conversation transition on the obs stream (for tests + the phone
    *  renderer) + a structured log line. */
   #onConvTransition(t: ConvTransition): void {
-    this.#d.log?.(`[conv] ${this.dock} ${t.from}->${t.to} (${t.reason})`);
+    this.#d.log?.(`[conv] ${this.bot} ${t.from}->${t.to} (${t.reason})`);
     // The listening-window/mode LIFECYCLE on the durable timeline: open (reason
     // tap/palm-address/reply-followup/…), expire (window-timeout), consume
     // (addressed-utterance), speak edges, safety prunes. Extends don't transition
     // (same mode) — windowUntil on each event carries the current horizon instead.
     recordConvEvent({
-      dockId: this.dock, lane: 'conv', type: `conv:${t.to}`, verdict: t.reason,
+      botId: this.bot, lane: 'conv', type: `conv:${t.to}`, verdict: t.reason,
       ts: t.at, detail: { from: t.from, windowUntil: this.#conv.snapshot(t.at).windowUntil },
     });
     // a directed agent frame to the phone (the renderer reads it for face/beeps).
@@ -902,7 +902,7 @@ export class DockBrainSession {
     // BEFORE the drain so a queued utterance opens the fresh session instead
     // of landing in the dying one.
     if (this.#endRequested) this.endSession('requested');
-    this.#d.onSettled?.(this.dock);
+    this.#d.onSettled?.(this.bot);
   }
 
   /** Idle-close check (clock measured from last turn END — an active turn
@@ -912,7 +912,7 @@ export class DockBrainSession {
    *  isn't silently killed by the idle sweep. */
   maybeIdleClose(now = Date.now()): void {
     if (!this.#meta || this.#turnActive) return;
-    if (this.#d.hasRunningTasks?.(this.dock, this.#meta.sessionId)) return;
+    if (this.#d.hasRunningTasks?.(this.bot, this.#meta.sessionId)) return;
     const idleMin = SESSION_IDLE_MIN;
     if (now - this.#meta.lastTurnEndedAt > idleMin * 60_000) this.endSession('idle');
   }
@@ -926,9 +926,9 @@ export class DockBrainSession {
     // Close whatever is open — prefer the in-memory lane, but FALL BACK to
     // disk: resume() used to blank #meta after reopening, so a second resume
     // had no in-memory pointer to the session it had just opened on disk and
-    // left it open → store.reopen then refused (one-open-per-dock) → 404. Now
+    // left it open → store.reopen then refused (one-open-per-bot) → 404. Now
     // we always reconcile against disk before reopening.
-    const openOnDisk = this.#d.store.openSession(this.dock);
+    const openOnDisk = this.#d.store.openSession(this.bot);
     if (this.#meta) {
       this.endSession('switched');
     } else if (openOnDisk && openOnDisk.sessionId !== sessionId) {
@@ -937,15 +937,15 @@ export class DockBrainSession {
       this.endSession('switched');
     }
 
-    const ok = this.#d.store.reopen(this.dock, sessionId);
+    const ok = this.#d.store.reopen(this.bot, sessionId);
     if (ok) {
       // ADOPT the reopened session as live (don't blank #meta — that's what
       // broke the second resume). Drop the agent so the next turn lazy-loads
       // this transcript.
-      this.#meta = this.#d.store.openSession(this.dock);
+      this.#meta = this.#d.store.openSession(this.bot);
       this.#agent = undefined;
       this.#approveAllMutations = false;
-      this.#d.log?.(`[brain] ${this.dock}: resuming session ${sessionId}`);
+      this.#d.log?.(`[brain] ${this.bot}: resuming session ${sessionId}`);
     }
     return ok;
   }
@@ -959,16 +959,16 @@ export class DockBrainSession {
     // session boundary → conversation back to idle (clears windows + the tick).
     this.#conv.reconcileConnected(Date.now());
     const { sessionId } = this.#meta;
-    const messages = this.#agent?.state.messages ?? this.#d.store.messages(this.dock, sessionId);
+    const messages = this.#agent?.state.messages ?? this.#d.store.messages(this.bot, sessionId);
     // stop every task running under this conversation (the lifetime cascade, §5)
     // BEFORE closing the record. The supervisor knows what's running.
-    this.#d.stopTasksForParent?.(this.dock, sessionId);
+    this.#d.stopTasksForParent?.(this.bot, sessionId);
     // close NOW with the cheap tail digest; the LLM compaction below upgrades
     // it asynchronously (close must never wait on a model). `reason` is
     // recorded as closedBy — 'console' makes the close durable against the
     // presence-resume path (WI-5).
-    this.#d.store.close(this.dock, sessionId, summarize(messages), reason);
-    this.#d.log?.(`[brain] ${this.dock}: session ${sessionId} closed (${reason})`);
+    this.#d.store.close(this.bot, sessionId, summarize(messages), reason);
+    this.#d.log?.(`[brain] ${this.bot}: session ${sessionId} closed (${reason})`);
     this.#meta = undefined;
     this.#agent = undefined;
     this.#approveAllMutations = false; // approve-all is session-scoped; re-arm on close
@@ -977,7 +977,7 @@ export class DockBrainSession {
 
   /** Compact a closed session's transcript into a short memory note via one
    *  background LLM call — the seed the NEXT session's prompt carries (the
-   *  dock remembers across engagements). Best-effort: any failure leaves the
+   *  bot remembers across engagements). Best-effort: any failure leaves the
    *  tail digest in place. */
   async #compactSummary(sessionId: string, messages: AgentMessage[]): Promise<void> {
     const transcript = transcriptLines(messages).join('\n');
@@ -1001,11 +1001,11 @@ export class DockBrainSession {
       } as AgentMessage]);
       const note = assistantText(agent.state.messages.at(-1)).trim();
       if (note && !agent.state.errorMessage) {
-        this.#d.store.setSummary(this.dock, sessionId, note.slice(0, 800));
-        this.#d.log?.(`[brain] ${this.dock}: session ${sessionId} compacted (${note.length} chars)`);
+        this.#d.store.setSummary(this.bot, sessionId, note.slice(0, 800));
+        this.#d.log?.(`[brain] ${this.bot}: session ${sessionId} compacted (${note.length} chars)`);
       }
     } catch (err) {
-      this.#d.log?.(`[brain] ${this.dock}: summary compaction failed (digest kept): ${String(err)}`);
+      this.#d.log?.(`[brain] ${this.bot}: summary compaction failed (digest kept): ${String(err)}`);
     }
   }
 
@@ -1016,15 +1016,15 @@ export class DockBrainSession {
     this.maybeIdleClose();
     if (this.#agent && this.#meta) return this.#agent;
 
-    const existing = this.#d.store.openSession(this.dock);
-    this.#meta = existing ?? this.#d.store.open(this.dock);
-    const messages = existing ? this.#d.store.messages(this.dock, existing.sessionId) : [];
+    const existing = this.#d.store.openSession(this.bot);
+    this.#meta = existing ?? this.#d.store.open(this.bot);
+    const messages = existing ? this.#d.store.messages(this.bot, existing.sessionId) : [];
 
     const agent = new Agent({
       initialState: {
         systemPrompt: buildSystemPrompt({}),
         model: this.#resolveModel(),
-        thinkingLevel: 'off', // latency: no extended reasoning on dock turns
+        thinkingLevel: 'off', // latency: no extended reasoning on bot turns
         tools: this.#baseTools,
         messages,
       },
@@ -1042,7 +1042,7 @@ export class DockBrainSession {
     });
     agent.subscribe((event) => this.#onAgentEvent(event));
     this.#agent = agent;
-    this.#d.log?.(`[brain] ${this.dock}: session ${this.#meta.sessionId} ${existing ? 'resumed' : 'opened'} (${messages.length} msgs)`);
+    this.#d.log?.(`[brain] ${this.bot}: session ${this.#meta.sessionId} ${existing ? 'resumed' : 'opened'} (${messages.length} msgs)`);
     return agent;
   }
 
@@ -1085,7 +1085,7 @@ export class DockBrainSession {
     this.#turnActive = true;
 
     // a new turn cancels any leftover gesture from the prior one (stopBody port)
-    this.#d.motion.stop(this.dock);
+    this.#d.motion.stop(this.bot);
 
     this.#turnStartedAt = Date.now();
     this.#stepIndex = -1;
@@ -1095,9 +1095,9 @@ export class DockBrainSession {
     this.#sanitizeHistory(agent);
     // The body half of the grounding is the STATION's to report (it owns the
     // body link since the cutover); the phone's context covers face + senses.
-    const camOnline = this.#d.directory.resolveCap(this.dock, 'camera') != null;
-    const bodyLine = (this.#d.directory.resolveCap(this.dock, 'servo') != null
-      ? `Body: CONNECTED — currently ${this.#d.motion.pose(this.dock) ?? 'at rest'}. `
+    const camOnline = this.#d.directory.resolveCap(this.bot, 'camera') != null;
+    const bodyLine = (this.#d.directory.resolveCap(this.bot, 'servo') != null
+      ? `Body: CONNECTED — currently ${this.#d.motion.pose(this.bot) ?? 'at rest'}. `
         + 'Parts you can move — neck (head tilt), foot (base swivel); use the move tool '
         + '(relative:true for "turn more/again").'
       : 'Body: NOT connected (movement requests will be ignored).')
@@ -1110,16 +1110,16 @@ export class DockBrainSession {
       + ' said a body/camera/tool was offline or unable, that is OUTDATED; trust this line and try again.';
     // session seeding: the most recent CLOSED session's memory note rides the
     // system prompt, so a fresh engagement still knows this morning's context.
-    const memory = this.#d.store.sessions(this.dock)
+    const memory = this.#d.store.sessions(this.bot)
       .find((m) => m.closedAt != null && m.summary && m.sessionId !== this.#meta?.sessionId)?.summary;
-    // per-dock skills, reloaded each turn from the dock's own folder (tenancy =
+    // per-bot skills, reloaded each turn from the bot's own folder (tenancy =
     // the path); a freshly-installed SKILL.md thus applies next-turn. Failure is
-    // non-fatal — a dock with no/broken skills behaves exactly as before.
+    // non-fatal — a bot with no/broken skills behaves exactly as before.
     this.#skills = await this.#loadSkills();
     // full pi coding skills (read/write/edit/run over the station's own code),
     // gated OFF by default. When on, the model is told it has them (so it can
     // answer questions about its code AND modify itself) and mutations require
-    // dock UI confirmation.
+    // bot UI confirmation.
     const fileAccess = this.#d.config('brainFileAccess') === true;
     // recent-research (last30days CLI): the integration gates on LAST30DAYS_SCRIPT;
     // bridge the config key into the env each turn so a configured/cleared path
@@ -1143,19 +1143,19 @@ export class DockBrainSession {
       + 'or author. Track with get_task_status; manage with pause/resume/stop_task; answer '
       + 'a stuck task with provide_input. Relay any "[background task …]" message naturally.';
     // perception grounding (3.1): the last summary (stamped with staleness) + the
-    // raw stream since it, for THIS dock. Pulled synchronously (no Gemini on the
+    // raw stream since it, for THIS bot. Pulled synchronously (no Gemini on the
     // turn path) and injected every turn — user AND self — so the agent always
     // reasons over what's been happening, not just the instant. Best-effort: a cold
-    // dock / unwired perception → undefined, and the turn grounds as before.
+    // bot / unwired perception → undefined, and the turn grounds as before.
     let grounding: string | undefined;
     // SELF-thoughts ground on the COHERENT layer (summary + beliefs + salient events
     // only — coherence-layer.md step 1): idle remarks authored from raw mush were the
     // out-of-place-line generator. User turns keep the full raw tail (a conversation
     // may reference anything just heard, including the shaky bits).
-    try { grounding = this.#d.getGrounding?.()?.forDock(this.dock, { coherent: this.#triggerKind === 'self' }); }
-    catch (err) { this.#d.log?.(`[brain] ${this.dock}: grounding failed (ignored): ${String(err)}`); }
+    try { grounding = this.#d.getGrounding?.()?.forBot(this.bot, { coherent: this.#triggerKind === 'self' }); }
+    catch (err) { this.#d.log?.(`[brain] ${this.bot}: grounding failed (ignored): ${String(err)}`); }
     // HEARING-IDENTITY (voice fingerprint): who the CURRENT utterance sounded like —
-    // deliberately separate from who the dock SEES (the identity/face records inside
+    // deliberately separate from who the bot SEES (the identity/face records inside
     // the grounding). A confident voice match names the interlocutor; an unmatched
     // voice is stated as unknown so the agent doesn't guess (a playing video can
     // sound like an enrolled person — the words + what it sees must corroborate).
@@ -1174,12 +1174,12 @@ export class DockBrainSession {
           ? 'Hearing (voice-id): not a voice you know.'
           : `Hearing (voice-id): unrecognized (closest: ${heardVoice.name}, ${pct}).`;
       grounding = grounding ? `${grounding}\n${hearing}` : hearing;
-      this.#d.log?.(`[brain] ${this.dock}: hearing-identity → ${heardVoice.name} ${pct}${heardVoice.match ? '' : ' (below bar)'}`);
+      this.#d.log?.(`[brain] ${this.bot}: hearing-identity → ${heardVoice.name} ${pct}${heardVoice.match ? '' : ' (below bar)'}`);
     }
-    // the dock's EGO — its current evolving self, injected as WHO IS SPEAKING (ego.md §3.5).
+    // the bot's EGO — its current evolving self, injected as WHO IS SPEAKING (ego.md §3.5).
     let self: string | undefined;
-    try { self = this.#d.getSelf?.(this.dock); }
-    catch (err) { this.#d.log?.(`[brain] ${this.dock}: ego read failed (ignored): ${String(err)}`); }
+    try { self = this.#d.getSelf?.(this.bot); }
+    catch (err) { this.#d.log?.(`[brain] ${this.bot}: ego read failed (ignored): ${String(err)}`); }
     // CACHE STABILITY v2: the system prompt is fully STATIC within a session
     // (persona/skills/memory/ego only) — every volatile per-turn piece rides
     // the user message via buildTurnContext below. See prompt.ts for why.
@@ -1208,33 +1208,33 @@ export class DockBrainSession {
     // paid-key policy, re-read each turn: always-paid config forces it; else
     // start on the free key and fall back to paid only if this turn 429s/503s.
     this.#usePaidKey = this.#d.config('brainAlwaysPaid') === true && hasPaidKey();
-    // cross-dock grants (config json { <dock>: { <target>: [caps] } }) become
-    // extra tools — re-derived each turn so a granted/revoked dock applies
-    // next-turn, no session restart. invoke_skill joins them when the dock has
+    // cross-bot grants (config json { <bot>: { <target>: [caps] } }) become
+    // extra tools — re-derived each turn so a granted/revoked bot applies
+    // next-turn, no session restart. invoke_skill joins them when the bot has
     // any skills (the on-demand half of progressive disclosure).
     agent.state.tools = [
       ...this.#baseTools,
-      ...buildGrantTools(this.dock, this.#grants(), this.#d.motion),
+      ...buildGrantTools(this.bot, this.#grants(), this.#d.motion),
       ...buildSlackTools(), // send_to_slack — only when SLACK_BOT_TOKEN is set
       ...buildWhatsAppTools(), // send_to_whatsapp — only when WHATSAPP_TOKEN is set
       ...buildResearchTools(), // research_recent — only when the last30days CLI is wired
-      ...buildWebSearchTools(this.dock), // web_search — only when a Gemini key is set
-      // memory tools (recall/inspect/remember/update/forget) — only when the dock's
+      ...buildWebSearchTools(this.bot), // web_search — only when a Gemini key is set
+      // memory tools (recall/inspect/remember/update/forget) — only when the bot's
       // memory facade is wired (docs/perception-to-brain.md Decision 4).
-      ...(this.#d.getMemory ? buildMemoryTools(this.dock, this.#d.getMemory) : []),
+      ...(this.#d.getMemory ? buildMemoryTools(this.bot, this.#d.getMemory) : []),
       ...(this.#skills.tool ? [this.#skills.tool] : []),
-      ...(fileAccess ? buildFileTools({ confirm: (s, d) => this.#confirmOnDock(s, d) }) : []),
-      ...(this.#d.getTaskTools?.(this.dock, () => this.#meta?.sessionId) ?? []),
+      ...(fileAccess ? buildFileTools({ confirm: (s, d) => this.#confirmOnBot(s, d) }) : []),
+      ...(this.#d.getTaskTools?.(this.bot, () => this.#meta?.sessionId) ?? []),
       // feedback + self-knowledge: record_feedback (flag a session for review) and
       // inspect_observability (answer "what version / how fast / any errors" from
       // the same traces the console shows). Both built only when wired.
-      ...buildFeedbackTools(this.dock, () => this.#meta?.sessionId, this.#d.feedbackCapture, () => this.#obsTurnId || undefined),
-      ...buildObsTools(this.dock, () => this.#meta?.sessionId, this.#d.obs),
+      ...buildFeedbackTools(this.bot, () => this.#meta?.sessionId, this.#d.feedbackCapture, () => this.#obsTurnId || undefined),
+      ...buildObsTools(this.bot, () => this.#meta?.sessionId, this.#d.obs),
       // end_session — "start a new session" / "kill this session", spoken.
       // Deferred to settle so the sign-off gets said (see buildSessionTools).
       ...buildSessionTools(
         () => { this.#endRequested = true; },
-        () => (this.#meta ? this.#d.hasRunningTasks?.(this.dock, this.#meta.sessionId) === true : false),
+        () => (this.#meta ? this.#d.hasRunningTasks?.(this.bot, this.#meta.sessionId) === true : false),
       ),
       // keep_quiet — "be quiet" / "stop talking for a bit", spoken. Sets the
       // quiet flag; this turn's ack is still spoken, quiet holds from next turn.
@@ -1254,9 +1254,9 @@ export class DockBrainSession {
 
     // vision gate (brain-side). Image source, in order: the phone-attached
     // photo (sent only when its SFU stream is down — quality + no-stream
-    // fallback), else a frame grabbed from the dock's LIVE STREAM — the video
+    // fallback), else a frame grabbed from the bot's LIVE STREAM — the video
     // is already flowing, so a vision turn costs no per-turn upload.
-    const streamId = this.#d.directory.resolveCap(this.dock, 'camera')?.id;
+    const streamId = this.#d.directory.resolveCap(this.bot, 'camera')?.id;
     this.#turnCtx = {
       turnId: req.turnId,
       imageBase64: req.imageBase64, // face tools may use the frame even on gated turns
@@ -1277,10 +1277,10 @@ export class DockBrainSession {
         content.push({ type: 'image', data: image, mimeType: req.imageBase64 ? (req.imageMime ?? 'image/jpeg') : 'image/jpeg' });
         this.#debug('vision', { source: req.imageBase64 ? 'phone-photo' : 'sfu-frame' });
         // Keep the EXACT frame the model saw (the request ring strips images):
-        // bounded dump keyed dock/turnId, ref rides TurnStart → TurnRecord.image →
+        // bounded dump keyed bot/turnId, ref rides TurnStart → TurnRecord.image →
         // the obs UI renders the thumbnail. "What did it actually look at?" must
         // never be unanswerable on a vision turn.
-        this.#turnImage = saveTurnImage(this.dock, req.turnId, image);
+        this.#turnImage = saveTurnImage(this.bot, req.turnId, image);
       }
     }
 
@@ -1319,7 +1319,7 @@ export class DockBrainSession {
         // fallback exists. Log it clearly as "free key failed → falling back to paid"
         // so it's never mistaken for a real outage (it isn't, unless the paid retry
         // below ALSO fails).
-        this.#d.log?.(`[brain] ${this.dock}: FREE key hit quota/overload (${agent.state.errorMessage?.slice(0, 60)}…) — this is expected; FALLING BACK to paid account`);
+        this.#d.log?.(`[brain] ${this.bot}: FREE key hit quota/overload (${agent.state.errorMessage?.slice(0, 60)}…) — this is expected; FALLING BACK to paid account`);
         this.#debug('paid-fallback', { reason: agent.state.errorMessage?.slice(0, 120) });
         this.#usePaidKey = true;
         // The failed prompt already appended the user message (and possibly a
@@ -1338,31 +1338,31 @@ export class DockBrainSession {
         }
         // Log the OUTCOME of the paid retry so the logs are unambiguous next time.
         if (isQuotaOrOverload(agent.state.errorMessage)) {
-          this.#d.log?.(`[brain] ${this.dock}: PAID account ALSO hit quota/overload — BOTH keys exhausted, the turn will fail (user-facing)`);
+          this.#d.log?.(`[brain] ${this.bot}: PAID account ALSO hit quota/overload — BOTH keys exhausted, the turn will fail (user-facing)`);
         } else if (agent.state.errorMessage) {
-          this.#d.log?.(`[brain] ${this.dock}: paid retry failed with a non-quota error: ${agent.state.errorMessage.slice(0, 80)}`);
+          this.#d.log?.(`[brain] ${this.bot}: paid retry failed with a non-quota error: ${agent.state.errorMessage.slice(0, 80)}`);
         } else {
-          this.#d.log?.(`[brain] ${this.dock}: paid account recovered the turn (free-key quota was the only problem)`);
+          this.#d.log?.(`[brain] ${this.bot}: paid account recovered the turn (free-key quota was the only problem)`);
         }
       }
       const errMsg = agent.state.errorMessage;
       if (this.#timedOut) failCode = 'timeout';
       else if (!this.#cancelled && errMsg) failCode = 'llm_error';
       // BOTH-KEYS-EXHAUSTED → a genuinely user-facing condition. Report it to the
-      // ambient dock-conditions so the user hears it on their NEXT interaction (the
-      // throttled dock-error channel), instead of silent dead air. Only when we were
+      // ambient bot-conditions so the user hears it on their NEXT interaction (the
+      // throttled bot-error channel), instead of silent dead air. Only when we were
       // ALREADY on the paid key (so the free-key 429 alone never speaks) AND the final
       // error is still a quota/overload. Any non-quota outcome clears the condition.
       if (this.#usePaidKey && !this.#cancelled && isQuotaOrOverload(agent.state.errorMessage)) {
-        dockConditions.report(this.dock, 'llm_exhausted',
+        botConditions.report(this.bot, 'llm_exhausted',
           "I've hit my usage limit right now and can't think clearly — please try again in a little while, or ask my operator to top up my credits.");
       } else if (!this.#cancelled && !isQuotaOrOverload(agent.state.errorMessage)) {
-        dockConditions.clear(this.dock, 'llm_exhausted'); // recovered / unrelated error
+        botConditions.clear(this.bot, 'llm_exhausted'); // recovered / unrelated error
       }
     } catch (err) {
       if (!this.#cancelled) {
         failCode = this.#timedOut ? 'timeout' : 'llm_error';
-        this.#d.log?.(`[brain] ${this.dock}: turn failed: ${String(err)}`);
+        this.#d.log?.(`[brain] ${this.bot}: turn failed: ${String(err)}`);
       }
     } finally {
       clearTimeout(timer);
@@ -1377,7 +1377,7 @@ export class DockBrainSession {
       // REPLAY: restore the pre-turn history and skip persistence — the canned
       // exchange must not enter the session's real transcript or context.
       if (preReplayMessages) agent.state.messages = preReplayMessages;
-      if (this.#meta && !req.replay) this.#d.store.turnEnded(this.dock, this.#meta.sessionId, agent.state.messages);
+      if (this.#meta && !req.replay) this.#d.store.turnEnded(this.bot, this.#meta.sessionId, agent.state.messages);
       // obs records the TERMINAL STATE (cancelled turns were previously
       // indistinguishable from done ones in /api/observability — a merge-
       // superseded turn must show as cancelled, per Addendum 10).
@@ -1391,7 +1391,7 @@ export class DockBrainSession {
       // perception so the following minute's reaction is paired with it and the pair
       // becomes curator evidence. Best-effort; never affects the turn.
       if (completedNormally && this.#triggerKind === 'self' && this.#spokenSentences.length > 0) {
-        try { this.#d.onSelfRemark?.(this.dock, this.#spokenSentences.join(' ')); }
+        try { this.#d.onSelfRemark?.(this.bot, this.#spokenSentences.join(' ')); }
         catch { /* observation only */ }
       }
 
@@ -1401,8 +1401,8 @@ export class DockBrainSession {
       if (this.#meta && !req.replay) {
         const sid = this.#meta.sessionId;
         const span = { from: this.#turnStartedAt, to: Date.now() };
-        void Promise.resolve(this.#d.enrichSession?.(this.dock, sid, span))
-          .catch((err) => this.#d.log?.(`[brain] ${this.dock}: enrich failed (ignored): ${String(err)}`));
+        void Promise.resolve(this.#d.enrichSession?.(this.bot, sid, span))
+          .catch((err) => this.#d.log?.(`[brain] ${this.bot}: enrich failed (ignored): ${String(err)}`));
       }
 
       this.#debug('turn-end', {
@@ -1416,7 +1416,7 @@ export class DockBrainSession {
       if (this.#cancelled) {
         this.#sendToVoice('turn-status', { turnId: req.turnId, state: 'cancelled' });
       } else if (failCode != null) {
-        // softened failure (DockAgent nuance): if the turn already DID
+        // softened failure (BotAgent nuance): if the turn already DID
         // something, only the follow-up narration died.
         const softened = this.#spokeThisTurn || this.#toolRanThisTurn;
         this.#sendToVoice('turn-status', {
@@ -1424,10 +1424,10 @@ export class DockBrainSession {
           detail: softened ? 'lost-train-of-thought' : 'model-unreachable',
           error: agent.state.errorMessage,
         });
-        this.#d.log?.(`[brain] ${this.dock}: turn failed (${failCode}): ${agent.state.errorMessage ?? 'no detail'}`);
+        this.#d.log?.(`[brain] ${this.bot}: turn failed (${failCode}): ${agent.state.errorMessage ?? 'no detail'}`);
         // SPEAK THE FAILURE instead of dying silently (the "STT shown but no
         // reply" symptom): when nothing was said this turn, say a short reason so
-        // the user knows the dock heard them but couldn't answer — rather than dead
+        // the user knows the bot heard them but couldn't answer — rather than dead
         // air. Rate-limit (429/quota/overload) gets its own line; other errors get
         // a generic one. Only when not softened (a partial reply already covered it).
         if (!softened) {
@@ -1470,7 +1470,7 @@ export class DockBrainSession {
 
   /**
    * Repair + bound the transcript before a new prompt (1:1 port of
-   * DockAgent.sanitizeHistory):
+   * BotAgent.sanitizeHistory):
    *  1. patch unanswered tool calls (from a cancelled turn) with synthetic
    *     "(interrupted)" results — OpenAI-style endpoints reject the history
    *     otherwise, which would fail EVERY turn after an interruption;
@@ -1512,7 +1512,7 @@ export class DockBrainSession {
     let strippedAny = false;
     // stale camera frames → text placeholders (see pruneStaleImages). At most a
     // handful of messages change, each exactly once (when it ages past the TTL)
-    // — and at this dock's traffic the implicit cache is expired by then anyway.
+    // — and at this bot's traffic the implicit cache is expired by then anyway.
     const pruned = pruneStaleImages(repaired);
     if (pruned.changed) { repaired.length = 0; repaired.push(...pruned.messages); strippedAny = true; }
     for (let i = repaired.length - 1; i >= 0; i--) {
@@ -1717,7 +1717,7 @@ export class DockBrainSession {
           try {
             this.#d.recordRequest?.(this.#meta.sessionId, this.#obsTurnId, this.#stepIndex, this.#pendingRequest);
           } catch (err) {
-            this.#d.log?.(`[brain] ${this.dock}: request-record failed (trace unaffected): ${String(err)}`);
+            this.#d.log?.(`[brain] ${this.bot}: request-record failed (trace unaffected): ${String(err)}`);
           }
           this.#pendingRequest = undefined;
         }
@@ -1742,20 +1742,20 @@ export class DockBrainSession {
     }
   }
 
-  /** Ask the dock to CONFIRM a mutating code/file action before it runs. RPCs
-   *  a `confirm` tool-call to the dock's face surface; the UI shows it and acks
+  /** Ask the bot to CONFIRM a mutating code/file action before it runs. RPCs
+   *  a `confirm` tool-call to the bot's face surface; the UI shows it and acks
    *  approve / deny / approve-all. Anything but an explicit, non-error approval
    *  = DENY (offline, timeout, decline all fail safe).
    *
    *  "Approve all" (the user tapped it once) latches #approveAllMutations for
    *  the rest of the session: subsequent mutations skip the RPC entirely. */
-  async #confirmOnDock(summary: string, detail: string): Promise<boolean> {
-    // deployment-wide auto-approve: skip the dock popup entirely and run every
+  async #confirmOnBot(summary: string, detail: string): Promise<boolean> {
+    // deployment-wide auto-approve: skip the bot popup entirely and run every
     // mutation. Opt-in config (brainFileAutoApprove); pairs with brainFileAccess.
     if (this.#d.config('brainFileAutoApprove') === true) return true;
     if (this.#approveAllMutations) return true; // session-wide approval already given
     const ack = await this.#d.rpc.call({
-      dock: this.dock, cap: 'face', turnId: this.#activeTurnId ?? '',
+      bot: this.bot, cap: 'face', turnId: this.#activeTurnId ?? '',
       toolCallId: `confirm-${randomUUID().slice(0, 8)}`,
       name: 'confirm', args: { summary, detail },
       timeoutMs: 120_000, // a human is reading + deciding
@@ -1764,7 +1764,7 @@ export class DockBrainSession {
     const reply = ack.content.trim();
     if (/^(approved[-_]all|approve[-_]all|all)$/i.test(reply)) {
       this.#approveAllMutations = true; // every mutation this session is now auto-approved
-      this.#d.log?.(`[brain] ${this.dock}: approve-all latched for this session`);
+      this.#d.log?.(`[brain] ${this.bot}: approve-all latched for this session`);
       return true;
     }
     return /^(approved|yes|true|ok)$/i.test(reply);
@@ -1792,7 +1792,7 @@ export class DockBrainSession {
    *  after parse and a 95s story wore its last face from the first word.)
    *
    *  Stripping is global (turn-75cb44ad: the model reads "start every reply
-   *  with a tag" per LINE — only the leading one was removed and the dock
+   *  with a tag" per LINE — only the leading one was removed and the bot
    *  SPOKE "face neutral" 24 times); the mood is the sentence's FIRST tag.
    *  Unknown names strip-but-ignore (better silent than spoken). */
   #extractMood(sentence: string): { text: string; mood?: string } {
@@ -1801,7 +1801,7 @@ export class DockBrainSession {
     const text = stripMoodTag(sentence).trim();
     const name = m?.[1]?.toLowerCase();
     if (name != null && !FACES.includes(name as never)) {
-      this.#d.log?.(`[brain] ${this.dock}: inline mood ignored (unknown face "${name}")`);
+      this.#d.log?.(`[brain] ${this.bot}: inline mood ignored (unknown face "${name}")`);
       return { text };
     }
     return name != null ? { text, mood: name } : { text };
@@ -1821,7 +1821,7 @@ export class DockBrainSession {
     // that predate the generic utterance-active ack.
     if (typeof p.seq === 'number') this.#speechGate.noteUtteranceActive(p.seq);
     try {
-      this.#d.motion.playGesture(this.dock, expression,
+      this.#d.motion.playGesture(this.bot, expression,
         gesturesFromConfig(this.#d.config('faceGestures')) as Record<string, MoveStep[]>,
         `face:${expression}`);
     } catch { /* body offline — the face already changed */ }
@@ -1867,10 +1867,10 @@ export class DockBrainSession {
   #fireMood(expression: string): void {
     this.#traceMood(expression, undefined, 'station');
     fireFace({
-      dock: this.dock, motion: this.#d.motion, rpc: this.#d.rpc,
+      bot: this.bot, motion: this.#d.motion, rpc: this.#d.rpc,
       gestures: gesturesFromConfig(this.#d.config('faceGestures')) as Record<string, MoveStep[]>,
       turnId: this.#activeTurnId ?? '', toolCallId: `mood-${this.#obsTurnId}`,
-      expression, warn: (msg) => this.#d.log?.(`[brain] ${this.dock}: inline mood ${msg}`),
+      expression, warn: (msg) => this.#d.log?.(`[brain] ${this.bot}: inline mood ${msg}`),
     });
   }
 
@@ -1913,24 +1913,24 @@ export class DockBrainSession {
     this.#d.bus.publish({
       topic: 'obs', kind: 'brain-debug',
       payload: {
-        dock: this.dock, sessionId: this.#meta?.sessionId,
+        bot: this.bot, sessionId: this.#meta?.sessionId,
         turnId: this.#activeTurnId, ts: Date.now(), type, ...(data ?? {}),
       },
-      source: this.dock,
+      source: this.bot,
     });
   }
 
   #sendToVoice(kind: string, payload: unknown): void {
-    const target = this.#d.directory.resolveCap(this.dock, 'voice');
-    if (!target?.component) return; // offline: the turn is dying via onDockOffline
+    const target = this.#d.directory.resolveCap(this.bot, 'voice');
+    if (!target?.component) return; // offline: the turn is dying via onBotOffline
     this.#d.bus.publish({
       topic: 'agent', kind, payload, source: 'station',
-      toAddr: { dock: this.dock, component: target.component },
+      toAddr: { bot: this.bot, component: target.component },
     });
   }
 
   /** AgentEventDto onto the obs bus topic — in-process, same ingest as the
-   *  old phone path. `source` = DOCK NAME (multi-tenant fix: every dock would
+   *  old phone path. `source` = BOT NAME (multi-tenant fix: every bot would
    *  otherwise collide as source 'station'). */
   #shipObs(kind: string, data?: Record<string, unknown>): void {
     if (!this.#meta) return;
@@ -1944,7 +1944,7 @@ export class DockBrainSession {
         ts: Date.now(),
         ...(data ? { data } : {}),
       },
-      source: this.dock,
+      source: this.bot,
     });
   }
 
@@ -1988,14 +1988,14 @@ export function resolveModel(spec: string): Model<any> {
 }
 
 /**
- * Per-request output cap. The dock speaks 1-2 sentences + a tool call — it
+ * Per-request output cap. The bot speaks 1-2 sentences + a tool call — it
  * never needs a model's full default (some advertise 64k). pi's Agent has no
  * state field for this and omits max_tokens entirely when unset, so a provider
  * (OpenRouter) quotes the model's full max up-front — which 402'd the moment
  * account balance dipped below that (huge) quote. [cappedStreamFn] injects it
  * into every request's options, the only reliable seam.
  */
-export const DOCK_MAX_TOKENS = 2048;
+export const BOT_MAX_TOKENS = 2048;
 
 /** How long a camera frame stays in history before it's replaced with a text
  *  placeholder (stale pixels presented as context mislead vision answers, and
@@ -2028,14 +2028,14 @@ export function pruneStaleImages(messages: AgentMessage[], now = Date.now()): { 
 
 /** Persist the input frame a vision turn's model actually saw (the request ring
  *  strips image bytes). Bounded dump like the utterance WAVs: prune oldest past
- *  the budget, every Nth save. Returns the ref (`<dock>/<turnId>.jpg`) served by
+ *  the budget, every Nth save. Returns the ref (`<bot>/<turnId>.jpg`) served by
  *  GET /api/observability/turn-image?f=<ref>, or undefined when the write fails. */
 const TURN_IMAGE_BUDGET_BYTES = Number(process.env.OBS_TURN_IMAGE_MB ?? 200) * 1024 * 1024;
 let turnImageSavesSincePrune = 0;
-export function saveTurnImage(dock: string, turnId: string, base64: string): string | undefined {
+export function saveTurnImage(bot: string, turnId: string, base64: string): string | undefined {
   try {
     const safeTurn = turnId.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const dir = dataPath('turn-images', dock);
+    const dir = dataPath('turn-images', bot);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${safeTurn}.jpg`), Buffer.from(base64, 'base64'));
     if (++turnImageSavesSincePrune >= 20) {
@@ -2050,7 +2050,7 @@ export function saveTurnImage(dock: string, turnId: string, base64: string): str
         try { unlinkSync(join(dir, f)); total -= size; } catch { /* */ }
       }
     }
-    return `${dock}/${safeTurn}.jpg`;
+    return `${bot}/${safeTurn}.jpg`;
   } catch { return undefined; }
 }
 
@@ -2116,8 +2116,8 @@ export function serializeRequest(context: Context): string {
 }
 
 /** Wrap pi's default transport to cap max_tokens on every request (see
- *  [DOCK_MAX_TOKENS]). `cap` lets the grader use a larger budget. */
-export function cappedStreamFn(cap = DOCK_MAX_TOKENS): import('@earendil-works/pi-agent-core').StreamFn {
+ *  [BOT_MAX_TOKENS]). `cap` lets the grader use a larger budget. */
+export function cappedStreamFn(cap = BOT_MAX_TOKENS): import('@earendil-works/pi-agent-core').StreamFn {
   return ((model, context, options) =>
     streamSimple(model, context, { ...options, maxTokens: cap })) as import('@earendil-works/pi-agent-core').StreamFn;
 }
@@ -2141,7 +2141,7 @@ export function apiKeyFor(provider: string, paid = false): string | undefined {
 }
 
 /** True when a provider error is a quota/rate-limit/overload — the cases the
- *  paid-account key can fix (mirrors the dock's diagnoseTurnFailure). */
+ *  paid-account key can fix (mirrors the bot's diagnoseTurnFailure). */
 export function isQuotaOrOverload(errorMessage: string | undefined): boolean {
   if (!errorMessage) return false;
   const e = errorMessage.toLowerCase();
@@ -2179,7 +2179,7 @@ export interface KeyStatus {
   alwaysPaid: boolean;
 }
 
-/** Resolve which API key the dock brain will use for a model spec — names +
+/** Resolve which API key the bot brain will use for a model spec — names +
  *  set/unset, the paid fallback, and the always-paid state — for the console. */
 export function keyStatusFor(modelSpec: string, alwaysPaid: boolean): KeyStatus {
   const spec = modelSpec || 'google/gemini-2.5-flash';

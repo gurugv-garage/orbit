@@ -1,5 +1,5 @@
 /**
- * The dock brain's tools — schemas from schemas.ts (the single model-facing
+ * The bot brain's tools — schemas from schemas.ts (the single model-facing
  * copy), execution wired per the placement table (docs/decision-traces/server-brain-impl.md §1):
  *
  *   set_face   phone RPC (it's the screen) + in-process gesture choreography
@@ -98,8 +98,8 @@ function readSearchShot(basename: string): string | undefined {
 /** Capture a live clip, then hand the finished file to a watcher. The session
  *  provides this; record_video kicks it off and returns immediately. */
 export interface RecordVideoDeps {
-  /** record `seconds` of the dock's live stream → a clip on disk. */
-  record(streamId: string, seconds: number): Promise<{ path: string; dockId: string }>;
+  /** record `seconds` of the bot's live stream → a clip on disk. */
+  record(streamId: string, seconds: number): Promise<{ path: string; botId: string }>;
   /** called (off the turn) when a clip is ready — uploads / notifies. */
   onClipReady(info: { path: string; caption?: string; slackChannel?: string }): void;
 }
@@ -109,19 +109,19 @@ export interface ToolTurnContext {
   turnId: string;
   /** the turn's attached camera JPEG (base64), if any. */
   imageBase64?: string;
-  /** the dock's live camera stream id (the producing peer), if streaming. */
+  /** the bot's live camera stream id (the producing peer), if streaming. */
   streamId?: string;
   /** the triggering utterance's voice fingerprint — lets face tools answer with
    *  BOTH channels ("no one in view, but by voice this is Guru"). */
   voice?: { name: string; score?: number; match?: boolean };
-  /** aborted when the TURN dies (cancel / barge-in supersede / dock offline /
+  /** aborted when the TURN dies (cancel / barge-in supersede / bot offline /
    *  timeout). Long-running tools (visual_search) must check it between steps
    *  and stop — the LLM abort alone can't reach a loop inside a tool handler. */
   signal?: AbortSignal;
 }
 
 export interface ToolDeps {
-  dock: string;
+  bot: string;
   rpc: RpcBroker;
   motion: MotionExecutor;
   getFaces: () => FaceToolsApi | undefined;
@@ -135,7 +135,7 @@ export interface ToolDeps {
    *  session's audio-clock barriers the move tool awaits so the body acts in
    *  step with the spoken words. Undefined (tests, bare harnesses) → moves
    *  dispatch immediately, the old behavior. */
-  /** Show a picture on the dock's face briefly (the found-view reveal).
+  /** Show a picture on the bot's face briefly (the found-view reveal).
    *  Session-wired (a directed show-image frame); optional — old app builds
    *  ignore the frame. */
   showOnFace?: (jpegB64: string, ttlMs: number) => void;
@@ -192,20 +192,20 @@ function tool(
 }
 
 /**
- * Cross-dock tools, by GRANT (docs/decision-traces/server-brain-impl.md §2 "cross-dock
+ * Cross-bot tools, by GRANT (docs/decision-traces/server-brain-impl.md §2 "cross-bot
  * interactions"): tool exposure is policy, not possibility. `brainGrants`
- * (config, json) maps  { <thisDock>: { <targetDock>: [caps…] } } — a dock's
+ * (config, json) maps  { <thisBot>: { <targetBot>: [caps…] } } — a bot's
  * brain gets a `move_<target>` tool ONLY for targets granted 'servo'. The
  * motion executor is the same single master; only the tenant differs.
  */
 export function buildGrantTools(
-  dock: string,
+  bot: string,
   grants: Record<string, string[]>,
   motion: ToolDeps['motion'],
 ): AgentTool<any>[] {
   const out: AgentTool<any>[] = [];
   for (const [target, caps] of Object.entries(grants)) {
-    if (target === dock || !Array.isArray(caps) || !caps.includes('servo')) continue;
+    if (target === bot || !Array.isArray(caps) || !caps.includes('servo')) continue;
     const name = `move_${target.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     out.push(tool(
       name,
@@ -221,7 +221,7 @@ export function buildGrantTools(
 /**
  * The `send_to_slack` tool — only offered when Slack is configured
  * (`SLACK_BOT_TOKEN`), so the model never claims an ability it can't perform.
- * The session appends this conditionally (like cross-dock grant tools).
+ * The session appends this conditionally (like cross-bot grant tools).
  */
 export function buildSlackTools(): AgentTool<any>[] {
   if (!slack.slackEnabled()) return [];
@@ -305,12 +305,12 @@ export function buildWhatsAppTools(): AgentTool<any>[] {
  * Only offered when a Gemini key is present. Exists because headless-browser
  * searches are bot-blocked by every engine; the browse skill defers to this.
  */
-export function buildWebSearchTools(dock: string): AgentTool<any>[] {
+export function buildWebSearchTools(bot: string): AgentTool<any>[] {
   if (!websearch.webSearchEnabled()) return [];
   return [
     tool('web_search', S.WEB_SEARCH_DESC, S.webSearchSchema, async (_id, args: { query: string }) => {
       try {
-        return textResult(await websearch.webSearch(args.query ?? '', dock));
+        return textResult(await websearch.webSearch(args.query ?? '', bot));
       } catch (err) {
         return textResult(`Couldn't search the web right now: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -342,7 +342,7 @@ export function buildResearchTools(): AgentTool<any>[] {
 /** The capture entrypoint the record_feedback tool calls (the feedback module
  *  implements it). Kept as a plain function type to avoid a module cycle. */
 export type FeedbackCaptureFn = (req: {
-  dock: string; sessionId?: string; source: 'brain-tool'; reason?: string; detail?: string; turnId?: string;
+  bot: string; sessionId?: string; source: 'brain-tool'; reason?: string; detail?: string; turnId?: string;
 }) => Promise<{ id: string; file: string }>;
 
 /**
@@ -352,13 +352,13 @@ export type FeedbackCaptureFn = (req: {
  * The DESC tells the model to ask one quick clarifying question when the reason
  * is vague before recording. Built only when the capture fn is wired.
  */
-export function buildFeedbackTools(dock: string, sessionId: () => string | undefined, capture?: FeedbackCaptureFn, turnId?: () => string | undefined): AgentTool<any>[] {
+export function buildFeedbackTools(bot: string, sessionId: () => string | undefined, capture?: FeedbackCaptureFn, turnId?: () => string | undefined): AgentTool<any>[] {
   if (!capture) return [];
   return [
     tool('record_feedback', S.RECORD_FEEDBACK_DESC, S.recordFeedbackSchema, async (_id, args: { reason: string; detail?: string }) => {
       try {
         const out = await capture({
-          dock, sessionId: sessionId(), source: 'brain-tool',
+          bot, sessionId: sessionId(), source: 'brain-tool',
           reason: args.reason, detail: args.detail, turnId: turnId?.(),
         });
         return textResult(`Feedback recorded (${out.id}) and saved to the feedback folder (.data/feedback/${out.file}) for analysis whenever you'd like to go through it.`);
@@ -392,7 +392,7 @@ export function buildSessionTools(requestEnd: () => void, hasTasks: () => boolea
 /** keep_quiet — the agent's "go silent" tool (🤐). Like end_session it only
  *  SETS a flag; the quiet takes hold from the NEXT utterance on, so this turn's
  *  acknowledgement ("okay, going quiet") is still spoken. `setQuiet(untilMs)`:
- *  a future epoch-ms for a timed lock, Infinity for indefinite. The dock can't
+ *  a future epoch-ms for a timed lock, Infinity for indefinite. The bot can't
  *  un-quiet itself — the person does (voice re-engage isn't wired: quiet skips
  *  turns whole, so there's no LLM to hear "you can talk now"; the UI toggle or a
  *  timed expiry ends it). */
@@ -419,7 +419,7 @@ export interface ObsToolApi {
   /** UX-health summary over a set of turns. */
   health(turns: import('../observability/types.js').TurnRecord[]): import('../observability/health.js').HealthSummary;
   /** a fresh provenance snapshot (version/build/models). */
-  provenance(dock: string): unknown;
+  provenance(bot: string): unknown;
 }
 
 /**
@@ -428,7 +428,7 @@ export interface ObsToolApi {
  * help the user give precise feedback, by reading the same observability the
  * console shows. Returns compact facts (not a raw dump) for the model to narrate.
  */
-export function buildObsTools(dock: string, sessionId: () => string | undefined, obs?: ObsToolApi): AgentTool<any>[] {
+export function buildObsTools(bot: string, sessionId: () => string | undefined, obs?: ObsToolApi): AgentTool<any>[] {
   if (!obs) return [];
   return [
     tool('inspect_observability', S.INSPECT_OBSERVABILITY_DESC, S.inspectObservabilitySchema, async (_id, args: { aspect: 'version' | 'health' | 'session' | 'all' }) => {
@@ -438,7 +438,7 @@ export function buildObsTools(dock: string, sessionId: () => string | undefined,
       const parts: string[] = [];
 
       if (want === 'version' || want === 'all') {
-        parts.push(`VERSION: ${JSON.stringify(obs.provenance(dock))}`);
+        parts.push(`VERSION: ${JSON.stringify(obs.provenance(bot))}`);
       }
       if ((want === 'health' || want === 'all') && rec) {
         parts.push(`HEALTH (last ${rec.turns.length} turns): ${JSON.stringify(obs.health(rec.turns))}`);
@@ -519,11 +519,11 @@ function fmtMemory(m: MemoryRow): string {
 
 /**
  * The MEMORY tools (docs/perception-to-brain.md 3.2 + Decision 4) — the agent's
- * discover/recall/inspect/mutate surface over its unified per-dock memory. Built
+ * discover/recall/inspect/mutate surface over its unified per-bot memory. Built
  * conditionally (empty when the memory facade isn't wired), mirroring the Slack/
  * WhatsApp tool sets. Every tool maps to a natural agent intent.
  */
-export function buildMemoryTools(dock: string, getMemory: () => MemoryApi | undefined): AgentTool<any>[] {
+export function buildMemoryTools(bot: string, getMemory: () => MemoryApi | undefined): AgentTool<any>[] {
   const mem = (): MemoryApi => {
     const m = getMemory();
     if (!m) throw new Error('memory is not available right now');
@@ -532,7 +532,7 @@ export function buildMemoryTools(dock: string, getMemory: () => MemoryApi | unde
   return [
     tool('recall_memory', S.RECALL_MEMORY_DESC, S.recallMemorySchema, async (_id, args: { query?: string; subject?: string; type?: string }) => {
       const rows = await mem().recall({
-        dockId: dock, query: args.query, subject: args.subject,
+        botId: bot, query: args.query, subject: args.subject,
         type: args.type as MemoryRow['type'] | undefined, limit: 12,
       });
       if (rows.length === 0) return textResult('You don\'t have any memories matching that.');
@@ -540,17 +540,17 @@ export function buildMemoryTools(dock: string, getMemory: () => MemoryApi | unde
     }),
 
     tool('list_subjects', S.LIST_SUBJECTS_DESC, { type: 'object', properties: {} }, async () => {
-      const subs = mem().subjects(dock);
+      const subs = mem().subjects(bot);
       return textResult(subs.length ? `You have memories about: ${subs.join(', ')}.` : 'You don\'t have memories about anyone or anything yet.');
     }),
 
     tool('list_recent', S.LIST_RECENT_DESC, S.listRecentSchema, async (_id, args: { limit?: number }) => {
-      const rows = mem().recent(dock, Math.max(1, Math.min(30, Math.floor(args.limit ?? 10))));
+      const rows = mem().recent(bot, Math.max(1, Math.min(30, Math.floor(args.limit ?? 10))));
       return textResult(rows.length ? `Recent memories:\n${rows.map(fmtMemory).join('\n')}` : 'Nothing in memory yet.');
     }),
 
     tool('inspect_memory', S.INSPECT_MEMORY_DESC, S.inspectMemorySchema, async (_id, args: { id: string }) => {
-      const got = mem().inspect(resolveId(mem(), dock, args.id));
+      const got = mem().inspect(resolveId(mem(), bot, args.id));
       if (!got) return textResult('No memory with that id.');
       const { memory, lineage } = got;
       const src = lineage.length ? lineage.map((e) => `${e.sourceKind}:${e.sourceId}`).join(', ') : 'something you were told / inferred directly (no recorded source)';
@@ -562,29 +562,29 @@ export function buildMemoryTools(dock: string, getMemory: () => MemoryApi | unde
 
     tool('remember', S.REMEMBER_DESC, S.rememberSchema, async (_id, args: { claim: string; subject?: string; type?: string }) => {
       if (!args.claim?.trim()) throw new Error('nothing to remember — the claim was empty');
-      await mem().remember({ dockId: dock, type: (args.type as MemoryRow['type']) || 'fact', subject: args.subject, claim: args.claim.trim(), confidence: 0.7 });
+      await mem().remember({ botId: bot, type: (args.type as MemoryRow['type']) || 'fact', subject: args.subject, claim: args.claim.trim(), confidence: 0.7 });
       return textResult(`Okay, I'll remember that${args.subject ? ` about ${args.subject}` : ''}.`);
     }),
 
     tool('update_memory', S.UPDATE_MEMORY_DESC, S.updateMemorySchema, async (_id, args: { id: string; claim: string }) => {
-      const newId = await mem().update(resolveId(mem(), dock, args.id), { claim: args.claim });
+      const newId = await mem().update(resolveId(mem(), bot, args.id), { claim: args.claim });
       return textResult(newId ? 'Updated — that\'s what I\'ll remember now (I kept the old version in my history).' : 'I couldn\'t find that memory to update.');
     }),
 
     tool('forget_memory', S.FORGET_MEMORY_DESC, S.forgetMemorySchema, async (_id, args: { id: string }) => {
-      const ok = mem().forget(resolveId(mem(), dock, args.id));
+      const ok = mem().forget(resolveId(mem(), bot, args.id));
       return textResult(ok ? 'Done — I\'ve let that go.' : 'I couldn\'t find that memory to forget.');
     }),
   ];
 }
 
 /** Resolve a possibly-truncated id (the model sees `[8-char]` prefixes in lists)
- *  to a full id by matching against this dock's recent memories. Falls back to the
+ *  to a full id by matching against this bot's recent memories. Falls back to the
  *  raw arg (a full id passed straight through). */
-function resolveId(api: MemoryApi, dock: string, idArg: string): string {
+function resolveId(api: MemoryApi, bot: string, idArg: string): string {
   const id = (idArg ?? '').trim();
   if (id.length >= 32) return id; // already a full uuid
-  const hit = api.recent(dock, 100).find((m) => m.id.startsWith(id));
+  const hit = api.recent(bot, 100).find((m) => m.id.startsWith(id));
   return hit?.id ?? id;
 }
 
@@ -594,19 +594,19 @@ function resolveId(api: MemoryApi, dock: string, idArg: string): string {
  *  block a reply (WI-3); errors go to the log. Single owner so the two mood
  *  paths can't drift (code-review finding). */
 export function fireFace(opts: {
-  dock: string; motion: MotionExecutor; rpc: RpcBroker;
+  bot: string; motion: MotionExecutor; rpc: RpcBroker;
   gestures: Record<string, MoveStep[]>; turnId: string; toolCallId: string;
   expression: string; warn: (msg: string) => void;
   /** The model's OWN account of why (set_face's `reason`). Carried to the phone
-   *  so the face has provenance and the dock can answer "why do you look sad?"
+   *  so the face has provenance and the bot can answer "why do you look sad?"
    *  from its record instead of inventing one. Inline `[face:]` tags can't carry
    *  one — they're a single token by design — so they land without it. */
   reason?: string;
 }): void {
-  try { opts.motion.playGesture(opts.dock, opts.expression, opts.gestures, `face:${opts.expression}`); }
+  try { opts.motion.playGesture(opts.bot, opts.expression, opts.gestures, `face:${opts.expression}`); }
   catch { /* body offline — face still changes */ }
   void opts.rpc.call({
-    dock: opts.dock, cap: 'face', turnId: opts.turnId,
+    bot: opts.bot, cap: 'face', turnId: opts.turnId,
     toolCallId: opts.toolCallId, name: 'set_face',
     args: { expression: opts.expression, ...(opts.reason ? { reason: opts.reason } : {}) },
   }).then((ack) => {
@@ -710,7 +710,7 @@ export function parseVlmVerdict(text: string): Verdict | undefined {
  *  2026-07-17). Identity stays face-api's job: the prompt tells the VLM it
  *  cannot verify names, so "find Ramesh" (unenrolled) reports "a person, name
  *  unverifiable" instead of guessing. */
-export async function vlmJudge(dock: string, frameB64: string, query: string): Promise<Verdict> {
+export async function vlmJudge(bot: string, frameB64: string, query: string): Promise<Verdict> {
   const prompt =
     `You are the eyes of a small desk robot scanning a room, one camera frame at a time.\n` +
     `TARGET: "${query}"\n` +
@@ -723,7 +723,7 @@ export async function vlmJudge(dock: string, frameB64: string, query: string): P
     `in note but present=false unless identity is irrelevant to the ask.`;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const out = await geminiVision(prompt, frameB64, dock);
+      const out = await geminiVision(prompt, frameB64, bot);
       const v = parseVlmVerdict(out);
       if (v) return v;
     } catch { /* fall through to retry / give-up */ }
@@ -739,7 +739,7 @@ export async function vlmJudge(dock: string, frameB64: string, query: string): P
  *  recognizer's claims against what it can actually SEE (a "Guru" box on a
  *  bookshelf gets disbelieved), and identity is only asserted when a nameable
  *  face is in THIS photo. */
-export async function judgeFrame(dock: string, f: FaceToolsApi, frameB64: string, query: string): Promise<Verdict> {
+export async function judgeFrame(bot: string, f: FaceToolsApi, frameB64: string, query: string): Promise<Verdict> {
   const known = (f.knownNames?.() ?? []).join(', ') || 'none enrolled';
   const prompt =
     `You are the eyes of a small desk robot scanning a room, one camera photo at a time.
@@ -767,7 +767,7 @@ export async function judgeFrame(dock: string, f: FaceToolsApi, frameB64: string
     `x,y = target center relative to the FRAME center (+x right, +y down). Be conservative: ` +
     `confidence > 0.6 only when clearly visible (for a named person: face identified as them).`;
   try {
-    const out = await geminiVisionAgent(prompt, frameB64, dock, {
+    const out = await geminiVisionAgent(prompt, frameB64, bot, {
       name: 'identify_faces',
       description: "Run the robot's face recognition on this same photo. Returns each recognized person with name (or 'unknown'), match confidence, position and face size.",
       parameters: { type: 'object', properties: {} },
@@ -786,7 +786,7 @@ export async function judgeFrame(dock: string, f: FaceToolsApi, frameB64: string
   }
 }
 
-export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
+export function buildBotTools(deps: ToolDeps): AgentTool<any>[] {
   const faces = (): FaceToolsApi => {
     const f = deps.getFaces();
     if (!f) throw new Error('face recognition is not available right now');
@@ -828,7 +828,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
     const f = deps.getFaces();
     if (!f) return undefined;
     return pickSettledFrame({
-      movedAt: deps.motion.lastMotionAt(deps.dock),
+      movedAt: deps.motion.lastMotionAt(deps.bot),
       latest: () => f.frame(streamId),
       frameSince: (minTs) => f.frameSince(streamId, minTs),
     });
@@ -839,7 +839,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
   // ToolExecutionEnd result text (session.ts), so a stale-frame regression ("photographed the
   // old view after turning") is diagnosable from the trace, not just from staring at the photo.
   const captureFrame = async (streamId: string): Promise<{ jpeg?: string; obs: string }> => {
-    const movedAt = deps.motion.lastMotionAt(deps.dock);
+    const movedAt = deps.motion.lastMotionAt(deps.bot);
     const t0 = Date.now();
     const jpeg = await settledFrame(streamId);
     const waitedMs = Date.now() - t0;
@@ -857,10 +857,10 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
         throw new Error(`unknown expression "${args.expression}"`);
       }
       fireFace({
-        dock: deps.dock, motion: deps.motion, rpc: deps.rpc, gestures: deps.getGestures(),
+        bot: deps.bot, motion: deps.motion, rpc: deps.rpc, gestures: deps.getGestures(),
         turnId: deps.getTurnContext().turnId, toolCallId, expression: args.expression,
         reason: args.reason,
-        warn: (msg) => console.warn(`[brain] ${deps.dock}: ${msg}`),
+        warn: (msg) => console.warn(`[brain] ${deps.bot}: ${msg}`),
       });
       return textResult(`face set to ${args.expression}`);
     }),
@@ -871,7 +871,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
       }
       // Appearance + voice only — no body gesture. Phone owns the screen.
       const ack = await deps.rpc.call({
-        dock: deps.dock, cap: 'face', turnId: deps.getTurnContext().turnId,
+        bot: deps.bot, cap: 'face', turnId: deps.getTurnContext().turnId,
         toolCallId, name: 'set_face_style', args,
       });
       if (ack.isError) throw new Error(ack.content);
@@ -884,7 +884,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
       }
       // Camera lives on the phone; RPC down and let it clamp to the device's supported range.
       const ack = await deps.rpc.call({
-        dock: deps.dock, cap: 'camera', turnId: deps.getTurnContext().turnId,
+        bot: deps.bot, cap: 'camera', turnId: deps.getTurnContext().turnId,
         toolCallId, name: 'set_zoom', args,
       });
       if (ack.isError) throw new Error(ack.content);
@@ -917,7 +917,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
       }
       // Await ACTUAL servo travel, so the next step's words land after the
       // motion they follow ("did I shake it well?" comes after the shake).
-      const { status, done } = deps.motion.runStepsAwaited(deps.dock, args.steps ?? [], 'move-tool', 'brain-turn');
+      const { status, done } = deps.motion.runStepsAwaited(deps.bot, args.steps ?? [], 'move-tool', 'brain-turn');
       await done;
       return textResult(status.replace(/^moving:/, 'moved:'));
     }),
@@ -957,7 +957,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
         });
         return textResult(`Photo sent to Slack${args.caption ? `: ${args.caption}` : ''}. ${cap.obs}`);
       }
-      // No Slack target → return the image so the brain sees + narrates it on the dock.
+      // No Slack target → return the image so the brain sees + narrates it on the bot.
       return {
         content: [
           { type: 'text', text: (args.caption ? `Photo taken: ${args.caption}` : 'Photo taken.') + ` ${cap.obs}` },
@@ -1028,7 +1028,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
         `You are the eyes of a small desk robot. Look at THIS single camera frame and answer the ` +
         `question in one or two plain sentences, honestly. If the frame doesn't show enough to answer, ` +
         `say so briefly.\nQUESTION: ${question}`;
-      const answer = await geminiVision(prompt, frameB64, deps.dock);
+      const answer = await geminiVision(prompt, frameB64, deps.bot);
       const note = missedMoment ? ' (that moment is past what I kept, so this is the latest frame)' : '';
       return textResult((answer?.trim() || "I couldn't make anything out in that frame.") + note + ` ${obs}`);
     }),
@@ -1037,12 +1037,12 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
       const rec = deps.recordVideo;
       if (!rec) throw new Error('video recording is not available right now');
       const ctx = deps.getTurnContext();
-      if (!ctx.streamId) throw new Error('the dock is not streaming video right now');
+      if (!ctx.streamId) throw new Error('the bot is not streaming video right now');
       const seconds = Math.max(1, Math.min(30, Math.floor(args.seconds ?? 5)));
       // Kick off + return immediately; the watcher uploads/notifies when ready.
       rec.record(ctx.streamId, seconds).then(
         ({ path }) => rec.onClipReady({ path, caption: args.caption, slackChannel: args.slackChannel }),
-        (err) => console.error(`[brain] ${deps.dock}: record_video failed`, err),
+        (err) => console.error(`[brain] ${deps.bot}: record_video failed`, err),
       );
       const dest = (slack.slackEnabled() && (args.slackChannel ?? slack.slackDefaultChannel())) ? ' and send it to Slack' : '';
       return textResult(`Recording ${seconds}s of video now — I'll share it${dest} when it's ready.`);
@@ -1061,7 +1061,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
         const g = deps.getGrounding!();
         if (!g) throw new Error('perception is not available right now');
         const streamId = deps.getTurnContext().streamId;
-        const r = await g.forceCurrent(deps.dock, streamId, FORCE_GET_WINDOW_MS);
+        const r = await g.forceCurrent(deps.bot, streamId, FORCE_GET_WINDOW_MS);
         if (r.error) throw new Error(`couldn't get a fresh read: ${r.error}`);
         const from = r.window.from.slice(11, 19), to = r.window.to.slice(11, 19);
         return textResult(`Right now (${from}–${to} IST): ${r.summary || '(nothing notable)'}`);
@@ -1084,7 +1084,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
       // the sensor, so the search works even when the WebRTC stream is down —
       // only a fully offline phone blocks it.
       if (!ctx.streamId) throw new Error("the phone (my camera) is offline right now — I can't look around");
-      if (!deps.motion.isOnline(deps.dock)) throw new Error('the body is offline — I can only check the current view (use recollect_face)');
+      if (!deps.motion.isOnline(deps.bot)) throw new Error('the body is offline — I can only check the current view (use recollect_face)');
       const streamId = ctx.streamId;
       const query = (args.query ?? '').trim();
       if (!query) throw new Error('visual_search needs a query (who to find)');
@@ -1094,9 +1094,9 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
       // floor: cap 45s ("search budget at least 45 seconds"); the session's
       // brainTurnTimeoutMs must leave narration headroom above this.
       const budgetMs = Math.min(Math.max((args.budget_s ?? 30) * 1000, 6_000), 45_000);
-      const outcome = await runVisualSearch(deps.dock, {
+      const outcome = await runVisualSearch(deps.bot, {
         pose: () => {
-          const t = deps.motion.targets(deps.dock);
+          const t = deps.motion.targets(deps.bot);
           const deg = (us?: number) => ((us ?? 1500) - 1500) / 1000 * 90;
           return { pan: deg(t.foot), tilt: deg(t.neck) };
         },
@@ -1104,21 +1104,21 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
           // CALM scan pacing (user: the sweep felt "super jerky"): pace each hop
           // by travel at ~16ms/° (30° hop ≈ 500ms) instead of the snappier
           // auto-pace, floor 400ms so even a nudge reads as deliberate.
-          const t = deps.motion.targets(deps.dock);
+          const t = deps.motion.targets(deps.bot);
           const deg = (us?: number) => ((us ?? 1500) - 1500) / 1000 * 90;
           const travel = Math.max(Math.abs(pose.pan - deg(t.foot)), Math.abs(pose.tilt - deg(t.neck)));
           const duration = Math.min(Math.max(Math.round(travel * 16), 400), 1_600);
           const steps = stepsFor(pose).map((s) => ({ ...s, duration_ms: duration }));
-          await deps.motion.runStepsAwaited(deps.dock, steps, `search:${query}`, 'brain-turn').done;
+          await deps.motion.runStepsAwaited(deps.bot, steps, `search:${query}`, 'brain-turn').done;
         },
         frameSince: (minTs) => f.frameSince(streamId, minTs),
-        judge: (frame) => judgeFrame(deps.dock, f, frame, query),
+        judge: (frame) => judgeFrame(deps.bot, f, frame, query),
         captureStill: async () => {
           // identity escalation: a fresh 1280px still from the phone (RPC).
           // Old app builds error the call → undefined → no escalation.
           try {
             const ack = await deps.rpc.call({
-              dock: deps.dock, cap: 'camera', turnId: ctx.turnId,
+              bot: deps.bot, cap: 'camera', turnId: ctx.turnId,
               toolCallId: `still_${Date.now()}`, name: 'capture_still', args: { maxEdge: 1280, quality: 80 },
             });
             return !ack.isError && ack.content && ack.content.length > 10_000 ? ack.content : undefined;
@@ -1139,7 +1139,7 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
             }
           } catch { /* best-effort sweep */ }
           const safe = tag.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24);
-          const file = `${dir}/${deps.dock}-${Date.now()}-${safe}.jpg`;
+          const file = `${dir}/${deps.bot}-${Date.now()}-${safe}.jpg`;
           writeFileSync(file, Buffer.from(frame, 'base64'));
           return file;
         },
@@ -1166,14 +1166,14 @@ export function buildDockTools(deps: ToolDeps): AgentTool<any>[] {
         // moodBit/idle/emotion but yields to a real brain-turn(60) — so the user
         // talking still moves the body — and auto-expires after ~10s, after which
         // whoever wants the body takes it. releaseByHolder on 'search-hold'.
-        deps.motion.acquire(deps.dock, 'search-hold', PRIORITY.searchHold, undefined, 10_000);
+        deps.motion.acquire(deps.bot, 'search-hold', PRIORITY.searchHold, undefined, 10_000);
         // The FACE celebrates, the BODY holds: a [face:] tag in the reply fires
         // gesture choreography that wiggles the gaze off the person we just
         // centered on ("it stops at a different place"). So the tool sets the
         // face VISUALLY here — no playGesture — and the result below forbids
         // the tag. Fire-and-forget; the reply must not wait on the phone.
         void deps.rpc.call({
-          dock: deps.dock, cap: 'face', turnId: ctx.turnId,
+          bot: deps.bot, cap: 'face', turnId: ctx.turnId,
           toolCallId: `face_${Date.now()}`, name: 'set_face',
           args: { expression: 'excited', reason: `just found ${outcome.candidate?.label ?? 'them'}` },
         }).catch(() => { /* face is cosmetic here */ });

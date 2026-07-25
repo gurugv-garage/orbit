@@ -32,8 +32,8 @@ export interface Expect {
   toolReplies?: Record<string, string>;
   /** a memory note seeded into the system prompt (session-memory cases). */
   seedMemory?: string;
-  /** a cross-dock grant present for the run (grant cases). */
-  grant?: { dock: string; caps: string[] };
+  /** a cross-bot grant present for the run (grant cases). */
+  grant?: { bot: string; caps: string[] };
 }
 
 export interface BenchCase {

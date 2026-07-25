@@ -1,5 +1,5 @@
 /**
- * WhatsApp integration — the dock brain's `send_to_whatsapp` tool sends here.
+ * WhatsApp integration — the bot brain's `send_to_whatsapp` tool sends here.
  * In-process, plain `fetch`, no SDK (mirrors integrations/slack.ts).
  *
  * Auth is a WhatsApp Cloud API token (`WHATSAPP_TOKEN`) read from the station's

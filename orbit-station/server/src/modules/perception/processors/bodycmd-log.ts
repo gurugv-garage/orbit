@@ -4,7 +4,7 @@
  * NOT to be confused with the 'bodymotion' stream (bodymotion-watch.ts), which is the
  * CAMERA-is-moving ego signal for the vision pipeline, keyed by the WebRTC streamId and
  * alive only while a video stream is up. THIS stream is proprioception: it is keyed by
- * DOCK and records commands whether or not any camera streams — a servo-only body (the
+ * BOT and records commands whether or not any camera streams — a servo-only body (the
  * C3) has no video at all, yet its neck/foot still move (and can stick).
  *
  * One record PER command issued at the MotionExecutor choke point (per-step: the raw wire
@@ -39,7 +39,7 @@ export interface BodyCmdMeta {
 
 /** One body command as the MotionExecutor sees it — the station's contract to this log. */
 export interface BodyCmdEntry {
-  dock: string;
+  bot: string;
   source: string;
   priority: number;
   outcome: BodyCmdOutcome;
@@ -113,8 +113,8 @@ export function bodyCmdLog(store: SnapshotStore): BodyCmdLog {
       const gazePose = e.outcome === 'accepted' ? e.target : e.base;
       const at = new Date(e.at ?? Date.now());
       store.add(makeSnapshot({
-        dockId: e.dock,
-        source: { id: `${e.dock}:body`, kind: 'bodymotion', device: 'dock-body', host: 'station' },
+        botId: e.bot,
+        source: { id: `${e.bot}:body`, kind: 'bodymotion', device: 'bot-body', host: 'station' },
         model: { name: 'motion-executor', endpoint: 'in-process' },
         from: at, to: at,
         payload: {

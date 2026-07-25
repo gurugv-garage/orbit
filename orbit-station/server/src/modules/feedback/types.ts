@@ -1,6 +1,6 @@
 /**
  * Feedback module types — a feedback is a full, self-contained debugging dump
- * of one dock session, written as a markdown file for offline review.
+ * of one bot session, written as a markdown file for offline review.
  *
  * The point is breadth: capture EVERYTHING that could matter when we later sit
  * down and ask "what went right/wrong here" — traces, timings, token/cost, the
@@ -14,8 +14,8 @@ export type FeedbackSource = 'app-button' | 'brain-tool' | 'api';
 
 /** A capture request — the minimal input; the bundler enriches the rest. */
 export interface FeedbackRequest {
-  dock: string;
-  /** the session to dump; omitted → the dock's currently-open session. */
+  bot: string;
+  /** the session to dump; omitted → the bot's currently-open session. */
   sessionId?: string;
   source: FeedbackSource;
   /** free-text reason / category from the user or the model. */
@@ -41,7 +41,7 @@ export interface Provenance {
 /** A feedback list item (frontmatter projection for the console list). */
 export interface FeedbackMeta {
   id: string;
-  dock: string;
+  bot: string;
   sessionId?: string;
   turnId?: string;
   createdAt: string; // ISO-8601

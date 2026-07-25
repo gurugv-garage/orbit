@@ -1,6 +1,6 @@
 /**
  * Reconstructs the Session/Turn/Step tree from the flat AgentEventDto stream.
- * The dock app emits agent-core's AgentEvents; this threads them back into the
+ * The bot app emits agent-core's AgentEvents; this threads them back into the
  * nested model the UI shows.
  *
  * In-memory working set (handles incremental event mutation cleanly) MIRRORED
@@ -336,7 +336,7 @@ export class ObsStore {
    *  config, models, perception window, …). Merged shallowly over any prior
    *  enrichment and persisted. Creates the session shell if it doesn't exist
    *  yet (enrichment can land before the first agent event on a fresh session).
-   *  `source` is the owning dock (same identity the event stream uses). */
+   *  `source` is the owning bot (same identity the event stream uses). */
   enrich(sessionId: string, source: string, patch: Partial<SessionEnrichment>): SessionRecord {
     const s = this.#session(sessionId, source, Date.now());
     s.enrichment = { ...(s.enrichment ?? { updatedAt: 0 }), ...patch, updatedAt: Date.now() };

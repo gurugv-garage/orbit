@@ -150,7 +150,7 @@ test('override run: forces wakeUp on even when disabled in config', () => {
   assert.equal(fx.behaviourOn.get('wakeUp'), true, 'run override enables the wakeUp hook despite enabled:false');
 });
 
-// ── phone-presence gate (phone/face offline → stand the dock down) ────────────────────────────
+// ── phone-presence gate (phone/face offline → stand the bot down) ────────────────────────────
 test('reconcile: phone OFFLINE stops the running body task (nobody to perform for)', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
   // idle-forever with the phone present → the body task starts.
@@ -168,7 +168,7 @@ test('reconcile: phone OFFLINE keeps it from ever starting a body task', () => {
 });
 
 test('reconcile: phone-offline gate does NOT disable the wakeUp behaviour (wake still armed)', () => {
-  // wakeUp is a hardcoded behaviour, not a body task — a present-less dock can still be woken.
+  // wakeUp is a hardcoded behaviour, not a body task — a present-less bot can still be woken.
   // It has no bgTask flag today, so the gate DOES force it off; assert current intent explicitly
   // so a future "wake survives offline" change is a deliberate, tested edit (mark wakeUp bgTask).
   const fx = fake(); const states = new Map<string, ConductedState>();

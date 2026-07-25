@@ -5,11 +5,11 @@
  *   identity snapshot lands in the store
  *     → startGateWatcher derives signals + evaluateGate RAISES (arrival)
  *     → the raise handler calls session.enqueueAutonomousTurn (trigger.kind:'self')
- *     → DockBrainSession routes it through the Phase-1 state gate and RUNS a turn
- *     → the dock "speaks" (a scripted LLM)
+ *     → BotBrainSession routes it through the Phase-1 state gate and RUNS a turn
+ *     → the bot "speaks" (a scripted LLM)
  *
  * This is the cross-module wiring the unit tests can't cover: real SnapshotStore,
- * real gate + watcher, real session. Only the LLM transport + dock peer are scripted.
+ * real gate + watcher, real session. Only the LLM transport + bot peer are scripted.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,20 +21,20 @@ import {
 } from '@earendil-works/pi-ai';
 import { Bus, type BusMessage } from '../../../core/bus.js';
 import type { RosterEntry } from '../../../core/websocket-gateway.js';
-import { Directory } from '../../docks/directory.js';
+import { Directory } from '../../bots/directory.js';
 import { MotionExecutor } from '../../bodylink/motion.js';
 import { RpcBroker } from '../../brain/rpc.js';
 import { SessionStore } from '../../brain/store.js';
-import { DockBrainSession, type SessionDeps } from '../../brain/session.js';
+import { BotBrainSession, type SessionDeps } from '../../brain/session.js';
 import { SnapshotStore, makeSnapshot } from '../snapshots.js';
 import { startGateWatcher, type RaisedThought } from './gate-watcher.js';
 import { DEFAULT_GATE_CONFIG, type GateConfig } from './gate.js';
 
-const DOCK = 'desk-1';
+const BOT = 'desk-1';
 
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -58,7 +58,7 @@ function say(text: string) {
 
 function identityRecord(names: (string | null)[]) {
   return makeSnapshot({
-    dockId: DOCK, source: { id: 'cam-0', kind: 'identity', device: 'd', host: 'h' },
+    botId: BOT, source: { id: 'cam-0', kind: 'identity', device: 'd', host: 'h' },
     model: { name: 'face-api', endpoint: 'in-process' },
     from: new Date(), to: new Date(),
     payload: { text: names.join(', ') || 'no one', faces: names.map((name) => ({ name })) },
@@ -90,7 +90,7 @@ test('E2E: an arrival snapshot raises a self-thought that the session speaks', a
       return stream;
     }) as never,
   };
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
 
   // the REAL gate chain: store → watcher → gate → raise → session.
   const snapshots = new SnapshotStore();
@@ -126,7 +126,7 @@ test('E2E: the gate stays silent when disabled (no raise, no turn)', async () =>
   const speaks: string[] = [];
   bus.on('agent', (m: BusMessage) => { if (m.source === 'station' && m.kind === 'speak') speaks.push((m.payload as { text: string }).text); });
   const cfg = { brainModel: 'openai-compatible/faux@http://test', brainTaskSettleMs: 0 } as Record<string, unknown>;
-  const session = new DockBrainSession(DOCK, {
+  const session = new BotBrainSession(BOT, {
     bus, directory, rpc: new RpcBroker(bus, directory), motion, store,
     getFaces: () => undefined, config: (k) => cfg[k],
     streamFn: (() => { const s = createAssistantMessageEventStream(); say('hi')(s); return s; }) as never,

@@ -27,7 +27,7 @@ const FRAME_FRESH_MS = 1500;
 
 /** How long a rolling window of recent frames to retain, so the brain can ask about a
  *  MOMENT ("what did I see when I heard the doorbell") instead of only "now". At ~1-2 fps
- *  and ~50 KB/frame this is ~5-6 MB per stream at the ceiling — cheap for one live dock. */
+ *  and ~50 KB/frame this is ~5-6 MB per stream at the ceiling — cheap for one live bot. */
 const RING_WINDOW_MS = 60_000;
 /** Hard cap on retained frames, so a burst can't blow memory even if fps spikes. */
 const RING_MAX_FRAMES = 240;
@@ -59,7 +59,7 @@ export class FrameGrabber {
     this.#started = true;
     // Read IVF from stdin; decode VP8 → one MJPEG per DECODED frame on stdout.
     // NOT `-r 1`: that rate-limits against the IVF timestamp clock (1/30s per
-    // frame), but the dock feeds ~1-2 REAL fps — so ffmpeg emitted one JPEG per
+    // frame), but the bot feeds ~1-2 REAL fps — so ffmpeg emitted one JPEG per
     // ~30 input frames ≈ every 20+ wall seconds, and `latest()`'s freshness
     // window (1.5 s) almost never caught one. That starved every stream-frame
     // consumer (recollect fallback, the /frame debug route, the brain's vision
@@ -101,7 +101,7 @@ export class FrameGrabber {
 
   /**
    * The latest decoded JPEG, or null if it's STALE. When the camera is covered or
-   * the dock pauses sending frames, ffmpeg stops emitting new JPEGs and #latest
+   * the bot pauses sending frames, ffmpeg stops emitting new JPEGs and #latest
    * would otherwise return an old frame (with a face that's no longer there) —
    * which made recollect_face say "I see guru" while covered. We only return a
    * frame produced within FRAME_FRESH_MS.
@@ -162,7 +162,7 @@ export class FrameGrabber {
     if (!frame?.data?.length) return;
     const data = frame.data;
     // We must START from a keyframe (for the IVF size + a decodable reference).
-    // After that we pass P-frames too — keyframes alone are too rare (the dock
+    // After that we pass P-frames too — keyframes alone are too rare (the bot
     // only sends one at connect), so keyframe-only starved recognition. With the
     // packet-assembly fixed (group by timestamp, no marker double-flush), the
     // frames decode cleanly. Drop P-frames only until the first keyframe lands.

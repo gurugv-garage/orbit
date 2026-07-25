@@ -21,8 +21,8 @@ export interface AuthorSpec {
   /** a JS expression for getStatus()'s return value (defaults to the description). */
   status?: string;
   /** the model this task's OWN reasoning (this.ask/this.agent/vision) runs on, as
-   *  "provider/modelId" from the dock's allowed task models. Omit for a task that
-   *  does no LLM work (it just inherits the dock default — harmless). */
+   *  "provider/modelId" from the bot's allowed task models. Omit for a task that
+   *  does no LLM work (it just inherits the bot default — harmless). */
   model?: string;
 }
 

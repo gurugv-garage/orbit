@@ -1,6 +1,6 @@
 /**
  * Observability types — a faithful TS mirror of agent-core's vocabulary so any
- * agent-core host (the dock app today) can ship its loop events here verbatim.
+ * agent-core host (the bot app today) can ship its loop events here verbatim.
  *
  * Source of truth: docs/brain.md (at the repo root)
  *   Session ⊃ Turns ⊃ Steps ⊃ (one LLM call each)
@@ -22,7 +22,7 @@ export type AgentEventKind =
   | 'ToolExecutionStart'
   | 'ToolExecutionUpdate'
   | 'ToolExecutionEnd'
-  // synthetic markers the dock emits (not agent-core events):
+  // synthetic markers the bot emits (not agent-core events):
   | 'SpeakStart'
   | 'SpeakEnd'
   // the TTS tail drained after TurnEnd → the whole user-perceived turn is over.
@@ -37,10 +37,10 @@ export type AgentEventKind =
 export interface AgentEventDto {
   /** which Session (shared message history) this belongs to. host-assigned. */
   sessionId: string;
-  /** OPTIONAL self-declared source (the owning dock). A task process connects
+  /** OPTIONAL self-declared source (the owning bot). A task process connects
    *  as its own peer (peer.id = task-<instance>), so the hub would stamp the
-   *  WS source as the task, not the dock that owns it. A task sets this so its
-   *  LLM spend rolls up under the dock. When absent, ingest uses the WS source. */
+   *  WS source as the task, not the bot that owns it. A task sets this so its
+   *  LLM spend rolls up under the bot. When absent, ingest uses the WS source. */
   source?: string;
   /** which Turn (one prompt() → complete response) within the session. */
   turnId: string;
@@ -115,7 +115,7 @@ export interface StepRecord {
 }
 
 /** A Turn = one prompt() → complete response, 1+ steps. */
-/** A speech (TTS) window within a turn: dock was talking from startedAt→endedAt. */
+/** A speech (TTS) window within a turn: bot was talking from startedAt→endedAt. */
 export interface SpeechWindow { startedAt: number; endedAt?: number }
 
 /**
@@ -136,7 +136,7 @@ export interface Trigger {
     admitted?: boolean; rule?: string; mode?: string; windowSrc?: string;
     openedBy?: string; openedAt?: number; msToExpiry?: number;
   };
-  /** segmentation-minted id of the admitting utterance (`<dockId>:<audioStartMs>`)
+  /** segmentation-minted id of the admitting utterance (`<botId>:<audioStartMs>`)
    *  — joins the turn to its conv_events / perception rows on the timeline. */
   utteranceId?: string;
 }
@@ -146,7 +146,7 @@ export interface TurnRecord {
   sessionId: string;
   /** what started this turn (user utterance today; see Trigger). */
   trigger?: Trigger;
-  /** TTS speaking windows (the dock may speak in multiple chunks). */
+  /** TTS speaking windows (the bot may speak in multiple chunks). */
   speech?: SpeechWindow[];
   startedAt: number;
   endedAt?: number;
@@ -161,7 +161,7 @@ export interface TurnRecord {
   /** llm calls = steps that emitted tool calls + 1 (per brain.md). */
   llmCalls: number;
   /** ref of the saved input frame the model saw on a vision turn
-   *  (`<dock>/<turnId>.jpg`, served by GET /api/observability/turn-image?f=). */
+   *  (`<bot>/<turnId>.jpg`, served by GET /api/observability/turn-image?f=). */
   image?: string;
   /** Why this turn's speech was cut short, when it was (SpeechStopReason:
    *  voice-stop | voice-pause | barge-yield | tap-interrupt | superseded).
@@ -169,7 +169,7 @@ export interface TurnRecord {
   speechStopped?: string;
   /** STT evidence for the admitting utterance (heard turns): the engine's own
    *  confidence tier/metrics + the voice fingerprint. The clip itself is at
-   *  GET /api/perception/utterance-audio/<dock>/<audioStartMs> (audioStartMs =
+   *  GET /api/perception/utterance-audio/<bot>/<audioStartMs> (audioStartMs =
    *  the trigger.utteranceId suffix). */
   stt?: { confTier?: string; avgLogprob?: number | null; noSpeechProb?: number | null;
     compressionRatio?: number | null; voice?: { name: string; score?: number; match?: boolean } };
@@ -178,14 +178,14 @@ export interface TurnRecord {
 // ── cost aggregation (the Cost console tab) ─────────────────────────────────
 
 /** How a cost rollup is sliced. `kind` = the turn's trigger kind (user vs task);
- *  `source` = the dock; `model` = the LLM each step ran on; `day` = UTC date;
+ *  `source` = the bot; `model` = the LLM each step ran on; `day` = UTC date;
  *  `usecase` = the role each call plays — brain: Conversation / Background tasks;
  *  perception: the raw role tag from code (audio-enricher, summary, mem-embed, …). */
 export type CostGroupBy = 'source' | 'kind' | 'model' | 'day' | 'usecase';
 
 /** Summed usage for one group (or the grand total when `group` is absent). */
 export interface CostBucket {
-  /** the group's value (dock name / 'user'|'task' / model id / 'YYYY-MM-DD').
+  /** the group's value (bot name / 'user'|'task' / model id / 'YYYY-MM-DD').
    *  Absent on the grand total. */
   group?: string;
   /** spend in US DOLLARS (see the `currency` field on the response). A bare
@@ -234,17 +234,17 @@ export interface SessionEnrichment {
   updatedAt: number;
   /** build/version provenance (station git/version/node; app/firmware when known). */
   provenance?: unknown;
-  /** the dock's effective brain config at capture (model, thinking, persona flags…). */
+  /** the bot's effective brain config at capture (model, thinking, persona flags…). */
   config?: Record<string, unknown>;
   /** active models: brain model + thinking, perception sidecar models. */
   models?: { brain?: string; thinking?: string; perception?: Array<{ name: string; endpoint: string }> };
-  /** the live system prompt / composition snapshot (the dock profile). */
+  /** the live system prompt / composition snapshot (the bot profile). */
   profile?: unknown;
   /** perception snapshots overlapping the session window (confidences + payloads). */
   perception?: unknown[];
   /** recent attention-gate decisions during the session. */
   gateDecisions?: unknown[];
-  /** recent addressed-decisions for the dock. */
+  /** recent addressed-decisions for the bot. */
   addressed?: unknown[];
   /** the world-state / grounding block text at capture. */
   grounding?: string | null;
@@ -253,12 +253,12 @@ export interface SessionEnrichment {
 /** A Session = turns sharing one message history. */
 export interface SessionRecord {
   sessionId: string;
-  /** the peer (dock id) that owns this session. */
+  /** the peer (bot id) that owns this session. */
   source: string;
   firstSeen: number;
   lastSeen: number;
   turns: TurnRecord[];
   /** station-side per-session context (see SessionEnrichment). Optional: older
-   *  sessions + sessions whose dock never enriched simply omit it. */
+   *  sessions + sessions whose bot never enriched simply omit it. */
   enrichment?: SessionEnrichment;
 }

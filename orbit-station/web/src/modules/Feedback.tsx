@@ -3,7 +3,7 @@ import { useStationEvents } from '../lib/useStation';
 
 /**
  * Feedback console (docs/features-todo/feedback-flow.md) — the review surface.
- * Each feedback is a full debugging dump of a dock session (the user's words +
+ * Each feedback is a full debugging dump of a bot session (the user's words +
  * the session's trace/timings/perception/version), captured to an MD file under
  * .data/feedback/. This view lists them (newest first) and renders the full MD
  * on the right; delete removes one. Capture happens elsewhere (app long-press,
@@ -12,7 +12,7 @@ import { useStationEvents } from '../lib/useStation';
 
 interface FeedbackMeta {
   id: string;
-  dock: string;
+  bot: string;
   sessionId?: string;
   turnId?: string;
   createdAt: string;
@@ -71,7 +71,7 @@ export function Feedback() {
           <strong style={{ opacity: 0.8 }}>Feedback ({items.length})</strong>
           <button onClick={() => void refresh()} style={btnGhost}>↻</button>
         </div>
-        {items.length === 0 && <div style={{ opacity: 0.4, fontSize: 13, padding: '8px 0' }}>No feedback yet. Long-press the version label on a dock, or the agent can call <code>record_feedback</code>.</div>}
+        {items.length === 0 && <div style={{ opacity: 0.4, fontSize: 13, padding: '8px 0' }}>No feedback yet. Long-press the version label on a bot, or the agent can call <code>record_feedback</code>.</div>}
         {items.map((m) => (
           <div
             key={m.id}
@@ -83,7 +83,7 @@ export function Feedback() {
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ fontWeight: 600, fontSize: 13 }}>{SOURCE_ICO[m.source]} {m.dock}</span>
+              <span style={{ fontWeight: 600, fontSize: 13 }}>{SOURCE_ICO[m.source]} {m.bot}</span>
               <span style={{ opacity: 0.4, fontSize: 11 }}>{fmtWhen(m.createdAt)}</span>
             </div>
             <div style={{ fontSize: 12, opacity: 0.8, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -100,7 +100,7 @@ export function Feedback() {
         {detail && (
           <>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <strong>{detail.meta.dock} · {detail.meta.reason || '(no reason)'}</strong>
+              <strong>{detail.meta.bot} · {detail.meta.reason || '(no reason)'}</strong>
               <button onClick={() => void remove(detail.id)} disabled={busy} style={btnDanger}>Delete</button>
             </div>
             {/* actual on-disk location, so you can open it directly for analysis */}

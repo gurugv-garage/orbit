@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/station';
-import { useDocks } from '../lib/useDocks';
+import { useBots } from '../lib/useBots';
 
 /**
- * Ego — the dock's per-dock ego document (identity + story), its introspection, and its trace.
+ * Ego — the bot's per-bot ego document (identity + story), its introspection, and its trace.
  * See docs/decision-traces/ego.md.
  *
  * Debuggability: each ego version (current + past) is shown WITH the exact inputs that produced
@@ -12,8 +12,8 @@ import { useDocks } from '../lib/useDocks';
  * perception) WITHOUT saving, so you can see what the output would have been.
  */
 
-interface EgoResp { dock: string; ego: string; exists: boolean }
-interface TraceResp { dock: string; entries: { name: string; ts: string }[] }
+interface EgoResp { bot: string; ego: string; exists: boolean }
+interface TraceResp { bot: string; entries: { name: string; ts: string }[] }
 interface IntrospectResp { ok: boolean; fresh?: boolean; snapshotted?: boolean; ego?: string; error?: string }
 
 /** The structured inputs one introspection consumed (mirrors server IntrospectInputs). */
@@ -119,7 +119,7 @@ function InputsPanel({ inputs }: { inputs: Inputs | null }) {
 }
 
 /** The Simulate modal — edit any input, optionally re-pull perception live, run, see the alt output. */
-function SimulateModal({ dock, base, onClose }: { dock: string; base: Inputs; onClose: () => void }) {
+function SimulateModal({ bot, base, onClose }: { bot: string; base: Inputs; onClose: () => void }) {
   const [prompt, setPrompt] = useState(base.promptTemplate);
   const [model, setModel] = useState(base.model);
   const [currentEgo, setCurrentEgo] = useState(base.currentEgo);
@@ -132,7 +132,7 @@ function SimulateModal({ dock, base, onClose }: { dock: string; base: Inputs; on
   const run = useCallback(async () => {
     setBusy(true); setErr(''); setOut('');
     try {
-      const r = await api.post<{ ok: boolean; ego?: string; error?: string; usedInputs?: Inputs }>(`/ego/${dock}/simulate`, {
+      const r = await api.post<{ ok: boolean; ego?: string; error?: string; usedInputs?: Inputs }>(`/ego/${bot}/simulate`, {
         refreshPerception,
         inputs: {
           promptTemplate: prompt, model, currentEgo,
@@ -144,7 +144,7 @@ function SimulateModal({ dock, base, onClose }: { dock: string; base: Inputs; on
       else setErr(r.error ?? 'failed');
     } catch (e) { setErr(String((e as Error).message)); }
     finally { setBusy(false); }
-  }, [dock, prompt, model, currentEgo, experience, refreshPerception]);
+  }, [bot, prompt, model, currentEgo, experience, refreshPerception]);
 
   const ta = { width: '100%', background: '#0a0d14', color: '#cdd6e5', border: '1px solid #1c2233',
     borderRadius: 6, padding: 8, fontSize: 12, fontFamily: 'ui-monospace, monospace', lineHeight: 1.5, resize: 'vertical' as const };
@@ -202,8 +202,8 @@ function SimulateModal({ dock, base, onClose }: { dock: string; base: Inputs; on
 }
 
 export function Ego() {
-  const docks = useDocks();
-  const [dock, setDock] = useState('');
+  const bots = useBots();
+  const [bot, setBot] = useState('');
   const [ego, setEgo] = useState<EgoResp | null>(null);
   const [inputs, setInputs] = useState<Inputs | null>(null);
   const [trace, setTrace] = useState<TraceResp['entries']>([]);
@@ -215,7 +215,7 @@ export function Ego() {
   const [showInputs, setShowInputs] = useState(true);
   const [simOpen, setSimOpen] = useState(false);
 
-  useEffect(() => { if (!dock && docks.length) setDock(docks[0]!.name); }, [dock, docks]);
+  useEffect(() => { if (!bot && bots.length) setBot(bots[0]!.name); }, [bot, bots]);
 
   const refresh = useCallback(async (d: string) => {
     if (!d) return;
@@ -227,29 +227,29 @@ export function Ego() {
     setEgo(e); setTrace(t?.entries ?? []); setInputs(i?.inputs ?? null);
   }, []);
 
-  useEffect(() => { void refresh(dock); }, [dock, refresh]);
+  useEffect(() => { void refresh(bot); }, [bot, refresh]);
 
   const introspect = useCallback(async () => {
-    if (!dock) return;
+    if (!bot) return;
     setBusy(true); setMsg('introspecting… (an LLM call — a few seconds)');
     try {
-      const r = await api.post<IntrospectResp>(`/ego/${dock}/introspect`, {});
+      const r = await api.post<IntrospectResp>(`/ego/${bot}/introspect`, {});
       if (r.ok) {
         setMsg(`done — ${r.fresh ? 'built from template' : 'updated'}${r.snapshotted ? ' + trace snapshot' : ' (override, no new snapshot)'}`);
-        await refresh(dock);
+        await refresh(bot);
       } else setMsg(`failed: ${r.error}`);
     } catch (e) { setMsg(`failed: ${String((e as Error).message)}`); }
     finally { setBusy(false); }
-  }, [dock, refresh]);
+  }, [bot, refresh]);
 
   const openSnapshot = useCallback(async (name: string) => {
     if (openSnap === name) { setOpenSnap(null); return; }
     const [e, i] = await Promise.all([
-      api.get<{ ego: string }>(`/ego/${dock}/trace/${name}`).catch(() => null),
-      api.get<{ inputs: Inputs | null }>(`/ego/${dock}/trace/${name}/inputs`).catch(() => null),
+      api.get<{ ego: string }>(`/ego/${bot}/trace/${name}`).catch(() => null),
+      api.get<{ inputs: Inputs | null }>(`/ego/${bot}/trace/${name}/inputs`).catch(() => null),
     ]);
     setSnapText(e?.ego ?? '(could not load)'); setSnapInputs(i?.inputs ?? null); setOpenSnap(name);
-  }, [dock, openSnap]);
+  }, [bot, openSnap]);
 
   const prettyTs = (name: string) => name.replace('T', '  ').replace(/-(\d{2})-(\d{2})-\d{3}Z$/, ':$1:$2').replace(/(\d{4})-(\d{2})-(\d{2})/, '$3/$2');
 
@@ -257,18 +257,18 @@ export function Ego() {
     <div style={{ padding: '18px 22px', maxWidth: 1280 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
         <h2 style={{ margin: 0 }}>🪞 Ego</h2>
-        <select value={dock} onChange={(e) => setDock(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6 }}>
-          {docks.length === 0 && <option value="">no docks</option>}
-          {docks.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+        <select value={bot} onChange={(e) => setBot(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6 }}>
+          {bots.length === 0 && <option value="">no bots</option>}
+          {bots.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
         </select>
-        <button onClick={introspect} disabled={busy || !dock}
+        <button onClick={introspect} disabled={busy || !bot}
           style={{ padding: '6px 14px', borderRadius: 8, background: busy ? '#26324a' : '#13243a',
             color: '#cfe', border: '1px solid #2c405e', cursor: busy ? 'wait' : 'pointer', fontWeight: 600 }}>
           {busy ? '◌ introspecting…' : '✦ Introspect'}
         </button>
-        <button onClick={() => setSimOpen(true)} disabled={!dock}
+        <button onClick={() => setSimOpen(true)} disabled={!bot}
           style={{ padding: '6px 14px', borderRadius: 8, background: '#153a2a', color: '#cfe',
-            border: '1px solid #2c5e40', cursor: dock ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
+            border: '1px solid #2c5e40', cursor: bot ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
           🧪 Simulate
         </button>
         <label style={{ fontSize: 12, color: 'var(--dim)', display: 'flex', gap: 5, alignItems: 'center', cursor: 'pointer' }}>
@@ -277,7 +277,7 @@ export function Ego() {
         <span style={{ fontSize: 12, color: 'var(--dim)' }}>{msg}</span>
       </div>
       <p style={{ fontSize: 12, color: 'var(--dim)', marginTop: 0 }}>
-        The dock's self, updated only by introspection. Each version is shown with the exact
+        The bot's self, updated only by introspection. Each version is shown with the exact
         inputs that produced it (prompt · model · perception · conversation · trace) for
         debuggability. <b>Simulate</b> replays with edited inputs without saving.
       </p>
@@ -321,8 +321,8 @@ export function Ego() {
         </div>
       </div>
 
-      {simOpen && dock && (
-        <SimulateModal dock={dock} onClose={() => setSimOpen(false)} base={inputs ?? {
+      {simOpen && bot && (
+        <SimulateModal bot={bot} onClose={() => setSimOpen(false)} base={inputs ?? {
           promptTemplate: '', model: 'gemini-2.5-flash', currentEgo: ego?.ego ?? '', recentExperience: '',
           trace: [], trigger: 'simulate', at: new Date().toISOString(),
         }} />

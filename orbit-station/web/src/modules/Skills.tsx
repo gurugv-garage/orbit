@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 /**
  * Skills console (docs/decision-traces/server-brain-selfmod.md §1a) — install/list/remove a
- * dock's pi Skills. Tenancy is the folder: each dock has its own skills lane;
- * an installed SKILL.md is picked up by that dock's NEXT brain session.
+ * bot's pi Skills. Tenancy is the folder: each bot has its own skills lane;
+ * an installed SKILL.md is picked up by that bot's NEXT brain session.
  */
 
 interface SkillInfo { name: string; description: string; sizeBytes: number; }
@@ -24,27 +24,27 @@ Always ask which kind they have, then give the matching guidance in one short, w
 `;
 
 export function Skills() {
-  const [docks, setDocks] = useState<string[]>([]);
-  const [dock, setDock] = useState('');
+  const [bots, setBots] = useState<string[]>([]);
+  const [bot, setBot] = useState('');
   const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [draft, setDraft] = useState(SAMPLE);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  // discover docks with a brain lane; keep the field editable for new ones.
+  // discover bots with a brain lane; keep the field editable for new ones.
   useEffect(() => {
     (async () => {
       try {
-        const r = await fetch('/api/brain/docks');
+        const r = await fetch('/api/brain/bots');
         if (r.ok) {
-          const lanes = (await r.json()) as { dock: string }[];
-          const names = lanes.map((l) => l.dock);
-          setDocks(names);
-          if (!dock && names.length > 0) setDock(names[0]!);
+          const lanes = (await r.json()) as { bot: string }[];
+          const names = lanes.map((l) => l.bot);
+          setBots(names);
+          if (!bot && names.length > 0) setBot(names[0]!);
         }
       } catch { /* ignore */ }
     })();
-  }, [dock]);
+  }, [bot]);
 
   const refresh = useCallback(async (d: string) => {
     if (!d.trim()) { setSkills([]); return; }
@@ -55,20 +55,20 @@ export function Skills() {
     } catch { setSkills([]); }
   }, []);
 
-  useEffect(() => { void refresh(dock); }, [dock, refresh]);
+  useEffect(() => { void refresh(bot); }, [bot, refresh]);
 
   const install = useCallback(async () => {
-    if (!dock.trim() || !draft.trim()) return;
+    if (!bot.trim() || !draft.trim()) return;
     setBusy(true); setMsg(null);
     try {
-      const r = await fetch(`/api/brain/${encodeURIComponent(dock)}/skills`, {
+      const r = await fetch(`/api/brain/${encodeURIComponent(bot)}/skills`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ content: draft }),
       });
       const body = await r.json();
       if (r.ok) {
-        setMsg({ kind: 'ok', text: `Installed "${body.name}". The dock's next session will pick it up.` });
-        await refresh(dock);
+        setMsg({ kind: 'ok', text: `Installed "${body.name}". The bot's next session will pick it up.` });
+        await refresh(bot);
       } else {
         setMsg({ kind: 'err', text: body.error ?? 'install failed' });
       }
@@ -77,48 +77,48 @@ export function Skills() {
     } finally {
       setBusy(false);
     }
-  }, [dock, draft, refresh]);
+  }, [bot, draft, refresh]);
 
   const remove = useCallback(async (name: string) => {
-    if (!confirm(`Remove skill "${name}" from ${dock}?`)) return;
+    if (!confirm(`Remove skill "${name}" from ${bot}?`)) return;
     try {
-      const r = await fetch(`/api/brain/${encodeURIComponent(dock)}/skills/${encodeURIComponent(name)}`, { method: 'DELETE' });
-      if (r.ok) { setMsg({ kind: 'ok', text: `Removed "${name}".` }); await refresh(dock); }
+      const r = await fetch(`/api/brain/${encodeURIComponent(bot)}/skills/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      if (r.ok) { setMsg({ kind: 'ok', text: `Removed "${name}".` }); await refresh(bot); }
       else setMsg({ kind: 'err', text: 'remove failed' });
     } catch (e) { setMsg({ kind: 'err', text: String(e) }); }
-  }, [dock, refresh]);
+  }, [bot, refresh]);
 
   return (
     <section>
       <h2 className="title">Skills</h2>
       <p className="subtitle">
-        Per-dock pi Skills — install a <code>SKILL.md</code> and the dock loads it on its next session
+        Per-bot pi Skills — install a <code>SKILL.md</code> and the bot loads it on its next session
         (progressive disclosure: names in the prompt, full body pulled via <code>invoke_skill</code>).
-        Tenancy is the folder; one dock never sees another's skills.
+        Tenancy is the folder; one bot never sees another's skills.
       </p>
 
       <div className="card">
-        <h3>Dock</h3>
+        <h3>Bot</h3>
         <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-          {docks.length > 0 && (
-            <select value={docks.includes(dock) ? dock : ''} onChange={(e) => setDock(e.target.value)}>
-              <option value="">— pick a dock —</option>
-              {docks.map((d) => <option key={d} value={d}>{d}</option>)}
+          {bots.length > 0 && (
+            <select value={bots.includes(bot) ? bot : ''} onChange={(e) => setBot(e.target.value)}>
+              <option value="">— pick a bot —</option>
+              {bots.map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
           )}
           <input
-            placeholder="dock name (e.g. web-test)"
-            value={dock}
-            onChange={(e) => setDock(e.target.value)}
+            placeholder="bot name (e.g. web-test)"
+            value={bot}
+            onChange={(e) => setBot(e.target.value)}
             style={{ minWidth: 200 }}
           />
         </div>
       </div>
 
       <div className="card">
-        <h3>Installed{dock ? ` — ${dock}` : ''}</h3>
-        {!dock.trim() ? (
-          <div className="muted">Pick a dock to see its skills.</div>
+        <h3>Installed{bot ? ` — ${bot}` : ''}</h3>
+        {!bot.trim() ? (
+          <div className="muted">Pick a bot to see its skills.</div>
         ) : skills.length === 0 ? (
           <div className="muted">No skills installed. Add one below.</div>
         ) : (
@@ -148,8 +148,8 @@ export function Skills() {
           style={{ width: '100%', fontFamily: 'monospace', fontSize: 13 }}
         />
         <div className="row" style={{ gap: 8, marginTop: 8, alignItems: 'center' }}>
-          <button onClick={() => void install()} disabled={busy || !dock.trim() || !draft.trim()}>
-            {busy ? 'Installing…' : `Install to ${dock || '…'}`}
+          <button onClick={() => void install()} disabled={busy || !bot.trim() || !draft.trim()}>
+            {busy ? 'Installing…' : `Install to ${bot || '…'}`}
           </button>
           {msg && <span className={msg.kind === 'ok' ? 'muted' : 'err'}>{msg.text}</span>}
         </div>

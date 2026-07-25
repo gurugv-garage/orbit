@@ -1,8 +1,8 @@
 /**
  * # idle-moods
- * The dock's idle personality — short episodic "bits" (bored fidgets, curious looks,
+ * The bot's idle personality — short episodic "bits" (bored fidgets, curious looks,
  * attention bids, sleepy droops, rare flavor lines) performed while nothing else is
- * going on. Conducted by the per-dock conductor (`moods` in conducted.ts): the conductor
+ * going on. Conducted by the per-bot conductor (`moods` in conducted.ts): the conductor
  * decides WHEN this task runs (conversation-idle window); THIS task decides WHICH mood
  * fits (picker.ts, pure) and performs it.
  *
@@ -20,7 +20,7 @@ import { inQuietHours, pickBit, type MoodCfg } from './picker.js';
 export const manifest = {
   name: 'idle-moods',
   description: 'Idle personality bits — bored/curious/attention/sleepy/flavor micro-performances '
-    + 'while the dock is otherwise idle. Normally started by the conductor (which passes its '
+    + 'while the bot is otherwise idle. Normally started by the conductor (which passes its '
     + 'tunings); safe to run manually. Loops until stopped.',
   params: [
     // cadence: real creatures are mostly STILL — a metronomic twitch every minute reads as

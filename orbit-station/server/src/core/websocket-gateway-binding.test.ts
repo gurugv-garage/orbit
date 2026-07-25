@@ -1,11 +1,11 @@
 /**
- * WebSocketGateway ↔ runtime dock binding (docs/modules/runtime-dock-binding.md).
+ * WebSocketGateway ↔ runtime bot binding (docs/modules/runtime-bot-binding.md).
  *
  * Exercises the real WS path end-to-end against a live WebSocketGateway:
- *   - a device that dials in with NO dock gets a welcome { dock: null } (UNCLAIMED)
- *   - with a pre-seeded binding, the same hello resolves the dock + a slot
+ *   - a device that dials in with NO bot gets a welcome { bot: null } (UNCLAIMED)
+ *   - with a pre-seeded binding, the same hello resolves the bot + a slot
  *     derived from `kind`, echoed in the welcome
- *   - a device that DID carry a dock self-binds (persisted for next time)
+ *   - a device that DID carry a bot self-binds (persisted for next time)
  *   - hub.claim() mutates the live peer, persists the binding, announces
  *     peer-updated, and pushes a fresh welcome so the device adopts live
  *
@@ -19,7 +19,7 @@ import { WebSocket } from 'ws';
 import Database from 'better-sqlite3';
 import { Bus, type BusMessage } from './bus.js';
 import { WebSocketGateway } from './websocket-gateway.js';
-import { BindingStore } from '../modules/docks/bindings.js';
+import { BindingStore } from '../modules/bots/bindings.js';
 
 interface Rig {
   url: string;
@@ -71,11 +71,11 @@ function helloAndWelcome(
 
 const PHONE = { role: 'device', kind: 'dock-android-app', caps: ['voice', 'face'] };
 
-test('an unbound device dials in UNCLAIMED — welcome carries dock: null', async () => {
+test('an unbound device dials in UNCLAIMED — welcome carries bot: null', async () => {
   const rig = await makeRig();
   try {
     const { ws, welcome } = await helloAndWelcome(rig.url, { id: 'android-new', ...PHONE });
-    assert.equal(welcome.dock, null, 'no binding → unclaimed');
+    assert.equal(welcome.bot, null, 'no binding → unclaimed');
     assert.equal(welcome.component, null);
     ws.close();
   } finally {
@@ -83,12 +83,12 @@ test('an unbound device dials in UNCLAIMED — welcome carries dock: null', asyn
   }
 });
 
-test('a pre-seeded binding resolves on hello — dock + slot derived from kind', async () => {
+test('a pre-seeded binding resolves on hello — bot + slot derived from kind', async () => {
   const rig = await makeRig();
   try {
     rig.bindings.bind('android-known', 'anne-bot');
     const { ws, welcome } = await helloAndWelcome(rig.url, { id: 'android-known', ...PHONE });
-    assert.equal(welcome.dock, 'anne-bot', 'binding resolved');
+    assert.equal(welcome.bot, 'anne-bot', 'binding resolved');
     assert.equal(welcome.component, 'phone', 'slot derived from dock-android-app');
     ws.close();
   } finally {
@@ -96,31 +96,31 @@ test('a pre-seeded binding resolves on hello — dock + slot derived from kind',
   }
 });
 
-test('a device carrying its own dock (dev override) self-binds for next time', async () => {
+test('a device carrying its own bot (dev override) self-binds for next time', async () => {
   const rig = await makeRig();
   try {
     const { ws } = await helloAndWelcome(rig.url, {
-      id: 'android-override', dock: 'lab-dock', component: 'phone', ...PHONE,
+      id: 'android-override', bot: 'lab-bot', component: 'phone', ...PHONE,
     });
-    assert.equal(rig.bindings.lookup('android-override'), 'lab-dock', 'self-bound');
+    assert.equal(rig.bindings.lookup('android-override'), 'lab-bot', 'self-bound');
     ws.close();
   } finally {
     await rig.close();
   }
 });
 
-test('an existing binding WINS over a device-asserted hello.dock (claim is source of truth)', async () => {
+test('an existing binding WINS over a device-asserted hello.bot (claim is source of truth)', async () => {
   // Regression: a device reinstalled/OTA'd with a stale baked DOCK_NAME used to
   // silently overwrite a console claim. The binding must win and the device
   // must be corrected to the bound name via welcome.
   const rig = await makeRig();
   try {
-    rig.bindings.bind('android-claimed', 'dock-tab'); // operator claimed it
+    rig.bindings.bind('android-claimed', 'bot-tab'); // operator claimed it
     const { ws, welcome } = await helloAndWelcome(rig.url, {
-      id: 'android-claimed', dock: 'anne-bot', component: 'phone', ...PHONE, // stale baked name
+      id: 'android-claimed', bot: 'anne-bot', component: 'phone', ...PHONE, // stale baked name
     });
-    assert.equal(welcome.dock, 'dock-tab', 'binding wins over hello.dock');
-    assert.equal(rig.bindings.lookup('android-claimed'), 'dock-tab', 'binding NOT overwritten');
+    assert.equal(welcome.bot, 'bot-tab', 'binding wins over hello.bot');
+    assert.equal(rig.bindings.lookup('android-claimed'), 'bot-tab', 'binding NOT overwritten');
     ws.close();
   } finally {
     await rig.close();
@@ -140,25 +140,25 @@ test('claim() mutates the live peer, persists the binding, announces peer-update
     const reWelcome = new Promise<Record<string, unknown>>((resolve) => {
       ws.on('message', (raw) => {
         const f = JSON.parse(raw.toString());
-        if (f.t === 'welcome' && f.dock) resolve(f);
+        if (f.t === 'welcome' && f.bot) resolve(f);
       });
     });
 
     const claimed = rig.hub.claim('android-claim', 'anne-bot');
-    assert.deepEqual(claimed, { dock: 'anne-bot', component: 'phone' });
+    assert.deepEqual(claimed, { bot: 'anne-bot', component: 'phone' });
     assert.equal(rig.bindings.lookup('android-claim'), 'anne-bot', 'binding persisted');
 
     const w = await reWelcome;
-    assert.equal(w.dock, 'anne-bot', 'device learns dock via pushed welcome');
+    assert.equal(w.bot, 'anne-bot', 'device learns bot via pushed welcome');
     assert.equal(w.component, 'phone');
 
-    // peer-updated announced so dock-keyed modules re-resolve
+    // peer-updated announced so bot-keyed modules re-resolve
     assert.equal(updates.length, 1);
-    assert.equal((updates[0]!.payload as { dock?: string }).dock, 'anne-bot');
+    assert.equal((updates[0]!.payload as { bot?: string }).bot, 'anne-bot');
 
     // roster now shows the peer as claimed
     const entry = rig.hub.roster().find((p) => p.id === 'android-claim');
-    assert.equal(entry?.dock, 'anne-bot');
+    assert.equal(entry?.bot, 'anne-bot');
     assert.equal(entry?.component, 'phone');
     ws.close();
   } finally {
@@ -172,29 +172,29 @@ test('claiming into an occupied slot re-parks the old one UNCLAIMED (welcome{nul
     // Phone X already owns anne-bot/phone.
     rig.bindings.bind('phone-x', 'anne-bot');
     const x = await helloAndWelcome(rig.url, { id: 'phone-x', ...PHONE });
-    assert.equal(x.welcome.dock, 'anne-bot');
+    assert.equal(x.welcome.bot, 'anne-bot');
 
-    // X MUST receive a welcome{dock:null} BEFORE its socket closes — that's what
+    // X MUST receive a welcome{bot:null} BEFORE its socket closes — that's what
     // tells the device to clear its cache so it redials unclaimed instead of
     // re-asserting 'anne-bot' and ping-ponging the slot with Y.
     let xGotUnclaimWelcome = false;
     const xClosed = new Promise<void>((resolve) => {
       x.ws.on('message', (raw) => {
         const f = JSON.parse(raw.toString());
-        if (f.t === 'welcome' && f.dock === null) xGotUnclaimWelcome = true;
+        if (f.t === 'welcome' && f.bot === null) xGotUnclaimWelcome = true;
       });
       x.ws.on('close', () => resolve());
     });
 
     // Phone Y dials in unclaimed, then is claimed into anne-bot (displacing X).
     const y = await helloAndWelcome(rig.url, { id: 'phone-y', ...PHONE });
-    assert.equal(y.welcome.dock, null, 'Y starts unclaimed');
+    assert.equal(y.welcome.bot, null, 'Y starts unclaimed');
     rig.hub.claim('phone-y', 'anne-bot');
 
     await xClosed;
-    assert.ok(xGotUnclaimWelcome, 'X was told dock:null before being dropped');
+    assert.ok(xGotUnclaimWelcome, 'X was told bot:null before being dropped');
     assert.equal(rig.bindings.lookup('phone-x'), undefined, 'X binding forgotten');
-    assert.equal(rig.hub.roster().find((p) => p.id === 'phone-y')?.dock, 'anne-bot', 'Y owns the slot');
+    assert.equal(rig.hub.roster().find((p) => p.id === 'phone-y')?.bot, 'anne-bot', 'Y owns the slot');
 
     y.ws.close();
   } finally {
@@ -202,25 +202,25 @@ test('claiming into an occupied slot re-parks the old one UNCLAIMED (welcome{nul
   }
 });
 
-test('unclaim() re-parks a live peer in place — welcome{null}, dock cleared, binding caller-removed', async () => {
+test('unclaim() re-parks a live peer in place — welcome{null}, bot cleared, binding caller-removed', async () => {
   const rig = await makeRig();
   try {
     rig.bindings.bind('phone-z', 'anne-bot');
     const z = await helloAndWelcome(rig.url, { id: 'phone-z', ...PHONE });
-    assert.equal(z.welcome.dock, 'anne-bot');
+    assert.equal(z.welcome.bot, 'anne-bot');
 
     const reWelcome = new Promise<Record<string, unknown>>((resolve) => {
       z.ws.on('message', (raw) => {
         const f = JSON.parse(raw.toString());
-        if (f.t === 'welcome' && f.dock === null) resolve(f);
+        if (f.t === 'welcome' && f.bot === null) resolve(f);
       });
     });
 
     const ok = rig.hub.unclaim('phone-z');
     assert.equal(ok, true, 'live peer was re-parked');
     const w = await reWelcome;
-    assert.equal(w.dock, null, 'device told it is now unclaimed');
-    assert.equal(rig.hub.roster().find((p) => p.id === 'phone-z')?.dock, undefined, 'roster dock cleared');
+    assert.equal(w.bot, null, 'device told it is now unclaimed');
+    assert.equal(rig.hub.roster().find((p) => p.id === 'phone-z')?.bot, undefined, 'roster bot cleared');
 
     // unclaim() of an offline / unknown id is a no-op false.
     assert.equal(rig.hub.unclaim('nobody'), false);

@@ -72,7 +72,7 @@ values minimal (the system fills it). Output only the updated self document, not
 const EGO_MAX_CHARS = Number(process.env.EGO_MAX_CHARS ?? 6000);
 
 export interface IntrospectResult {
-  dock: string;
+  bot: string;
   ego: string;          // the new ego document (with meta stamped)
   fresh: boolean;       // was there no prior ego (started from template)?
   snapshotted: boolean; // did this write a new trace entry (vs. override-in-place)?
@@ -110,13 +110,13 @@ export function assemblePrompt(inp: Pick<IntrospectInputs, 'promptTemplate' | 'c
 
 /** Run the LLM over an assembled prompt and normalize the output ego document (strip code fences,
  *  ensure a heading). Does NOT stamp meta or save — shared by the real run and Simulate. */
-export async function runModel(dock: string, inp: Pick<IntrospectInputs, 'promptTemplate' | 'model' | 'currentEgo' | 'recentExperience' | 'trace'>): Promise<string> {
+export async function runModel(bot: string, inp: Pick<IntrospectInputs, 'promptTemplate' | 'model' | 'currentEgo' | 'recentExperience' | 'trace'>): Promise<string> {
   const normalize = (s: string) => {
     let t = s.replace(/^```(?:markdown)?\s*|\s*```\s*$/g, '').trim();
     if (!t.startsWith('#')) t = '# ego\n\n' + t; // be forgiving
     return t;
   };
-  let out = normalize(await geminiText(assemblePrompt(inp), dock, 'introspect', inp.model || DEFAULT_MODEL));
+  let out = normalize(await geminiText(assemblePrompt(inp), bot, 'introspect', inp.model || DEFAULT_MODEL));
   if (out.length > EGO_MAX_CHARS) {
     const ask = `This self document of a small companion robot has grown far too long ` +
       `(${out.length} characters). Rewrite it in first person, same sections, under ` +
@@ -124,7 +124,7 @@ export async function runModel(dock: string, inp: Pick<IntrospectInputs, 'prompt
       `incidents into the disposition they left behind, merge tensions that are really the same ` +
       `tension, keep vivid only what is still actively shaping this self. Add nothing new. ` +
       `Output only the document.\n\n${out}`;
-    const condensed = await geminiText(ask, dock, 'introspect-condense', inp.model || DEFAULT_MODEL);
+    const condensed = await geminiText(ask, bot, 'introspect-condense', inp.model || DEFAULT_MODEL);
     if (condensed.trim()) out = normalize(condensed); // one re-run only; accept its best effort
   }
   return out;
@@ -141,28 +141,28 @@ function stampMeta(out: string, nowMs: number, trigger: string, fresh: boolean):
   return /^##\s*meta\b/m.test(out) ? out.replace(/^##\s*meta\b[\s\S]*$/m, metaLines) : `${out}\n\n${metaLines}`;
 }
 
-/** Run one introspection for a dock. `recentExperience` is the perception/interaction the
+/** Run one introspection for a bot. `recentExperience` is the perception/interaction the
  *  ego reads (caller supplies it — e.g. the reconciled summary + recent turns). Captures + persists
  *  the exact structured inputs alongside the ego (for the debug console + Simulate). */
 export async function introspect(
-  dock: string,
+  bot: string,
   recentExperience: string,
   opts: { trigger?: string; traceKeepAllMs?: number; nowMs?: number } = {},
 ): Promise<IntrospectResult> {
   const trigger = opts.trigger ?? 'manual';
   const nowMs = opts.nowMs ?? Date.now();
-  const { text: currentEgo, fresh } = loadEgo(dock);
-  const trace = loadTrace(dock, 8);
+  const { text: currentEgo, fresh } = loadEgo(bot);
+  const trace = loadTrace(bot, 8);
 
   const inputs: IntrospectInputs = {
     promptTemplate: PROMPT, model: DEFAULT_MODEL, currentEgo, recentExperience,
     trace, trigger, at: new Date(nowMs).toISOString(),
   };
 
-  const out = stampMeta(await runModel(dock, inputs), nowMs, trigger, fresh);
-  const { snapshotted, tracePath } = saveEgo(dock, out, nowMs, opts.traceKeepAllMs);
+  const out = stampMeta(await runModel(bot, inputs), nowMs, trigger, fresh);
+  const { snapshotted, tracePath } = saveEgo(bot, out, nowMs, opts.traceKeepAllMs);
   // Persist the inputs beside the ego (latest) + beside the trace snapshot if one was written,
   // so the console can pair every ego version with exactly what produced it. Best-effort.
-  saveInputs(dock, inputs, tracePath);
-  return { dock, ego: out + '\n', fresh, snapshotted, trigger };
+  saveInputs(bot, inputs, tracePath);
+  return { bot, ego: out + '\n', fresh, snapshotted, trigger };
 }

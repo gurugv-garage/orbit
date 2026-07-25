@@ -1,15 +1,15 @@
 /**
- * Full pi coding skills for the dock brain (docs/decision-traces/server-brain-selfmod.md §1b,
+ * Full pi coding skills for the bot brain (docs/decision-traces/server-brain-selfmod.md §1b,
  * Tier 4). The model gets the coding-agent surface: read_file, write_file,
  * edit_file, run_command — over the WHOLE station host, INCLUDING its own
- * source code. The dock can inspect and rewrite the robot it runs on.
+ * source code. The bot can inspect and rewrite the robot it runs on.
  *
  * ⚠️ MAXIMAL CAPABILITY. No sandbox: these run in the live station process with
  * its permissions. Two guardrails, both REQUIRED:
  *   1. gated OFF by default (`brainFileAccess` config) — opt-in per deployment;
  *   2. every MUTATING action (write/edit/run) requires explicit USER
- *      CONFIRMATION via the dock UI before it executes (the `confirm` callback,
- *      backed by an RPC to the dock — same path as set_face). read_file is the
+ *      CONFIRMATION via the bot UI before it executes (the `confirm` callback,
+ *      backed by an RPC to the bot — same path as set_face). read_file is the
  *      only un-gated op (inspection is safe).
  *
  * Built on the `NodeExecutionEnv` (FileSystem + Shell) pi already ships.
@@ -20,7 +20,7 @@ import { NodeExecutionEnv } from '@earendil-works/pi-agent-core/node';
 
 const env = new NodeExecutionEnv({ cwd: process.cwd() });
 
-/** Ask the dock to confirm a mutating action. Resolves true = approved. */
+/** Ask the bot to confirm a mutating action. Resolves true = approved. */
 export type ConfirmFn = (summary: string, detail: string) => Promise<boolean>;
 
 function textResult(text: string): AgentToolResult<unknown> {
@@ -29,7 +29,7 @@ function textResult(text: string): AgentToolResult<unknown> {
 
 /** thrown text becomes an error tool-result in pi's loop (codebase convention). */
 class ToolError extends Error {}
-const DENIED = 'The user declined this action on the dock.';
+const DENIED = 'The user declined this action on the bot.';
 
 async function unwrap<T>(p: Promise<{ ok: true; value: T } | { ok: false; error: { message?: string } }>): Promise<T> {
   const r = await p;
@@ -72,7 +72,7 @@ export function buildFileTools(deps: FileToolDeps): AgentTool<any>[] {
   const write: AgentTool<any> = {
     name: 'write_file',
     label: 'write_file',
-    description: 'Create or OVERWRITE a file on the station host with the given content (including your own source code). Requires the user to confirm on the dock first. Use edit_file for surgical changes.',
+    description: 'Create or OVERWRITE a file on the station host with the given content (including your own source code). Requires the user to confirm on the bot first. Use edit_file for surgical changes.',
     parameters: {
       type: 'object',
       properties: {
@@ -96,7 +96,7 @@ export function buildFileTools(deps: FileToolDeps): AgentTool<any>[] {
   const edit: AgentTool<any> = {
     name: 'edit_file',
     label: 'edit_file',
-    description: 'Replace an exact string in a file with a new string (the surgical edit; old_string must be unique). Requires the user to confirm on the dock first.',
+    description: 'Replace an exact string in a file with a new string (the surgical edit; old_string must be unique). Requires the user to confirm on the bot first.',
     parameters: {
       type: 'object',
       properties: {
@@ -126,7 +126,7 @@ export function buildFileTools(deps: FileToolDeps): AgentTool<any>[] {
   const run: AgentTool<any> = {
     name: 'run_command',
     label: 'run_command',
-    description: 'Run a shell command on the station host (builds, tests, git, anything) and return stdout/stderr/exit code. Requires the user to confirm on the dock first.',
+    description: 'Run a shell command on the station host (builds, tests, git, anything) and return stdout/stderr/exit code. Requires the user to confirm on the bot first.',
     parameters: {
       type: 'object',
       properties: { command: { type: 'string', description: 'the shell command' } },
@@ -159,6 +159,6 @@ export const FILE_TOOLS_PROMPT =
   + `read_file reads any file; run_command runs ANY shell command (git, builds, tests, grep, anything) and returns its output. `
   + `When asked about commits, code, docs, or what changed, run the appropriate command and report the real output — `
   + `do not fall back to memory or guess. You can also MODIFY yourself: write_file and edit_file change your own source. `
-  + `Every MUTATING action (write, edit, run_command) asks the user to confirm on the dock first — so explain what `
+  + `Every MUTATING action (write, edit, run_command) asks the user to confirm on the bot first — so explain what `
   + `you'll do, make the call, and tell them to approve it on the screen; if they decline, it doesn't happen. `
   + `read_file is direct (no confirmation). Be careful and precise: these affect the running robot.`;

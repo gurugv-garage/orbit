@@ -1,12 +1,12 @@
 /**
  * The task-authoring prompt — the `write_task` tool's description. Extracted from
- * tools.ts so the static how-to and the DOCK-SPECIFIC capability advertisement
- * compose cleanly. Built per-dock (buildTaskTools passes the dock's capability ad),
- * so the LLM only ever sees the primitives + the capabilities THIS dock has.
+ * tools.ts so the static how-to and the BOT-SPECIFIC capability advertisement
+ * compose cleanly. Built per-bot (buildTaskTools passes the bot's capability ad),
+ * so the LLM only ever sees the primitives + the capabilities THIS bot has.
  */
 
 /** The core authoring guidance — the Task primitives + the one-shot/recurring +
- *  params/imports/typecheck rules. Dock-independent. */
+ *  params/imports/typecheck rules. Bot-independent. */
 const PRIMITIVES =
   'CREATE a new background task when no existing definition fits (check list_tasks first). '
   + 'A task runs as its OWN process. You write the `body` of an `async run()` method on a class '
@@ -34,7 +34,7 @@ export const SELF_VS_STATION =
   + 'process in the SAME environment as the station (same machine, same .env keys, '
   + 'same node_modules, same filesystem/network). So do almost EVERYTHING yourself, '
   + 'directly in run():\n'
-  + '  • run an LLM — the base class gives you `this.agent` (a ready pi Agent: the dock\'s model + '
+  + '  • run an LLM — the base class gives you `this.agent` (a ready pi Agent: the bot\'s model + '
   + 'the env API key, already wired) and `this.ask(content)` (one-shot → the text answer). Use it for '
   + 'vision, classification, summarization, multi-step reasoning — as powerful as you need. NO setup, '
   + 'NO imports, NO key handling. (For richer/multi-turn use `this.agent` directly; it is pi\'s Agent.)\n'
@@ -46,10 +46,10 @@ export const SELF_VS_STATION =
   + 'omit the channel to use the configured default. (Only the photo PIXELS come from the station, via this.frame().)\n'
   + 'Go to the STATION (await this.<cap>()) ONLY for things that need a live resource the '
   + 'station alone holds — never to offload work you could do yourself:\n'
-  + '  • this.frame() — the decoded camera image (the station already consumes the dock\'s ONE '
+  + '  • this.frame() — the decoded camera image (the station already consumes the bot\'s ONE '
   + 'WebRTC stream; opening a second consumer would duplicate it).\n'
   + '  • this.notifyAgent() / askAgentInput() — reach the user (the station owns the WebSocket to '
-  + 'the dock app; you have no connection to it).\n'
+  + 'the bot app; you have no connection to it).\n'
   + '  • this.move() / recognize — drive the body / read the face gallery (station-owned connections + state).\n'
   + 'REASONING / VISION — NEVER fake it (no Math.random(), no stub). Use YOUR OWN LLM:\n'
   + '  • text/judgement: `const verdict = await this.ask([{ type: "text", text: "Classify this note as '
@@ -66,7 +66,7 @@ export const SELF_VS_STATION =
   + 'wants the FASTEST model so each pass is quick — every this.ask BLOCKS the loop (a slow model can make '
   + 'a "2s" loop actually ~5s); a one-shot careful JUDGEMENT wants the STRONGEST. The model choice is '
   + 'BAKED INTO the task; the user can ask you to switch it later (it is just another task edit).\n'
-  + '  NO-CAMERA CASE: this.frame() returns undefined when the dock is not streaming. Do NOT silently '
+  + '  NO-CAMERA CASE: this.frame() returns undefined when the bot is not streaming. Do NOT silently '
   + 'skip — keep the user informed via this.status() (and keep checking, the stream may come back).\n'
   + '  A recurring camera watcher, EDGE-TRIGGERED so it fires ONCE per occurrence (not every frame):\n'
   + '    `let armed = true;\n'
@@ -104,13 +104,13 @@ const AUTHORING_RULES =
   + 'Then start it with run_task.';
 
 /**
- * The full `write_task` description for a dock. `capabilityAd` is the dock's
+ * The full `write_task` description for a bot. `capabilityAd` is the bot's
  * available station capabilities (from CapabilityRegistry.advertiseFor) — empty
- * for a dock with no extra capabilities. Spliced between the base primitives and
+ * for a bot with no extra capabilities. Spliced between the base primitives and
  * the authoring rules.
  */
 export function writeTaskDescription(capabilityAd = ''): string {
   const caps = capabilityAd.trim() ? capabilityAd.trim() + '\n' : '';
-  // primitives → the self-vs-station guideline → this dock's capabilities → rules.
+  // primitives → the self-vs-station guideline → this bot's capabilities → rules.
   return PRIMITIVES + SELF_VS_STATION + caps + AUTHORING_RULES;
 }

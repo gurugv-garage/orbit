@@ -2,7 +2,7 @@
  * Turn REPLAY (replay.ts) — recorded assistant responses re-executed through
  * the LIVE session pipeline with no LLM calls. Covers: script construction
  * (transcript join + degraded obs fallback), the scripted transport, the tool
- * side-effect policy, and the full DockBrainSession integration including the
+ * side-effect policy, and the full BotBrainSession integration including the
  * no-pollution and latch-regression guarantees.
  */
 import { test } from 'node:test';
@@ -19,15 +19,15 @@ import {
 import type { AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
 import { Bus, type BusMessage } from '../../core/bus.js';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
-import { Directory } from '../docks/directory.js';
+import { Directory } from '../bots/directory.js';
 import { MotionExecutor } from '../bodylink/motion.js';
 import type { TurnRecord } from '../observability/types.js';
 import { RpcBroker } from './rpc.js';
 import { SessionStore } from './store.js';
-import { DockBrainSession, type SessionDeps } from './session.js';
+import { BotBrainSession, type SessionDeps } from './session.js';
 import { buildReplayScript, makeReplayStreamFn, wrapToolsForReplay, type ReplayScript } from './replay.js';
 
-const DOCK = 'test-bot';
+const BOT = 'test-bot';
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
@@ -162,11 +162,11 @@ test('tool policy: embodiment stays real, everything else returns its recorded r
     steps: [], results: { 'call-9': { result: 'recorded-out' }, 'call-err': { result: 'boom', isError: true } },
     src: { sessionId: 's', turnId: 't' }, triggerText: '', paced: false,
   };
-  const wrapped = wrapToolsForReplay([mk('move'), mk('move_otherdock'), mk('set_face'), mk('send_to_slack'), mk('get_date_time')], script);
+  const wrapped = wrapToolsForReplay([mk('move'), mk('move_otherbot'), mk('set_face'), mk('send_to_slack'), mk('get_date_time')], script);
 
   // embodiment passes through untouched
   await wrapped.find((t) => t.name === 'move')!.execute('x', {});
-  await wrapped.find((t) => t.name === 'move_otherdock')!.execute('x', {});
+  await wrapped.find((t) => t.name === 'move_otherbot')!.execute('x', {});
   await wrapped.find((t) => t.name === 'set_face')!.execute('x', {});
   assert.equal(realRan, 3);
 
@@ -187,7 +187,7 @@ test('tool policy: embodiment stays real, everything else returns its recorded r
 
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-hw-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-hw-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -233,7 +233,7 @@ test('replay turn: live pipeline, stubbed tools, replay obs, no session pollutio
       return s;
     }) as never,
   };
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
 
   const script = buildReplayScript(recordedTurn(), transcript(), false); // instant replay
   await session.handleTurnRequest({
@@ -273,14 +273,14 @@ test('replay turn: live pipeline, stubbed tools, replay obs, no session pollutio
   // ── no pollution: the LLM transport was never hit, nothing was persisted ──
   assert.equal(realCalls, 0);
   const sid = session.sessionId!;
-  assert.deepEqual(store.messages(DOCK, sid), []);
+  assert.deepEqual(store.messages(BOT, sid), []);
 
   // ── latch regression: the NEXT (normal) turn uses the real transport and persists ──
   await session.handleTurnRequest({ turnId: 't2', trigger: { kind: 'user', text: 'are you back?' } });
   assert.equal(realCalls, 1);
   const spoken2 = frames.filter((f) => f.kind === 'speak').map((f) => (f.payload as { text: string }).text);
   assert.equal(spoken2.at(-1), 'Back to normal.');
-  const persisted = JSON.stringify(store.messages(DOCK, sid));
+  const persisted = JSON.stringify(store.messages(BOT, sid));
   assert.ok(persisted.includes('are you back?'));
   // the replayed exchange never entered the session history
   assert.ok(!persisted.includes('Nice to see you'));

@@ -26,17 +26,17 @@ export interface FeedbackWiring {
   getTrace?: (sessionId: string) => SessionRecord | undefined;
   /** UX-health summary over the session's turns. */
   health?: (turns: SessionRecord['turns']) => HealthSummary;
-  /** the dock's currently-open session id (when the request omits one). */
-  openSessionId?: (dock: string) => string | undefined;
+  /** the bot's currently-open session id (when the request omits one). */
+  openSessionId?: (bot: string) => string | undefined;
   /** brain session meta (index entry) + transcript (AgentMessage[]). */
-  getSession?: (dock: string, sessionId: string) => { meta?: unknown; transcript?: unknown };
+  getSession?: (bot: string, sessionId: string) => { meta?: unknown; transcript?: unknown };
   /** the shared source-of-truth context composer sources (for the live
    *  fallback when a session has no stored enrichment yet). */
   sessionContext?: ContextSources;
   /** a FRESH static provenance snapshot at flag time. */
-  provenance?: (dock: string) => Provenance;
-  /** recent memory rows for a dock (not part of the per-turn enrichment). */
-  memory?: (dock: string, limit?: number) => unknown[];
+  provenance?: (bot: string) => Provenance;
+  /** recent memory rows for a bot (not part of the per-turn enrichment). */
+  memory?: (bot: string, limit?: number) => unknown[];
   /** env-tunable constants worth recording for reference. */
   constants?: () => Record<string, unknown>;
 }
@@ -62,12 +62,12 @@ interface RenderModel {
 /** Gather + render in one shot — returns the id, filename key, meta, and MD. */
 export async function buildFeedback(req: FeedbackRequest, w: FeedbackWiring): Promise<{ id: string; key: string; markdown: string; meta: FeedbackMeta }> {
   const createdAt = new Date().toISOString();
-  const sessionId = req.sessionId ?? (req.dock ? w.openSessionId?.(req.dock) : undefined);
+  const sessionId = req.sessionId ?? (req.bot ? w.openSessionId?.(req.bot) : undefined);
   const id = `fb-${randomUUID().slice(0, 8)}`;
-  const key = `${createdAt.replace(/[:.]/g, '-')}-${req.dock}-${sessionId ?? 'nosession'}-${id}`;
+  const key = `${createdAt.replace(/[:.]/g, '-')}-${req.bot}-${sessionId ?? 'nosession'}-${id}`;
 
   const meta: FeedbackMeta = {
-    id, dock: req.dock, sessionId, turnId: req.turnId,
+    id, bot: req.bot, sessionId, turnId: req.turnId,
     createdAt, source: req.source, reason: req.reason,
   };
 
@@ -78,7 +78,7 @@ export async function buildFeedback(req: FeedbackRequest, w: FeedbackWiring): Pr
   let enrichmentSource: RenderModel['enrichmentSource'] = enrichment ? 'stored' : 'none';
   if (!enrichment && w.sessionContext) {
     try {
-      enrichment = await composeEnrichment(req.dock, w.sessionContext, sessionSpan(trace));
+      enrichment = await composeEnrichment(req.bot, w.sessionContext, sessionSpan(trace));
       enrichmentSource = 'live';
     } catch { /* leave 'none' */ }
   }
@@ -86,13 +86,13 @@ export async function buildFeedback(req: FeedbackRequest, w: FeedbackWiring): Pr
   const model: RenderModel = {
     meta,
     detail: req.detail,
-    provenance: w.provenance?.(req.dock) ?? { station: { node: process.version }, models: { perception: [] } },
+    provenance: w.provenance?.(req.bot) ?? { station: { node: process.version }, models: { perception: [] } },
     trace,
     health: trace && w.health ? w.health(trace.turns) : undefined,
-    session: sessionId ? w.getSession?.(req.dock, sessionId) : undefined,
+    session: sessionId ? w.getSession?.(req.bot, sessionId) : undefined,
     enrichment,
     enrichmentSource,
-    memory: w.memory?.(req.dock, 50),
+    memory: w.memory?.(req.bot, 50),
     clientContext: req.clientContext,
     constants: w.constants?.(),
   };
@@ -113,7 +113,7 @@ function render(b: RenderModel): string {
   out.push(b.meta.reason ? `**${b.meta.reason}**` : '_(no reason given)_');
   if (b.detail) out.push('', b.detail);
   out.push('', `- source: \`${b.meta.source}\``);
-  out.push(`- dock: \`${b.meta.dock}\``);
+  out.push(`- bot: \`${b.meta.bot}\``);
   if (b.meta.sessionId) out.push(`- session: \`${b.meta.sessionId}\``);
   if (b.meta.turnId) out.push(`- turn: \`${b.meta.turnId}\``);
   out.push(`- captured: ${b.meta.createdAt}`);
@@ -150,7 +150,7 @@ function render(b: RenderModel): string {
     if (Array.isArray(e.perception) && e.perception.length) out.push(`### Perception snapshot window (${e.perception.length} records — STT/vision confidences + raw payloads)`, codeJson(e.perception));
     if (Array.isArray(e.gateDecisions) && e.gateDecisions.length) out.push('### Attention-gate decisions', codeJson(e.gateDecisions));
     if (Array.isArray(e.addressed) && e.addressed.length) out.push('### Addressed-decisions', codeJson(e.addressed));
-    if (e.profile) out.push('### Dock brain profile (config · composition · system prompt)', codeJson(e.profile));
+    if (e.profile) out.push('### Bot brain profile (config · composition · system prompt)', codeJson(e.profile));
   }
 
   if (b.memory?.length) {
@@ -174,7 +174,7 @@ function frontmatter(b: RenderModel): string {
   const lines = [
     '---',
     `id: ${m.id}`,
-    `dock: ${m.dock}`,
+    `bot: ${m.bot}`,
     m.sessionId ? `sessionId: ${m.sessionId}` : undefined,
     m.turnId ? `turnId: ${m.turnId}` : undefined,
     `createdAt: ${m.createdAt}`,

@@ -1,7 +1,7 @@
 /**
  * Case loading + objective scoring. The `expect` assertions are a 1:1 port of
  * the Kotlin bench's checks (bot-desk-d1/app/bench), now run against the SAME
- * brain code the live dock uses (modules/brain schemas + prompt + tools).
+ * brain code the live bot uses (modules/brain schemas + prompt + tools).
  */
 
 import { readdirSync, readFileSync, existsSync } from 'node:fs';

@@ -4,12 +4,12 @@
  * real seams between modules — no mock of the component under test:
  *
  *  • GROUNDING (Phase 2): a real summary cached in a real PerceptionGroundingApi →
- *    the DockBrainSession injects it into the system prompt the LLM actually receives.
+ *    the BotBrainSession injects it into the system prompt the LLM actually receives.
  *  • MEMORY (Phase 4): the real MemoryStore behind the real MemoryApi facade behind
  *    the real brain tools — a remember tool call then a recall_memory call round-trip
  *    through sqlite, including semantic-less (recency) recall with a fake embedder.
  *
- * Only the LLM transport + the dock peer are scripted.
+ * Only the LLM transport + the bot peer are scripted.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,11 +22,11 @@ import {
 } from '@earendil-works/pi-ai';
 import { Bus } from '../../core/bus.js';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
-import { Directory } from '../docks/directory.js';
+import { Directory } from '../bots/directory.js';
 import { MotionExecutor } from '../bodylink/motion.js';
 import { RpcBroker } from './rpc.js';
 import { SessionStore } from './store.js';
-import { DockBrainSession, type SessionDeps } from './session.js';
+import { BotBrainSession, type SessionDeps } from './session.js';
 import { stripTurnContext } from './prompt.js';
 import { pruneStaleImages } from './session.js';
 import { buildMemoryTools } from './tools.js';
@@ -34,10 +34,10 @@ import { newLatch, tap as tapLatch, decideAddressed, type AddressedLatch } from 
 import { MemoryStore, type Embedder } from '../perception/memory/store.js';
 import type { MemoryApi, PerceptionGroundingApi } from '../perception/index.js';
 
-const DOCK = 'desk-1';
+const BOT = 'desk-1';
 function phonePeer(): RosterEntry {
   return {
-    role: 'device', id: 'phone-1', dock: DOCK, component: 'phone',
+    role: 'device', id: 'phone-1', bot: BOT, component: 'phone',
     kind: 'dock-android-app', caps: ['voice', 'face', 'camera'],
     lastSeen: Date.now(), connectedAt: Date.now(), topics: ['agent'],
   };
@@ -58,9 +58,9 @@ test('E2E grounding: a cached summary reaches the prompt the LLM receives (turn 
   const store = new SessionStore(mkdtempSync(join(tmpdir(), 'gnd-e2e-')));
   const motion = new MotionExecutor(bus, directory);
 
-  // a REAL grounding facade with a cached summary for this dock.
+  // a REAL grounding facade with a cached summary for this bot.
   const grounding: PerceptionGroundingApi = {
-    forDock: (dock) => dock === DOCK
+    forBot: (bot) => bot === BOT
       ? 'Perception — last summary (2 min ago, covering 14:30–14:35 IST): Guru has been debugging and sounded frustrated.'
       : undefined,
     forceCurrent: async () => ({ summary: '', window: { from: '', to: '' } }),
@@ -88,7 +88,7 @@ test('E2E grounding: a cached summary reaches the prompt the LLM receives (turn 
       return s;
     }) as never,
   };
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
   await session.handleTurnRequest({ turnId: 'u1', trigger: { kind: 'user', text: 'how am I doing?' } });
   for (let i = 0; i < 20 && !seenSystemPrompt; i++) await tick();
 
@@ -136,12 +136,12 @@ test('E2E memory: remember then recall_memory round-trip through the real store'
     recent: (d, l) => memStore.recent(d, l),
     count: (d) => memStore.count(d),
   };
-  const tools = new Map(buildMemoryTools(DOCK, () => api).map((t) => [t.name, t]));
+  const tools = new Map(buildMemoryTools(BOT, () => api).map((t) => [t.name, t]));
   const text = (r: { content: readonly unknown[] }) => r.content.map((c) => (c as { text?: string }).text ?? '').join('');
 
   // 1) the agent remembers a fact (tool → facade → store)
   await tools.get('remember')!.execute('c1', { claim: 'prefers tea', subject: 'guru', type: 'preference' } as never);
-  assert.equal(memStore.count(DOCK), 1, 'the memory landed in the real store');
+  assert.equal(memStore.count(BOT), 1, 'the memory landed in the real store');
 
   // 2) the agent recalls it back (store → facade → tool)
   const recall = await tools.get('recall_memory')!.execute('c2', { subject: 'guru' } as never);
@@ -151,9 +151,9 @@ test('E2E memory: remember then recall_memory round-trip through the real store'
   assert.match(text(await tools.get('list_subjects')!.execute('c3', {} as never)), /guru/);
 
   // 4) forget it (resolve the 8-char id the recall surfaced)
-  const id = memStore.recent(DOCK, 1)[0]!.id;
+  const id = memStore.recent(BOT, 1)[0]!.id;
   await tools.get('forget_memory')!.execute('c4', { id: id.slice(0, 8) } as never);
-  assert.equal(memStore.count(DOCK), 0, 'forget purged it from active recall');
+  assert.equal(memStore.count(BOT), 0, 'forget purged it from active recall');
 });
 
 test('E2E addressed (A1.2): a tapped final transcript becomes a user turn; an un-tapped one does not', async () => {
@@ -185,37 +185,37 @@ test('E2E addressed (A1.2): a tapped final transcript becomes a user turn; an un
       return s;
     }) as never,
   };
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
 
   // Replicate the brain/index.ts addressed wiring against THIS session.
   const latch = new Map<string, AddressedLatch>();
   const latchOf = (d: string) => latch.get(d) ?? newLatch();
-  const onFinal = async (t: { dockId: string; text: string; startedAt: number; endedAt: number }) => {
-    const { addressed, next } = decideAddressed(latchOf(t.dockId), { startedAt: t.startedAt, endedAt: t.endedAt });
-    latch.set(t.dockId, next);
+  const onFinal = async (t: { botId: string; text: string; startedAt: number; endedAt: number }) => {
+    const { addressed, next } = decideAddressed(latchOf(t.botId), { startedAt: t.startedAt, endedAt: t.endedAt });
+    latch.set(t.botId, next);
     if (addressed) await session.handleTurnRequest({ turnId: `addr-${Math.random()}`, trigger: { kind: 'user', text: t.text } });
   };
 
   // 1) un-tapped utterance → overheard, NO turn.
-  await onFinal({ dockId: DOCK, text: 'just talking to myself', startedAt: 1000, endedAt: 1500 });
+  await onFinal({ botId: BOT, text: 'just talking to myself', startedAt: 1000, endedAt: 1500 });
   for (let i = 0; i < 10; i++) await tick();
   assert.deepEqual(seenTurns, [], 'overheard speech does not drive a turn');
 
   // 2) tap, then speak → addressed, ONE turn with that text.
-  latch.set(DOCK, tapLatch(latchOf(DOCK), 2000));
-  await onFinal({ dockId: DOCK, text: 'what time is it', startedAt: 2100, endedAt: 2700 });
+  latch.set(BOT, tapLatch(latchOf(BOT), 2000));
+  await onFinal({ botId: BOT, text: 'what time is it', startedAt: 2100, endedAt: 2700 });
   for (let i = 0; i < 20 && seenTurns.length === 0; i++) await tick();
   assert.deepEqual(seenTurns, ['what time is it'], 'tapped utterance drove exactly one user turn');
 
   // 3) the next utterance (latch cleared at sentence-end) is overheard again.
-  await onFinal({ dockId: DOCK, text: 'and now muttering', startedAt: 3000, endedAt: 3500 });
+  await onFinal({ botId: BOT, text: 'and now muttering', startedAt: 3000, endedAt: 3500 });
   for (let i = 0; i < 10; i++) await tick();
   assert.deepEqual(seenTurns, ['what time is it'], 'one tap → one turn; next sentence overheard');
 });
 
 /**
  * A reusable barge-in harness. The first turn's stream stays open for `firstMs`
- * (the dock "mid-reply"); later turns complete instantly. Returns helpers to drive
+ * (the bot "mid-reply"); later turns complete instantly. Returns helpers to drive
  * addressed turns and inspect which turn text the LLM actually started. The open
  * stream ends on a short timer so an abort+unwind can complete (a real provider
  * ends on the agent's abort; the timer is the test stand-in).
@@ -245,7 +245,7 @@ function bargeHarness(firstMs = 200) {
       return s;
     }) as never,
   };
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
   const addressed = (text: string) =>
     session.handleTurnRequest({ turnId: `t-${Math.random()}`, trigger: { kind: 'user', text } });
   return { session, addressed, started };
@@ -314,7 +314,7 @@ test('E2E addressed adoption (A1.2): a station-originated user turn is flagged a
       s.end(); return s;
     }) as never,
   };
-  const session = new DockBrainSession(DOCK, deps);
+  const session = new BotBrainSession(BOT, deps);
 
   // capture the turn-status 'accepted' frames the phone would receive.
   const accepted: Array<{ turnId: string; autonomous?: boolean }> = [];
@@ -364,7 +364,7 @@ function convCaptureSession() {
     getFaces: () => undefined, config: (k) => cfg[k],
     streamFn: (() => { const s = createAssistantMessageEventStream(); s.push({ type: 'start', partial: assistant('') }); s.push({ type: 'done', reason: 'stop', message: assistant('ok') }); s.end(); return s; }) as never,
   };
-  return { session: new DockBrainSession(DOCK, deps), convFrames };
+  return { session: new BotBrainSession(BOT, deps), convFrames };
 }
 
 test('E2E reconnect: an active listening window → phone reconnect → station idle + a frame reaches the phone', async () => {
