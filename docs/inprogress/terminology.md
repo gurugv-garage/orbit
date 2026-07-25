@@ -1,7 +1,10 @@
 # Terminology & Domain Model — one Brain, distributed body (v2)
 
-**Status doc — survives across sessions. Model agreed 2026-07-25; NOT being
-executed in code yet.** This v2 **supersedes** the v1 `dock → Bot` rename plan
+**Status doc — survives across sessions. Model agreed 2026-07-25; execution
+STARTED same day on branch `poc/single-brain-refactor`** (repo restructure +
+station/console dock→Bot rename + wire-compat + external components +
+declaration registry are in; perception decoded-media convergence and
+channels are not). This v2 **supersedes** the v1 `dock → Bot` rename plan
 (2026-07-19, in this file's git history and on branch `terminology-changes`) —
 see [What v1 got right / what died](#what-v1-got-right--what-died) for what
 carries over. Streams and sessions are settled (sections below); the one
