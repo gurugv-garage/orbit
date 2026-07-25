@@ -32,13 +32,16 @@ const api = async (path) => {
 const pct = (arr, p) => (arr.length ? [...arr].sort((a, b) => a - b)[Math.min(arr.length - 1, Math.floor((p / 100) * arr.length))] : null);
 const count = (arr, fn) => arr.filter(fn).length;
 
-const [events, incident, health, cost, costSeries] = await Promise.all([
+const [events, incident, health, cost, costSeries, feedbackAll] = await Promise.all([
   api(`/conv-events?dock=${DOCK}&from=${from}&to=${to}&limit=50000`).then((j) => j.events ?? []),
   api(`/incident?dock=${DOCK}&from=${from}&to=${to}`),
   api('/health?window=200'),
   api(`/cost/summary?from=${from}&to=${to}&groupBy=usecase`),
   api(`/cost/series?from=${to - 7 * 24 * 3600_000}&to=${to}&groupBy=kind`),
+  fetch(`${STATION}/api/feedback/`).then((r) => (r.ok ? r.json() : [])),
 ]);
+const feedback = (Array.isArray(feedbackAll) ? feedbackAll : feedbackAll.items ?? [])
+  .filter((f) => f.dock === DOCK && Date.parse(f.createdAt) >= from && Date.parse(f.createdAt) <= to);
 
 const turns = incident.turns ?? [];
 const verdict = (v) => count(events, (e) => e.verdict === v);
@@ -61,7 +64,12 @@ const stopped = {};
 for (const t of turns) if (t.speechStopped) stopped[t.speechStopped] = (stopped[t.speechStopped] ?? 0) + 1;
 const silent = count(turns, (t) => t.state === 'done' && t.steps?.length
   && !t.steps.some((s) => (s.text ?? '').trim().length));
-const errored = count(turns, (t) => t.state === 'failed' || t.steps?.some((s) => s.stopReason === 'error'));
+// user-initiated aborts (tap/stop mid-reply) land as state=failed with an
+// 'aborted' last step — count them separately, not as errors (2026-07-24 run)
+const lastStop = (t) => t.steps?.[t.steps.length - 1]?.stopReason;
+const aborted = count(turns, (t) => t.state === 'failed' && lastStop(t) === 'aborted');
+const errored = count(turns, (t) =>
+  (t.state === 'failed' && lastStop(t) !== 'aborted') || t.steps?.some((s) => s.stopReason === 'error'));
 const cacheReads = turns.flatMap((t) => t.steps ?? []).map((s) => s.usage?.cacheRead ?? 0);
 const inputToks = turns.flatMap((t) => t.steps ?? []).map((s) => s.usage?.inputTokens ?? 0);
 const cachedTotal = cacheReads.reduce((a, b) => a + b, 0);
@@ -84,6 +92,8 @@ const out = {
     decodeFail: typed('audio:decode-fail'),
     // the barge-risk band: dropped while the dock was speaking
     dropsWhileSpeaking: count(vfDrops, (e) => e.detail?.speaking === true),
+    // sustained voiced audio yielding almost no words = AEC residue (gate of 2026-07-23)
+    dropsLowDensity: verdict('low-density'),
     sttLagMsP50: pct(sttLag, 50),
     sttLagMsP90: pct(sttLag, 90),
   },
@@ -94,6 +104,9 @@ const out = {
     queueBusy: verdict('queue:busy'),
     drainRan: verdict('drain:ran'),
     skipStale: verdict('skip:stale'),
+    // utterances dropped because the dock was speaking (echo gate of 2026-07-23);
+    // each one is also a potential lost content-barge
+    selfEchoSkips: verdict('skip:self-echo') + verdict('barge:release:skip:self-echo'),
     wake: verdict('wake') + verdict('wake+command'),
     via,
   },
@@ -111,6 +124,7 @@ const out = {
   turnQuality: {
     silentTurns: silent,
     erroredTurns: errored,
+    abortedTurns: aborted,
     stoppedReasons: stopped,
     ttftMsP50: health.firstTokenMs?.p50 ?? null,
     ttftMsP90: health.firstTokenMs?.p90 ?? null,
@@ -127,6 +141,13 @@ const out = {
     byUsecase: Object.fromEntries((cost.groups ?? []).map((g) => [g.group, Number(g.cost.toFixed(4))])),
     cachePct: inputTotal ? Math.round((100 * cachedTotal) / (cachedTotal + inputTotal)) : 0,
     last7Days: costSeries.map((d) => ({ day: d.day, usd: Number(Object.values(d.byGroup ?? {}).reduce((a, b) => a + b, 0).toFixed(4)) })),
+  },
+  feedback: {
+    count: feedback.length,
+    items: feedback.map((f) => ({
+      id: f.id, at: f.createdAt, source: f.source, reason: f.reason,
+      sessionId: f.sessionId, turnId: f.turnId,
+    })),
   },
 };
 

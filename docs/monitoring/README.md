@@ -22,7 +22,8 @@ To DRIVE the dock (real audio, injected utterances, replays) see
   - [2. Attention — did it respond to the right things?](#2-attention--did-it-respond-to-the-right-things)
   - [3. Interruptions — could people stop it?](#3-interruptions--could-people-stop-it)
   - [4. Turn quality — were the replies any good?](#4-turn-quality--were-the-replies-any-good)
-  - [5. Cost — is anything running away?](#5-cost--is-anything-running-away)
+  - [5. Feedback — what did people actually flag?](#5-feedback--what-did-people-actually-flag)
+  - [6. Cost — is anything running away?](#6-cost--is-anything-running-away)
 - [Bug watchlist — thresholds and what they mean](#bug-watchlist--thresholds-and-what-they-mean)
   - [Known-open issues to keep watching](#known-open-issues-to-keep-watching)
 - [Writing the run up](#writing-the-run-up)
@@ -116,7 +117,9 @@ looking for something nobody listed yet.** The richest sources:
 - `barge.stopDismiss` / `stopPause` — explicit voice stops that worked.
 
 ### 4. Turn quality — were the replies any good?
-- `turnQuality.erroredTurns`, `toolErrors` — should be **0**.
+- `turnQuality.erroredTurns`, `toolErrors` — should be **0**. User-initiated
+  aborts (tap/stop mid-reply) are counted separately as `abortedTurns`, not
+  as errors.
 - `turnQuality.silentTurns` — finished cleanly but said nothing. A few is by
   design (overheard framing); many means it has gone mute.
 - `turnQuality.unfinishedTurns` — turns with no terminal state; usually a crash
@@ -125,7 +128,23 @@ looking for something nobody listed yet.** The richest sources:
   is what the user actually feels.
 - `stoppedReasons` — how replies ended early (see the ⏹ badges in obs).
 
-### 5. Cost — is anything running away?
+### 5. Feedback — what did people actually flag?
+The most direct signal in the whole run: someone (or the brain itself, when a
+user complained mid-conversation) hit the feedback button. Every capture is a
+full debugging dump under `.data/feedback/`.
+
+- `feedback.count`, `feedback.items` — every capture in the window, with the
+  reason and the session/turn it points at. **Read each one** — a single
+  feedback outweighs a page of healthy metrics, because it is a user telling
+  you the metrics missed something.
+- For each item: open the full dump (`GET /api/feedback/<id>`), then the turn
+  it flags in the Timeline. Classify it — does it match a known-open issue
+  (link it), or is it new (add a watchlist row / open an investigation)?
+- Feedback with no matching metric movement is the interesting case: it means
+  the checklist has a blind spot. That is exactly the "look beyond the
+  checklist" material — record what signal WOULD have caught it.
+
+### 6. Cost — is anything running away?
 - `cost.totalUsd`, `usdPerTurn` — the headline. Compare to the last runs, not
   to an absolute ideal.
 - `cost.byUsecase` — which role is spending. `Conversation` dominating is
@@ -158,8 +177,9 @@ evidence attached, recorded in RESULTS.md.
 | `turnQuality.firstSpeechMsP50` | <5s | >7s, or +50% vs recent runs | replies feel sluggish |
 | `hearing.sttLagMsP90` | <1s | >2s | STT is falling behind; barge/stop react late |
 | `hearing.dropsLowDensity` | steady | any RISE vs prior runs | new 2026-07-23. Sustained voiced audio yielding almost no words = AEC residue reaching transcription. A rise means the AEC is doing worse, not that the gate is wrong |
-| `attention.selfEchoSkips` | non-zero is normal | a SPIKE, or user says "it ignored me while it was talking" | new 2026-07-23 (`skip:self-echo`). Utterances dropped because the dock was speaking. Each one is also a lost content-barge |
+| `admission.selfEchoSkips` | non-zero is normal | a SPIKE, or user says "it ignored me while it was talking" | new 2026-07-23 (`skip:self-echo`). Utterances dropped because the dock was speaking. Each one is also a lost content-barge |
 | self-echo CHAINS | 0 | any chain of 3+ turns with no `tap`/`wake`/`palm` opener | **CONFIRMED bug (2026-07-23)**: the dock answering its own voice — see the signs section above |
+| `feedback.count` | 0 | ≥1 → read every item | a human flagged something the metrics may have missed; classify each against known-open issues or open a new investigation |
 | `cost.usdPerTurn` | stable | +50% vs the last runs | a model/prompt change is costing money |
 | `cost.byUsecase` non-Conversation | small | any role >25% of spend | background work is outspending the user |
 | `cost.cachePct` | >30% on a busy day | 0% across a busy day | prompt prefix stability regressed |
@@ -197,6 +217,11 @@ of that file. Rules that keep the log useful:
 - **Separate observation from conclusion.** "83 skip:not-addressed" is an
   observation; "the addressed gate is too strict" is a claim that needs
   evidence (clips, a repro, a rate).
+- **State every finding's status against the bug bar explicitly.** A bug is
+  UNDER BAR only when it is reproducible AND its rate is stable (±10-15%)
+  across independent re-runs — say "UNDER BAR" and stop re-measuring; it is a
+  fix item. Anything not there yet is "1 run, needs a second window" or
+  "suspicion, no rate" — never the ambiguous "stable"/"confirmed" alone.
 - **Link the evidence**: turn ids, clip timestamps, and the incident-bundle
   window you looked at, so a later run can re-open exactly what you saw.
 - **Note anything that changed in the system** (a deploy, a threshold change, a
