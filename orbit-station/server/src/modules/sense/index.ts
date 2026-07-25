@@ -1,95 +1,50 @@
 /**
- * sense module — POC ingest for the ESP32-S3 "sense node" (XIAO ESP32S3
- * Sense: OV2640 camera + PDM mic).
+ * sense module — binary media ingest for the rover's camera+mic board
+ * (BotComponent def `rover-esp32-sense`, hardware in bot-rover-r1/).
  *
- * The station's /ws hub is JSON-only, and an ESP32 can't run WebRTC into the
- * SFU — so this POC gets its own tiny binary WebSocket endpoint at /sense:
+ * The station's /ws hub is JSON-only and an ESP32 can't run WebRTC into the
+ * SFU, so this transport is a tiny binary WebSocket at /sense:
  *
- *   → text   {"t":"hello","id":"sense-<mac>","kind":"sense-node-poc",...}
+ *   → text   {"t":"hello","id":"sense-<mac>","kind":"rover-esp32-sense",...}
  *   → binary [0x01][jpeg bytes]              one camera frame
  *   → binary [0x02][pcm s16le mono @16kHz]   one mic chunk
  *
- * The module keeps, per node, the latest JPEG + a rolling 10 s PCM ring and
- * serves them over REST for the console's Sense view:
+ * CONVERGED (single-brain refactor): this module is now a pure TRANSPORT
+ * ADAPTER — terminology.md's "the seam consumes decoded buffers, not
+ * transports". On hello the node registers as a BotComponent on the station
+ * roster (gateway.attachExternal — claimable/bindable like any device); its
+ * decoded buffers feed the PerceptionProcessingHub (pushJpeg/pushPcm), so the
+ * SAME processors — speech-watch (STT + addressed-gate), face/identity,
+ * vision snapshots — run on it once it's claimed into a bot. The old private
+ * STT path (own UtteranceDetector + sidecar calls + transcript list) is gone;
+ * speech lives in Perception Studio with every other source.
  *
+ * Ingest HYGIENE stays here (visible, per terminology.md): DC-removal (this
+ * PDM mic idles at ~+1385) + digital gain (SENSE_MIC_GAIN, default x6 —
+ * measured 2026-07-25) applied while copying. Detector endpointing knobs for
+ * this mic live in speech-watch (per-source; see SENSE_* envs there).
+ *
+ * Kept REST (debug/console surface):
  *   GET /api/sense/            → { nodes: [...] } (meta + fps + mic level)
  *   GET /api/sense/frame/<id>  → image/jpeg (latest frame)
  *   GET /api/sense/audio/<id>  → audio/wav (last 10 s of mic)
- *
- * Deliberately not perception-wired yet: the follow-up is to feed the same
- * buffers into the vision GetFrame seam + UtteranceDetector.feedPcm so the
- * node becomes a real perception source (docs/perception-pipeline.md).
  */
 
 import type { Server } from 'node:http';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import type { StationModule } from '../../core/module.js';
 import { json } from '../../core/http.js';
-import { UtteranceDetector } from '../perception/processors/vad-endpoint.js';
+import type { MediaKind } from '../media/tap.js';
 
 const AUDIO_RATE = 16000;
 const RING_SECS = 10;
 const FPS_WINDOW_MS = 5000;
-const MAX_TRANSCRIPTS = 30;
-// Same sidecar the perception speech pipeline uses (speech-watch.ts).
-const SIDECAR_URL = process.env.PERCEPTION_SIDECAR_URL ?? 'http://127.0.0.1:8078';
 // Digital gain on the node's PCM. The Sense board's PDM mic is quiet: measured
 // 2026-07-25, speech played near the board peaked ~0.004 RMS — under the VAD's
-// 0.012 voiced floor — while the quiet-room floor sat ~0.0008. x10 puts speech
-// at ~0.04 (clearly voiced) and the floor at ~0.008 (still silence). x10 put
-// ambient right AT the floor (0.008-0.019 — utterances merged, endpoint
-// starved); x6 sits ambient ~0.005-0.011 with speech still 0.02-0.06.
+// 0.012 voiced floor — while the quiet-room floor sat ~0.0008. x10 put ambient
+// right AT the floor (utterances merged, endpoint starved); x6 sits ambient
+// ~0.005-0.011 with speech still 0.02-0.06.
 const GAIN = Number(process.env.SENSE_MIC_GAIN ?? 6);
-
-// STT model label: the sidecar's per-call `model` wins; else its /health
-// stt_model, probed once (same convention as speech-watch.ts).
-let healthSttModel: string | undefined;
-async function sttModelLabel(): Promise<string> {
-  if (healthSttModel) return healthSttModel;
-  try {
-    const r = await fetch(`${SIDECAR_URL}/health`, { signal: AbortSignal.timeout(2000) });
-    const j = (await r.json()) as { stt_model?: string };
-    if (j.stt_model) healthSttModel = j.stt_model;
-  } catch { /* leave undefined */ }
-  return healthSttModel ?? 'stt-sidecar';
-}
-
-interface Transcript {
-  ts: number;          // utterance end (ms epoch)
-  durMs: number;       // utterance length
-  text: string;
-  model?: string;
-  inferMs?: number | null;
-  noise?: boolean;     // looks like a transient/filler hallucination — UI dims it
-}
-
-/** One sidecar transcribe call (shared by finals + interims). */
-async function sttCall(pcm: Int16Array): Promise<{ text: string; model?: string; inferMs: number | null } | null> {
-  const buf = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-  const r = await fetch(`${SIDECAR_URL}/transcribe`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ pcm_b64: buf.toString('base64'), sample_rate: AUDIO_RATE }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!r.ok) throw new Error(`sidecar ${r.status}`);
-  const j = (await r.json()) as { text?: string; model?: string; latency_ms?: number };
-  const text = j.text?.trim();
-  if (!text) return null;
-  return {
-    text,
-    model: (j.model ?? await sttModelLabel()).replace(/^.*\//, ''),
-    inferMs: j.latency_ms != null ? Math.round(j.latency_ms) : null,
-  };
-}
-
-/** A transcript that is probably a transient/noise hallucination, not speech:
- *  almost no lexical content, or a bare backchannel filler (a click train reads
- *  as "Mm-hmm." to parakeet). Tagged, never dropped — same philosophy as the
- *  bot pipeline (the summarizer/reader decides; the record keeps the raw). */
-function looksLikeNoise(text: string, durMs: number): boolean {
-  if (text.replace(/[^a-z0-9]/gi, '').length < 3) return true;
-  return durMs < 1500 && /^(mm+-?h?mm*|uh-?huh|h+mm*|huh)[.!?]?$/i.test(text.trim());
-}
 
 interface SenseNode {
   id: string;
@@ -105,88 +60,35 @@ interface SenseNode {
   frameTimes: number[];       // arrival ts within the fps window
   frameBytes: number;         // size of the latest frame
   // audio
-  ring: Int16Array;           // rolling RING_SECS of 16 kHz mono
+  ring: Int16Array;           // rolling RING_SECS of 16 kHz mono (post-hygiene)
   ringWrite: number;          // next write index
   ringFilled: number;         // total samples ever written (caps at ring len)
   audioChunks: number;
-  level: number;              // RMS of the last chunk (DC-removed), 0..1
-  // STT
+  level: number;              // RMS of the last chunk, 0..1
   dc: number;                 // running DC-offset estimate (this PDM mic idles ~+1385)
-  detector: UtteranceDetector;
-  speechSince: number | null; // VAD says someone is talking (onSpeechStart .. utterance end)
-  transcripts: Transcript[];  // newest first
-  interim: { text: string; ts: number } | null; // live partial while the utterance is open
-  sttError: string | null;    // last sidecar failure (null = healthy)
+}
+
+/** The slice of the PerceptionProcessingHub a decoded transport feeds. */
+export interface DecodedSink {
+  attachDecodedSource(streamId: string, kinds: MediaKind[]): void;
+  detachDecodedSource(streamId: string): void;
+  pushJpeg(streamId: string, jpeg: Buffer): void;
+  pushPcm(streamId: string, pcm: Int16Array): void;
 }
 
 export function senseModule(server: Server, gateway?: {
   attachExternal(e: { id: string; kind?: string; caps?: string[]; label?: string; build?: number }): { lastSeen: number };
   detachExternal(id: string): void;
-}): StationModule {
+}, getSink?: () => DecodedSink | undefined): StationModule {
   const nodes = new Map<string, SenseNode>();
 
   function makeNode(id: string): SenseNode {
-    const node: SenseNode = {
+    return {
       id, online: true, connectedAt: Date.now(), lastSeen: Date.now(),
       jpegTs: 0, frames: 0, frameTimes: [], frameBytes: 0,
       ring: new Int16Array(AUDIO_RATE * RING_SECS), ringWrite: 0, ringFilled: 0,
-      audioChunks: 0, level: 0,
-      dc: 0, speechSince: null, transcripts: [], interim: null, sttError: null,
-      // VAD + endpointing, then straight to the parakeet sidecar — the same
-      // engine + request shape as speech-watch.ts, minus the brain plumbing.
-      detector: new UtteranceDetector(async (pcm, startedAt, endedAt) => {
-        node.speechSince = null;
-        node.interim = null;                       // final supersedes the partial
-        const durMs = endedAt.getTime() - startedAt.getTime();
-        try {
-          const t = await sttCall(pcm);
-          node.sttError = null;
-          if (!t) return;                          // silence/noise — nothing heard
-          node.transcripts.unshift({
-            ts: endedAt.getTime(), durMs, ...t,
-            noise: looksLikeNoise(t.text, durMs) || undefined,
-          });
-          if (node.transcripts.length > MAX_TRANSCRIPTS) node.transcripts.length = MAX_TRANSCRIPTS;
-          console.log(`[sense] ${id} heard: "${t.text}" (${durMs}ms, ${t.inferMs ?? '?'}ms infer)`);
-        } catch (e) {
-          node.sttError = e instanceof Error ? e.message : String(e);
-        }
-      }),
+      audioChunks: 0, level: 0, dc: 0,
     };
-    node.detector.onSpeechStart = (startedAt) => { node.speechSince = startedAt.getTime(); };
-    // LIVE interims: re-transcribe the utterance-so-far every ~800 ms while the
-    // person is still talking (bot pattern) — the UI shows the growing partial,
-    // so the felt latency is near-zero even though the final still waits for the
-    // endpoint. Best-effort; the endpointed final is authoritative.
-    node.detector.shouldInterim = () => true;
-    node.detector.onInterim = async (pcm, startedAt) => {
-      try {
-        const t = await sttCall(pcm);
-        // stale-guard: if the utterance endpointed while we transcribed, its
-        // final (ts = endedAt > startedAt) is already in — don't resurrect a
-        // partial the final just cleared.
-        const superseded = node.transcripts[0] && node.transcripts[0].ts >= startedAt.getTime();
-        if (t && !superseded) node.interim = { text: t.text, ts: startedAt.getTime() };
-      } catch { /* interims are best-effort */ }
-    };
-    // This node's own silence floor. At the bot's 0.012 the sense mic's ambient
-    // (0.005-0.018 post-gain with someone in the room) starves the endpointer —
-    // measured 2026-07-25: 24 s+ single utterances, transcripts felt "extremely
-    // slow" while parakeet itself ran 150-200 ms. Trade-off measured live:
-    // 0.02 endpointed in ~1.5 s but clipped quiet leading syllables (garbled
-    // laptop-speaker tests); 0.016 keeps pauses counting as silence while
-    // catching softer onsets. Speech AT the board sits comfortably above it.
-    node.detector.silenceFloor = Number(process.env.SENSE_SILENCE_FLOOR ?? 0.016);
-    // No noise suppression on this raw PDM feed (the phone gets Android's), so
-    // desk transients — keyboard clicks measured at 0.02-0.05, 1-2 frames —
-    // would each reset the 1.3 s endpoint silence run and starve it (measured:
-    // 7.8 s to endpoint while typing). Tolerate blips up to ~5 frames.
-    node.detector.endpointBlipMs = Number(process.env.SENSE_ENDPOINT_BLIP_MS ?? 150);
-    // 1300 ms protects mid-sentence pauses in bot CONVERSATION; a monitoring
-    // console can commit faster — with interims covering the wait, 1000 ms cuts
-    // ~300 ms off every final for a small extra split risk.
-    node.detector.endpointMs = Number(process.env.SENSE_ENDPOINT_MS ?? 1000);
-    return node;
   }
 
   // noServer + own upgrade routing — see the note in websocket-gateway.ts:
@@ -219,6 +121,9 @@ export function senseModule(server: Server, gateway?: {
               id: f.id, kind: f.kind ?? 'rover-esp32-sense',
               caps: ['camera', 'mic'], label: f.label, build: f.build,
             });
+            // Decoded source on the perception seam. Processor start is gated
+            // on the bot binding (unclaimed ⇒ parked), exactly like SFU streams.
+            getSink?.()?.attachDecodedSource(f.id, ['video', 'audio']);
             console.log(`[sense] node ${f.id} connected (${f.label ?? 'no label'})`);
           }
         } catch { /* ignore malformed hello */ }
@@ -237,9 +142,10 @@ export function senseModule(server: Server, gateway?: {
         node.frameTimes.push(node.jpegTs);
         const cutoff = node.jpegTs - FPS_WINDOW_MS;
         while (node.frameTimes.length && node.frameTimes[0]! < cutoff) node.frameTimes.shift();
+        getSink?.()?.pushJpeg(node.id, node.jpeg);
       } else if (type === 0x02) {                // PCM s16le mono chunk
-        // DC-remove while copying (this PDM mic idles at ~+1385 — raw, the VAD
-        // would read permanent "voiced"), then ring + level + the detector.
+        // Ingest hygiene (visible, declared): DC-remove + gain while copying,
+        // then ring + level + the perception seam.
         const samples = Math.floor(body.length / 2);
         if (samples === 0) return;
         const pcm = new Int16Array(samples);
@@ -258,13 +164,14 @@ export function senseModule(server: Server, gateway?: {
         node.ringFilled = Math.min(node.ring.length, node.ringFilled + samples);
         node.audioChunks++;
         node.level = Math.sqrt(sum2 / samples) / 32768;
-        node.detector.feedPcm(pcm);
+        getSink?.()?.pushPcm(node.id, pcm);
       }
     });
     ws.on('close', () => {
       if (node) {
         node.online = false;
         gateway?.detachExternal(node.id);
+        getSink?.()?.detachDecodedSource(node.id);
         console.log(`[sense] node ${node.id} disconnected`);
       }
     });
@@ -273,8 +180,8 @@ export function senseModule(server: Server, gateway?: {
   return {
     name: 'sense',
     topic: 'sense',
-    description: 'sense-node POC: ESP32 camera/mic binary ingest (/sense) + latest-frame/audio REST',
-    init() { /* WS server attached above; nothing on the bus yet */ },
+    description: 'rover camera/mic binary ingest (/sense) → roster + perception seam; latest-frame/audio REST',
+    init() { /* WS server attached above; media flows through the perception hub */ },
     route({ res, subPath }) {
       if (subPath === '/' || subPath === '') {
         json(res, 200, {
@@ -285,8 +192,6 @@ export function senseModule(server: Server, gateway?: {
             fps: n.frameTimes.length / (FPS_WINDOW_MS / 1000),
             audioChunks: n.audioChunks, level: n.level,
             audioSeconds: n.ringFilled / AUDIO_RATE,
-            speechSince: n.speechSince, transcripts: n.transcripts, sttError: n.sttError,
-            interim: n.interim,
           })),
         });
         return true;

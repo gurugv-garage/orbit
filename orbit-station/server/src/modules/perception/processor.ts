@@ -66,6 +66,11 @@ export interface StreamProcessor {
   onStreamStart(ctx: StreamContext): void;
   /** Raw inbound RTP for a wanted media kind. Non-blocking. */
   onRtp?(streamId: string, kind: MediaKind, rtp: RtpPacket): void;
+  /** DECODED media from a non-RTP source (the rover's binary ingest): one JPEG
+   *  frame ('video'-kind sources) / one 16 kHz mono PCM chunk ('audio'). A
+   *  processor that implements these works on decoded sources with no RTP. */
+  onJpeg?(streamId: string, jpeg: Buffer): void;
+  onPcm?(streamId: string, pcm: Int16Array): void;
   /** A matching WS/derived fact arrived (pre-filtered to sources+channels). */
   onChannelItem?(item: ChannelItem): void;
   /** The producer ended — flush/close per-stream state. */

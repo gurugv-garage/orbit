@@ -784,6 +784,18 @@ export function speechWatchProcessor(
       };
       const detector = new UtteranceDetector((pcm, startedAt, endedAt) => { void commit(pcm, startedAt, endedAt); });
       detector.commit = commit; // flushNow awaits this; the live path stays fire-and-forget
+      // Per-source endpointing for the rover's raw PDM mic (decoded /sense
+      // ingest, ids "sense-<mac>"): no Android NS/AGC upstream, so the
+      // dock-tuned defaults starve the endpointer — measured 2026-07-25
+      // (24 s merged utterances at 0.012 floor; keyboard transients reset the
+      // silence run → 7.8 s to endpoint). Knobs proven in the bot-rover-r1 POC.
+      // Interim home per terminology.md open item 3 (component config vs
+      // stream-health per-source config — env-tunable here until decided).
+      if (ctx.streamId.startsWith('sense-')) {
+        detector.silenceFloor = Number(process.env.SENSE_SILENCE_FLOOR ?? 0.016);
+        detector.endpointBlipMs = Number(process.env.SENSE_ENDPOINT_BLIP_MS ?? 150);
+        detector.endpointMs = Number(process.env.SENSE_ENDPOINT_MS ?? 1000);
+      }
       if (onSpeechStart) {
         detector.onSpeechStart = (startedAt) => {
           // the acoustic barge-onset itself, at the SOURCE — whether or not the
@@ -990,6 +1002,20 @@ export function speechWatchProcessor(
       st.rtpCount = (st.rtpCount ?? 0) + 1;
       if (st.rtpCount % 500 === 0) console.log(`[speech-watch] ${streamId}: ${st.rtpCount} audio packets fed`);
       st.detector.feed(rtp);
+    },
+
+    onPcm(streamId: string, pcm: Int16Array) {
+      // Decoded source (rover PCM ingest): same detector, same echo-gate, no
+      // Opus decode — straight into the documented PCM seam.
+      const st = streams.get(streamId);
+      if (!st) return;
+      if (ECHO_GATE && isSpeaking?.(st.ctx.botId)) {
+        if (!st.muted) { st.detector.reset(); st.muted = true; }
+        return;
+      }
+      st.muted = false;
+      if (!st.rtpSeen) { st.rtpSeen = true; console.log(`[speech-watch] FIRST decoded PCM for ${streamId} — feeding detector`); }
+      st.detector.feedPcm(pcm);
     },
 
     onStreamEnd(streamId: string) {

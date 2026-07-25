@@ -144,9 +144,62 @@ export class PerceptionProcessingHub implements MediaTap {
   onProducerGone(streamId: string): void {
     const kinds = this.#active.get(streamId);
     this.#active.delete(streamId);
+    this.#decoded.delete(streamId);
     if (kinds) for (const kind of kinds) this.#tracks.delete(trackKey(streamId, kind));
     for (const reg of this.#procs) {
       if (reg.ctx.delete(streamId)) this.#safe(() => reg.p.onStreamEnd(streamId));
+    }
+  }
+
+  // ── decoded sources (non-RTP transports — the rover's binary ingest) ───────
+  // The seam consumes decoded buffers, not transports (terminology.md): a
+  // component whose media arrives already decoded (JPEG frames / PCM chunks)
+  // registers here and its buffers fan to the SAME processors via onJpeg/onPcm.
+  // Lifecycle (onStreamStart/End), bot-binding gating, source filtering and
+  // result routing are identical to RTP sources.
+
+  /** streamIds whose media is decoded-push (no RTP tracks). */
+  #decoded = new Set<string>();
+
+  attachDecodedSource(streamId: string, kinds: MediaKind[]): void {
+    this.#decoded.add(streamId);
+    const set = this.#active.get(streamId) ?? new Set<MediaKind>();
+    for (const k of kinds) set.add(k);
+    this.#active.set(streamId, set);
+    for (const reg of this.#procs) {
+      if (!wantsSource(reg.p, streamId)) continue;
+      const mediaLess = reg.p.mediaKinds.length === 0;
+      if (!mediaLess && !kinds.some((k) => reg.p.mediaKinds.includes(k))) continue;
+      this.#startOn(reg, streamId); // idempotent; gated on bot-binding like RTP
+    }
+  }
+
+  detachDecodedSource(streamId: string): void {
+    if (this.#decoded.has(streamId)) this.onProducerGone(streamId);
+  }
+
+  pushJpeg(streamId: string, jpeg: Buffer): void {
+    for (const reg of this.#procs) {
+      if (!reg.ctx.has(streamId)) {
+        // late claim: the source was gated while unclaimed — try starting now.
+        if (wantsSource(reg.p, streamId) && (reg.p.mediaKinds.includes('video') || reg.p.mediaKinds.length === 0)) {
+          this.#startOn(reg, streamId);
+        }
+        if (!reg.ctx.has(streamId)) continue;
+      }
+      if (reg.p.mediaKinds.includes('video')) this.#safe(() => reg.p.onJpeg?.(streamId, jpeg));
+    }
+  }
+
+  pushPcm(streamId: string, pcm: Int16Array): void {
+    for (const reg of this.#procs) {
+      if (!reg.ctx.has(streamId)) {
+        if (wantsSource(reg.p, streamId) && (reg.p.mediaKinds.includes('audio') || reg.p.mediaKinds.length === 0)) {
+          this.#startOn(reg, streamId);
+        }
+        if (!reg.ctx.has(streamId)) continue;
+      }
+      if (reg.p.mediaKinds.includes('audio')) this.#safe(() => reg.p.onPcm?.(streamId, pcm));
     }
   }
 

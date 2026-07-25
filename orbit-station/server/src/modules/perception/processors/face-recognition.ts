@@ -69,14 +69,19 @@ export function faceRecognitionProcessor(gallery: Gallery): StreamProcessor & {
     channels: [],
 
     onStreamStart(ctx: StreamContext) {
+      // ffmpeg starts lazily on first RTP; decoded (pushJpeg) sources never spawn it.
       const grabber = new FrameGrabber();
-      grabber.start();
       streams.set(ctx.streamId, { ctx, grabber });
     },
 
     onRtp(streamId: string, _kind: MediaKind, rtp: RtpPacket) {
       // Just keep the grabber's latest frame decoded; recognition is pull-only.
       streams.get(streamId)?.grabber.feed(rtp);
+    },
+
+    onJpeg(streamId: string, jpeg: Buffer) {
+      // Decoded source (rover MJPEG): same grabber, no ffmpeg involved.
+      streams.get(streamId)?.grabber.pushJpeg(jpeg);
     },
 
     onStreamEnd(streamId: string) {

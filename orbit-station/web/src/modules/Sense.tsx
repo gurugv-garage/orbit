@@ -9,15 +9,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * proper, this folds into the Perception studio as another source.
  */
 
-interface Transcript {
-  ts: number;
-  durMs: number;
-  text: string;
-  model?: string;
-  inferMs?: number | null;
-  noise?: boolean;
-}
-
 interface NodeMeta {
   id: string;
   label?: string;
@@ -32,10 +23,6 @@ interface NodeMeta {
   audioChunks: number;
   level: number;
   audioSeconds: number;
-  speechSince: number | null;
-  transcripts: Transcript[];
-  interim: { text: string; ts: number } | null;
-  sttError: string | null;
 }
 
 export function Sense() {
@@ -137,39 +124,11 @@ function NodeCard({ n, tick }: { n: NodeMeta; tick: number }) {
           {clipUrl && <audio ref={audioRef} controls src={clipUrl} style={{ display: 'block', marginTop: 10, width: '100%' }} />}
         </div>
 
-        {/* STT — parakeet via the perception sidecar */}
-        <div style={{ marginTop: 16 }}>
-          <div style={{ fontSize: 12, opacity: 0.55, marginBottom: 6 }}>
-            🎙 heard {n.speechSince != null && <span style={{ color: '#8fd6a0' }}>· speech now…</span>}
-            {n.sttError && <span style={{ color: '#ff9a9a' }}> · STT sidecar unreachable ({n.sttError})</span>}
-          </div>
-          {n.interim && (
-            <div style={{
-              padding: '6px 10px', borderRadius: 7, fontSize: 13, marginBottom: 4,
-              background: '#7aa2ff14', border: '1px dashed #7aa2ff55', fontStyle: 'italic', opacity: 0.85,
-            }}>
-              {n.interim.text}<span style={{ opacity: 0.5 }}> …</span>
-            </div>
-          )}
-          {(n.transcripts?.length ?? 0) === 0 && !n.interim ? (
-            <div style={{ fontSize: 12, opacity: 0.35 }}>nothing transcribed yet — say something near the board</div>
-          ) : (
-            <div style={{ display: 'grid', gap: 4, maxHeight: 260, overflowY: 'auto' }}>
-              {n.transcripts.map((t) => (
-                <div key={t.ts} title={t.noise ? 'likely a transient/noise hallucination, not speech' : undefined} style={{
-                  padding: '6px 10px', borderRadius: 7, fontSize: 13,
-                  background: '#ffffff08', border: '1px solid #ffffff10',
-                  opacity: t.noise ? 0.35 : 1,
-                }}>
-                  “{t.text}”{t.noise && <span style={{ fontSize: 10, marginLeft: 6, opacity: 0.8 }}>🔇 noise?</span>}
-                  <span style={{ fontSize: 10, opacity: 0.45, marginLeft: 8 }}>
-                    {new Date(t.ts).toLocaleTimeString()} · {(t.durMs / 1000).toFixed(1)}s
-                    {t.inferMs != null && <> · {t.inferMs}ms {t.model}</>}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
+        {/* Speech + vision live in the perception pipeline now — claim the node
+            into a bot (Bots tab), then watch Perception Studio like any source. */}
+        <div style={{ marginTop: 16, fontSize: 12, opacity: 0.55 }}>
+          🎙👁 converged: once this node is claimed into a bot, its speech + vision
+          run through the perception pipeline — see <a href="#perception" style={{ color: '#7aa2ff' }}>Perception Studio</a>.
         </div>
       </div>
     </div>

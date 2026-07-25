@@ -87,7 +87,10 @@ export class FrameGrabber {
    * (smeared) images. One frame = one contiguous run of equal timestamps.
    */
   feed(rtp: RtpPacket): void {
-    if (!this.#started || !this.#ff?.stdin?.writable) return;
+    // Lazy-start: decoded-push streams (pushJpeg) never need the ffmpeg decode
+    // pipeline, so it spawns on first RTP rather than unconditionally.
+    if (!this.#started) this.start();
+    if (!this.#ff?.stdin?.writable) return;
     const ts = rtp.header.timestamp;
     if (this.#curTs === null) this.#curTs = ts;
     if (ts !== this.#curTs) {
@@ -180,6 +183,16 @@ export class FrameGrabber {
 
   #write(b: Buffer): void {
     try { this.#ff?.stdin?.write(b); } catch { /* */ }
+  }
+
+  /** Feed one ALREADY-DECODED JPEG (a decoded source, e.g. the rover's MJPEG
+   *  ingest — no RTP, no ffmpeg). Lands in the same latest/ring path as the
+   *  decode pipeline, so every consumer (latest/latestSince/frameAt, the vision
+   *  GetFrame seam) is unaffected by which path produced the frame. */
+  pushJpeg(jpeg: Buffer, at: number = Date.now()): void {
+    this.#latest = jpeg;
+    this.#latestAt = at;
+    pushToRing(this.#ring, { jpeg, at }, RING_WINDOW_MS, RING_MAX_FRAMES);
   }
 
   /** Split ffmpeg's MJPEG stdout into JPEGs; keep the latest complete one. */

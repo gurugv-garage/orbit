@@ -258,7 +258,10 @@ async function main() {
   modules.push(otaModule(() => hub));   // OTA: version-compare against live roster
   modules.push(egoModule());            // per-bot ego document + introspection + trace
   modules.push(dataModule());           // local storage inventory (on-demand disk scan)
-  modules.push(senseModule(server, hub)); // rover-r1: binary camera/mic ingest at /sense; registers on the roster
+  // rover-r1: binary camera/mic ingest at /sense — registers its node on the
+  // roster (claimable BotComponent) and feeds decoded buffers to the
+  // perception seam, so ALL processors run on it once claimed into a bot.
+  modules.push(senseModule(server, hub, () => perceptionProcessingHub));
   // station meta module needs the registry + hub; add it last.
   modules.push(stationModule(() => modules, () => hub));
 
