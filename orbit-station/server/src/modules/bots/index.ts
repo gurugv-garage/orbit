@@ -32,6 +32,7 @@ import { json } from '../../core/http.js';
 import type { IncomingMessage } from 'node:http';
 import type { RouteContext, StationModule } from '../../core/module.js';
 import type { PresenceFrame } from '../../core/protocol.js';
+import { BOT_DEFS, COMPONENT_DEFS, DERIVED_STREAM_DEFS, botDefFor } from '../../core/definitions.js';
 import type { Directory } from './directory.js';
 import type { WebSocketGateway, RosterEntry } from '../../core/websocket-gateway.js';
 import type { BindingStore } from './bindings.js';
@@ -135,7 +136,22 @@ export function botsModule(
     async route(ctx: RouteContext) {
       const { req, res, subPath } = ctx;
       if (subPath === '/' && req.method === 'GET') {
-        json(res, 200, directory.bots());
+        // each bot instance carries its inferred Bot definition (type)
+        json(res, 200, directory.bots().map((b) => ({
+          ...b,
+          definition: botDefFor(b.components.map((c) => c.kind))?.name,
+        })));
+        return true;
+      }
+
+      // The declaration registry (terminology.md): component definitions with
+      // their declared raw streams, the Brain's derived streams, Bot definitions.
+      if (subPath === '/defs' && req.method === 'GET') {
+        json(res, 200, {
+          components: COMPONENT_DEFS,
+          derivedStreams: DERIVED_STREAM_DEFS,
+          bots: BOT_DEFS,
+        });
         return true;
       }
 

@@ -177,9 +177,50 @@ export class WebSocketGateway {
     try { this.#wss.close(); } catch { /* already closing */ }
   }
 
+  // ── external peers ──────────────────────────────────────────────────────────
+  // A BotComponent that dials in on a transport OTHER than /ws (the rover's
+  // binary /sense ingest). Its owning module registers it here so it rides the
+  // same roster/claiming/binding/announce machinery as a /ws device; media
+  // planes stay on their own socket. (terminology.md: a component's identity is
+  // its registration; transports are attachments.)
+  #external = new Map<string, RosterEntry>();
+
+  /** Register (or refresh) an externally-transported component. Applies the
+   *  deviceId→bot binding exactly like a /ws hello. Returns the live entry —
+   *  the caller may bump `lastSeen` on it cheaply per media frame. */
+  attachExternal(e: {
+    id: string; kind?: string; caps?: string[]; label?: string; build?: number; ip?: string;
+  }): RosterEntry {
+    const entry: RosterEntry = {
+      role: 'device', id: e.id, label: e.label, kind: e.kind, caps: e.caps,
+      build: e.build, ip: e.ip, bot: this.#bindings?.lookup(e.id),
+      component: undefined, lastSeen: Date.now(), connectedAt: Date.now(), topics: [],
+    };
+    if (entry.bot) entry.component = componentForKind(entry.kind) ?? entry.component;
+    this.#external.set(e.id, entry);
+    this.#announce('peer-joined', {
+      role: entry.role, id: entry.id, label: entry.label, bot: entry.bot,
+      component: entry.component, kind: entry.kind, caps: entry.caps, build: entry.build,
+    });
+    return entry;
+  }
+
+  /** External component's transport dropped — remove + announce, mirroring a
+   *  /ws close. */
+  detachExternal(id: string): void {
+    const entry = this.#external.get(id);
+    if (!entry) return;
+    this.#external.delete(id);
+    this.#announce('peer-left', {
+      role: entry.role, id: entry.id, label: entry.label, bot: entry.bot,
+      component: entry.component, kind: entry.kind,
+    });
+  }
+
   /** Snapshot of connected peers (that have said hello) for the console / API. */
   roster(): RosterEntry[] {
-    return [...this.#peers.values()].filter((p) => p.announced).map((p) => ({
+    const external = [...this.#external.values()].map((e) => ({ ...e }));
+    return external.concat([...this.#peers.values()].filter((p) => p.announced).map((p) => ({
       role: p.role,
       id: p.id,
       label: p.label,
@@ -194,7 +235,7 @@ export class WebSocketGateway {
       links: p.links,
       health: p.health,
       topics: [...p.topics],
-    }));
+    })));
   }
 
   /**
@@ -207,6 +248,20 @@ export class WebSocketGateway {
    * undefined if no live announced peer has that id.
    */
   claim(deviceId: string, bot: string): { bot: string; component?: string } | undefined {
+    // External (non-/ws) components claim the same way — persist the binding,
+    // mutate the live entry, announce. No welcome: their transport has no
+    // downlink vocabulary yet; they learn their bot on the next attach.
+    const ext = this.#external.get(deviceId);
+    if (ext) {
+      this.#bindings?.bind(deviceId, bot);
+      ext.bot = bot;
+      ext.component = componentForKind(ext.kind) ?? ext.component;
+      this.#announce('peer-updated', {
+        role: ext.role, id: ext.id, label: ext.label, bot: ext.bot,
+        component: ext.component, kind: ext.kind, caps: ext.caps, build: ext.build,
+      });
+      return { bot, component: ext.component };
+    }
     const peer = [...this.#peers.values()].find((p) => p.announced && p.id === deviceId);
     if (!peer) return undefined;
     const component = componentForKind(peer.kind) ?? peer.component;
@@ -241,6 +296,17 @@ export class WebSocketGateway {
    *  The binding-store delete is the caller's job (bots REST); this fixes the
    *  live-roster side so the device doesn't linger as a ghost of its old bot. */
   unclaim(deviceId: string): boolean {
+    const ext = this.#external.get(deviceId);
+    if (ext?.bot) {
+      ext.bot = undefined;
+      ext.component = undefined;
+      ext.label = undefined;
+      this.#announce('peer-updated', {
+        role: ext.role, id: ext.id, label: undefined, bot: undefined,
+        component: undefined, kind: ext.kind, caps: ext.caps, build: ext.build,
+      });
+      return true;
+    }
     const peer = [...this.#peers.values()].find((p) => p.announced && p.id === deviceId);
     if (!peer || !peer.bot) return false;
     peer.bot = undefined;

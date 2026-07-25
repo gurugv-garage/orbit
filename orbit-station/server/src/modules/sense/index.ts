@@ -119,7 +119,10 @@ interface SenseNode {
   sttError: string | null;    // last sidecar failure (null = healthy)
 }
 
-export function senseModule(server: Server): StationModule {
+export function senseModule(server: Server, gateway?: {
+  attachExternal(e: { id: string; kind?: string; caps?: string[]; label?: string; build?: number }): { lastSeen: number };
+  detachExternal(id: string): void;
+}): StationModule {
   const nodes = new Map<string, SenseNode>();
 
   function makeNode(id: string): SenseNode {
@@ -196,11 +199,13 @@ export function senseModule(server: Server): StationModule {
   });
   wss.on('connection', (ws: WebSocket) => {
     let node: SenseNode | undefined;
+    /** live roster entry (BotComponent registration) — bump lastSeen per frame. */
+    let rosterEntry: { lastSeen: number } | undefined;
     ws.on('message', (data: RawData, isBinary: boolean) => {
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as Buffer);
       if (!isBinary) {
         try {
-          const f = JSON.parse(buf.toString('utf8')) as { t?: string; id?: string; label?: string; kind?: string };
+          const f = JSON.parse(buf.toString('utf8')) as { t?: string; id?: string; label?: string; kind?: string; build?: number };
           if (f.t === 'hello' && f.id) {
             node = nodes.get(f.id) ?? makeNode(f.id);
             node.label = f.label ?? node.label;
@@ -208,6 +213,12 @@ export function senseModule(server: Server): StationModule {
             node.online = true;
             node.connectedAt = Date.now();
             nodes.set(f.id, node);
+            // Register as a BotComponent on the station roster: same claiming/
+            // binding machinery as a /ws device; this socket stays media-only.
+            rosterEntry = gateway?.attachExternal({
+              id: f.id, kind: f.kind ?? 'rover-esp32-sense',
+              caps: ['camera', 'mic'], label: f.label, build: f.build,
+            });
             console.log(`[sense] node ${f.id} connected (${f.label ?? 'no label'})`);
           }
         } catch { /* ignore malformed hello */ }
@@ -215,6 +226,7 @@ export function senseModule(server: Server): StationModule {
       }
       if (!node || buf.length < 2) return;
       node.lastSeen = Date.now();
+      if (rosterEntry) rosterEntry.lastSeen = node.lastSeen;
       const type = buf[0];
       const body = buf.subarray(1);
       if (type === 0x01) {                       // JPEG frame
@@ -250,7 +262,11 @@ export function senseModule(server: Server): StationModule {
       }
     });
     ws.on('close', () => {
-      if (node) { node.online = false; console.log(`[sense] node ${node.id} disconnected`); }
+      if (node) {
+        node.online = false;
+        gateway?.detachExternal(node.id);
+        console.log(`[sense] node ${node.id} disconnected`);
+      }
     });
   });
 

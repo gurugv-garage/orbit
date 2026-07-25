@@ -258,7 +258,7 @@ async function main() {
   modules.push(otaModule(() => hub));   // OTA: version-compare against live roster
   modules.push(egoModule());            // per-bot ego document + introspection + trace
   modules.push(dataModule());           // local storage inventory (on-demand disk scan)
-  modules.push(senseModule(server));    // sense-node POC: binary camera/mic ingest at /sense
+  modules.push(senseModule(server, hub)); // rover-r1: binary camera/mic ingest at /sense; registers on the roster
   // station meta module needs the registry + hub; add it last.
   modules.push(stationModule(() => modules, () => hub));
 

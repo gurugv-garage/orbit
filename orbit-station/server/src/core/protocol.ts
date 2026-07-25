@@ -174,6 +174,8 @@ export interface ComponentAddr {
 const KIND_COMPONENT: Record<string, string> = {
   'dock-android-app': 'phone',
   'dock-body-fw': 'body',
+  'rover-esp32-sense': 'sense', // the rover camera+mic board (bot-rover-r1/)
+  'sense-node-poc': 'sense',    // legacy kind the current rover firmware sends
 };
 export function componentForKind(kind?: string): string | undefined {
   return kind ? KIND_COMPONENT[kind] : undefined;
