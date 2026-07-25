@@ -45,6 +45,7 @@ import {
 import { otaModule } from './modules/ota/index.js';
 import { egoModule, introspectDock } from './modules/ego/index.js';
 import { stationModule } from './modules/station.js';
+import { senseModule } from './modules/sense/index.js';
 
 // LLM provider keys live in the STATION's environment now (never in device
 // builds — docs/decision-traces/server-brain-impl.md §3.1). For dev convenience they load
@@ -257,6 +258,7 @@ async function main() {
   modules.push(otaModule(() => hub));   // OTA: version-compare against live roster
   modules.push(egoModule());            // per-dock ego document + introspection + trace
   modules.push(dataModule());           // local storage inventory (on-demand disk scan)
+  modules.push(senseModule(server));    // sense-node POC: binary camera/mic ingest at /sense
   // station meta module needs the registry + hub; add it last.
   modules.push(stationModule(() => modules, () => hub));
 

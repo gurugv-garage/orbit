@@ -183,6 +183,7 @@ export class UtteranceDetector {
   #utter: Int16Array[] = [];   // frames of the in-progress utterance
   #inSpeech = false;
   #silenceMs = 0;
+  #blipMs = 0;      // run-length of the current voiced blip inside a silence span
   #utterMs = 0;
   #onUtterance: (pcm: Int16Array, startedAt: Date, endedAt: Date) => void | Promise<void>;
   #startedAt: Date | null = null;
@@ -242,6 +243,23 @@ export class UtteranceDetector {
    *  interruption can endpoint DURING the reply (see SILENCE_RMS_SPEAKING). Unset
    *  ⇒ always the normal floor, i.e. exactly the pre-2026-07-23 behaviour. */
   isSpeaking?: () => boolean;
+  /** Per-instance silence floor override. The env floor (STT_SILENCE_RMS) is tuned
+   *  for the DOCK's mic; a source with a different noise profile (the sense node's
+   *  PDM mic behind a digital gain) sets its own here. Unset ⇒ the global floor —
+   *  exactly the prior behaviour. Ignored while isSpeaking() elevates the floor. */
+  silenceFloor?: number;
+  /** Endpoint BLIP tolerance (ms): a voiced transient no longer than this inside a
+   *  silence run does NOT reset the endpoint counter — it is merely not counted as
+   *  silence. Keyboard clicks / cup clinks are 1-2 frames; real resumed speech runs
+   *  longer and still resets. The endpoint's mirror of ONSET_GAP_TOLERANCE_MS (the
+   *  clap-reject). Unset/0 ⇒ strict contiguous silence — the prior behaviour. Built
+   *  for un-denoised sources (the sense node's raw PDM feed); the dock's Android
+   *  audio front-end suppresses these transients before we ever see them. */
+  endpointBlipMs?: number;
+  /** Per-instance endpoint silence override (ms). The 1300 default protects natural
+   *  mid-sentence pauses in conversation; a console-ish source can trade a little
+   *  split risk for faster commits. Unset ⇒ ENDPOINT_MS. */
+  endpointMs?: number;
   // GATE-DEATH hook (observability): an utterance the detector discarded before
   // anyone downstream could see it — today only the sub-MIN_UTTERANCE_MS drop
   // (the self-documented "tapped but no reply" cause). Opt-in, transport-free.
@@ -327,7 +345,7 @@ export class UtteranceDetector {
     const rms = Math.sqrt(sum / frame.length);
     // DUAL FLOOR: while the dock speaks, its own TTS residual would otherwise
     // score every frame voiced and block endpointing until the reply ends.
-    const floor = this.isSpeaking?.() ? SILENCE_RMS_SPEAKING : SILENCE_RMS;
+    const floor = this.isSpeaking?.() ? SILENCE_RMS_SPEAKING : (this.silenceFloor ?? SILENCE_RMS);
     const voiced = rms >= floor;
 
     // ENRICHER ring + trigger: every frame (voiced or not) lands in the ring;
@@ -372,7 +390,16 @@ export class UtteranceDetector {
     if (this.#inSpeech) {
       this.#utter.push(frame);
       this.#utterMs += FRAME_MS;
-      this.#silenceMs = voiced ? 0 : this.#silenceMs + FRAME_MS;
+      if (voiced) {
+        this.#blipMs += FRAME_MS;
+        // A short transient is TOLERATED (silence counter holds, doesn't grow);
+        // past the tolerance it's real speech again → full reset. Tolerance 0
+        // (the default) makes any voiced frame reset — the original behaviour.
+        if (this.#blipMs > (this.endpointBlipMs ?? 0)) this.#silenceMs = 0;
+      } else {
+        this.#blipMs = 0;
+        this.#silenceMs += FRAME_MS;
+      }
       // CONTIGUOUS-LOUD onset (clap reject + small-noise reject): only an UNBROKEN
       // run of audio above the HIGHER onset floor (ONSET_RMS, not the low
       // transcription SILENCE_RMS) arms the barge pause — so a faint sustained
@@ -395,7 +422,7 @@ export class UtteranceDetector {
           if (this.#onsetGapMs > ONSET_GAP_TOLERANCE_MS) this.#voicedMs = 0;
         }
       }
-      if (this.#silenceMs >= ENDPOINT_MS || this.#utterMs >= MAX_UTTERANCE_MS) { this.#endUtterance(); return; }
+      if (this.#silenceMs >= (this.endpointMs ?? ENDPOINT_MS) || this.#utterMs >= MAX_UTTERANCE_MS) { this.#endUtterance(); return; }
       this.#maybeInterim();
     } else if (voiced) {
       // speech onset — start an utterance, prepend the preroll.

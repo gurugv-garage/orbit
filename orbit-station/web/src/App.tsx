@@ -21,6 +21,7 @@ import { Capture } from './modules/Capture';
 import { Cost } from './modules/Cost';
 import { Data } from './modules/Data';
 import { Feedback } from './modules/Feedback';
+import { Sense } from './modules/Sense';
 
 interface ViewDef { id: string; label: string; ico: string; el: React.ReactNode; }
 
@@ -38,6 +39,7 @@ const VIEWS: ViewDef[] = [
   { id: 'config', label: 'Config', ico: '⚙', el: <Config /> },
   { id: 'bodylink', label: 'Body', ico: '🦾', el: <BodyLink /> },
   { id: 'perception', label: 'Perception', ico: '🧠', el: <Perception /> },
+  { id: 'sense', label: 'Sense', ico: '👁', el: <Sense /> },
   { id: 'ego', label: 'Ego', ico: '🪞', el: <Ego /> },
   { id: 'capture', label: 'Capture', ico: '⏺', el: <Capture /> },
   { id: 'memory', label: 'Memory', ico: '🗃', el: <Memory /> },

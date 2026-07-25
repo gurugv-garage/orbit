@@ -1,0 +1,38 @@
+# sense-node POC — XIAO ESP32-S3 Sense.
+
+# ── Console over native USB-CDC (same as dock_body_v0) ────────────────
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED=y
+CONFIG_ESP_CONSOLE_UART_DEFAULT=n
+CONFIG_ESP_CONSOLE_UART_NONE=n
+
+# ── PSRAM: the S3R8's embedded 8 MB octal PSRAM holds the camera frame
+# buffers (esp32-camera requires it for JPEG capture at VGA+).
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# ── Flash: the XIAO S3 has 8 MB; the 1.5 MB "large" single-app table is
+# plenty for this Wi-Fi-less POC.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# ── Wi-Fi tuning (mirrors dock_body_v0 — the AP-compat set that works here)
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y
+CONFIG_ESP_WIFI_GMAC_SUPPORT=y
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+CONFIG_ESP_WIFI_DEFAULT_PS_NONE=y
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=32
+CONFIG_ESP_WIFI_TX_BUFFER=dynamic
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=32
+
+# ── WS client: separate app-send lock from the client's watchdog lock (two
+# tasks send concurrently here — camera + mic; see dock_body_v0 notes).
+CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y
+
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT=y
+CONFIG_BOOTLOADER_LOG_LEVEL_INFO=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

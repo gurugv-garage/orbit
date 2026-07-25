@@ -49,6 +49,7 @@ export type Topic =
   | 'conductor'    // per-dock conductor: governs behaviours + tasks (REST surface only for now)
   | 'slack'        // inbound Slack (Socket Mode) events: message/mention/dm (ingest only for now)
   | 'feedback'     // session feedback capture: app-button flags → full debugging dump (MD)
+  | 'sense'        // sense-node POC: ESP32 camera/mic ingest status (binary WS at /sense)
   | 'data';        // local storage inventory: on-demand disk scan, REST surface only
 
 // ── peer → station ─────────────────────────────────────────────────────────

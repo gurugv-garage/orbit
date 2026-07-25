@@ -97,7 +97,16 @@ export class WebSocketGateway {
   constructor(server: HttpServer, bus: Bus, bindings?: DockBindings) {
     this.#bus = bus;
     this.#bindings = bindings;
-    this.#wss = new WebSocketServer({ server, path: '/ws' });
+    // noServer + own upgrade routing: a WSS attached with {server, path}
+    // 400-aborts upgrades for EVERY other path, which would kill sibling WS
+    // endpoints on this server (the sense module's binary /sense ingest).
+    // Each WS endpoint routes only its own path and leaves the rest alone.
+    this.#wss = new WebSocketServer({ noServer: true });
+    server.on('upgrade', (req, socket, head) => {
+      const pathname = (req.url ?? '').split('?')[0];
+      if (pathname !== '/ws') return;
+      this.#wss.handleUpgrade(req, socket, head, (ws) => this.#wss.emit('connection', ws, req));
+    });
     this.#wss.on('connection', (ws, req) => this.#onConnect(ws, req));
 
     // Liveness sweep: ws-level ping/pong so dead sockets surface fast on every
