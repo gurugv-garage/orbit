@@ -556,7 +556,7 @@ For reference / cross-checking:
 
 If you're an agent picking this up cold (or a human running an agent),
 copy the block below verbatim into the new session. It assumes the
-working directory is `node-dock/app/` (the Android
+working directory is `bot-desk-d1/app/` (the Android
 project), gives the full task, and tells you exactly how to verify each
 step against the live firmware and against the sim.
 
@@ -742,7 +742,7 @@ Things you CAN propose as follow-ups but defer:
   - Catalog schema versioning.
 
 Commit message style for this repo (see `git log --oneline`):
-  lowercase prefix (`node-dock/app:`, `bodylink/sim:`, etc.) + em-dash
+  lowercase prefix (`bot-desk-d1/app:`, `bodylink/sim:`, etc.) + em-dash
   + concise summary. Body has bullets and the Co-Authored-By trailer.
 
 When done, update HANDOVER.md (this file) to mark the T-items as done

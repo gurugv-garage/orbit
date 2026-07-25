@@ -1,4 +1,4 @@
-# Voice barge-in on node-dock — the solved approach
+# Voice barge-in on bot-desk-d1 — the solved approach
 
 **Status:** the hard problem is **SOLVED on-device** (no server). Proven, not yet
 productionized. This doc records the architecture so it can be built cleanly.

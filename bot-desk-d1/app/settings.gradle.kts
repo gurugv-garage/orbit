@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "node-dock"
+rootProject.name = "bot-desk-d1"
 include(":app")

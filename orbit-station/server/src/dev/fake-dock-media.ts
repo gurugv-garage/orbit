@@ -1,6 +1,6 @@
 /**
  * Fake-dock media producer + headless viewer — a SELF-TEST for the media SFU,
- * NOT part of the running system. Stands in for the node-dock app so the whole
+ * NOT part of the running system. Stands in for the bot-desk-d1 app so the whole
  * server-side path (WS signaling → werift SFU ingest → fan-out → viewer) can be
  * verified end-to-end without a phone or browser.
  *

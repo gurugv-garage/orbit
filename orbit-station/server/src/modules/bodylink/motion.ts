@@ -6,7 +6,7 @@
  * construction. Commands go to the firmware as directed `set_target` frames
  * on the `bodylink` topic over its station socket (the BodyLink contract —
  * per-part idempotency, clamping, hold-pose-on-disconnect — re-hosted from
- * the retired phone↔ESP32 link, see node-dock/bodylink/DESIGN.md banner).
+ * the retired phone↔ESP32 link, see bot-desk-d1/bodylink/DESIGN.md banner).
  *
  *   runSteps(dock, steps)      timed choreography — returns its status string
  *                              IMMEDIATELY (fire-and-forget)

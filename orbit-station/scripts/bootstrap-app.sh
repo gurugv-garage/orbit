@@ -16,7 +16,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-APP_DIR="$ROOT/node-dock/app"
+APP_DIR="$ROOT/bot-desk-d1/app"
 PKG="dev.orbit.dock"
 ADMIN="$PKG/.ota.DockDeviceAdminReceiver"
 

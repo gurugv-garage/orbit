@@ -3,7 +3,7 @@
  * deleted at cutover; THIS is now the single copy of the model-facing prompt
  * (the schemas half lives in schemas.ts).
  *
- * Tuned the hard way (see node-dock/app VALIDATION.md): terse + "call the
+ * Tuned the hard way (see bot-desk-d1/app VALIDATION.md): terse + "call the
  * tool to move" + "say everything in the SAME reply as your tool calls"
  * (small models otherwise speak tool syntax, or announce-then-stop after a
  * tool call). The brain appends live perception grounding per turn.

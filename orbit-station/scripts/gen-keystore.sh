@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generate the node-dock app's RELEASE signing keystore. docs/OTA.md §5.1.
+# Generate the bot-desk-d1 app's RELEASE signing keystore. docs/OTA.md §5.1.
 #
 # OTA needs a STABLE signing key: an update APK must be signed with the same key
 # as the installed app (Android enforces this), and silent device-owner installs
@@ -12,13 +12,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-APP_DIR="$ROOT/node-dock/app"
+APP_DIR="$ROOT/bot-desk-d1/app"
 # Default keystore location: alongside local.properties, OUTSIDE git (app/ has
 # its own .gitignore; we also keep it ignored — see check below).
 KEYSTORE="${KEYSTORE:-$APP_DIR/dock-release.jks}"
 ALIAS="${ALIAS:-dock}"
 
-echo "== node-dock release keystore =="
+echo "== bot-desk-d1 release keystore =="
 echo "keystore: $KEYSTORE"
 
 if [[ -f "$KEYSTORE" ]]; then
@@ -44,7 +44,7 @@ keytool -genkeypair -v \
   -keyalg RSA -keysize 2048 \
   -validity 10000 \
   -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
-  -dname "CN=orbit node-dock, OU=orbit, O=orbit, L=, ST=, C=US"
+  -dname "CN=orbit bot-desk-d1, OU=orbit, O=orbit, L=, ST=, C=US"
 
 # Make sure the keystore is gitignored (defence-in-depth; never commit a key).
 GI="$APP_DIR/.gitignore"

@@ -1,6 +1,6 @@
 /**
  * Degree ↔ pulse_width_us conversion for the body — the SAME mapping the dock
- * app uses (node-dock/app/.../llm/DockToolSchemas.kt). Keep in sync.
+ * app uses (bot-desk-d1/app/.../llm/DockToolSchemas.kt). Keep in sync.
  *
  * The scale is FIXED and universal: -90° = 500µs, 0° = 1500µs, +90° = 2500µs
  * (1° ≈ 11.11µs). A degree is the same physical angle for every part.

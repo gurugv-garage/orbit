@@ -1,8 +1,10 @@
 # orbit — personal robotics platform
 
-Multi-device personal robotics: a mobile floor robot (**node-rover**), one or
-more stationary desk companions (**node-dock**), and a central service that
-bridges them (**orbit-station**, formerly `plat`). The orbit root is the repo
+Multi-device personal robotics on the **one-Brain model**
+([docs/inprogress/terminology.md](docs/inprogress/terminology.md)): one central
+Brain (**orbit-station**) with a distributed body of components — desk
+companions (**bot-desk-d1**) and sensory rovers (**bot-rover-r1**). Folders are
+named `bot-<kind>-<model>`; model is name-only. The orbit root is the repo
 root; all paths in these docs are relative to it.
 
 ## Layout
@@ -10,11 +12,11 @@ root; all paths in these docs are relative to it.
 | Folder | What | State |
 |---|---|---|
 | `docs/` | PLAN.md (architecture + decision log), TODO.md (progress) — **read these first**; `decision-traces/` (why a thing was built, as it happened), `modules/` (frozen as-built docs for a self-contained feature/module, e.g. [runtime-dock-binding](docs/modules/runtime-dock-binding.md)) | living |
-| `node-dock/` | Stationary desk companion: an Android phone (face UI + camera/mic perception + TTS) and an ESP32 servo body. **The LLM brain and body control live in orbit-station** (server brain — [docs/decision-traces/server-brain-impl.md](docs/decision-traces/server-brain-impl.md)); the phone and ESP32 are both station WS clients and never talk to each other | **active** |
-| `node-rover/` | Mobile floor robot, linorobot2-based, ROS2. Sim works through nav; hardware/manipulation next | sim done |
+| `bot-desk-d1/` | Stationary desk companion: an Android phone (face UI + camera/mic perception + TTS) and an ESP32 servo body. **The LLM brain and body control live in orbit-station** (server brain — [docs/decision-traces/server-brain-impl.md](docs/decision-traces/server-brain-impl.md)); the phone and ESP32 are both station WS clients and never talk to each other | **active** |
+| `bot-rover-r1/` | Sensory rover, model r1 (no wheels yet): XIAO ESP32-S3 Sense camera+mic node streaming to the station ([bot-rover-r1/README.md](bot-rover-r1/README.md)). (The old ROS2 `node-rover/` is retired — git history only) | POC |
 | `orbit-station/` | Central **brain + control plane**: Node/TS, one WebSocket for all firmware/apps, browser UI. Modules: **brain** (per-dock pi agent sessions — the dock's LLM loop), docks (registry + capability routing), observability (Session/Turn/Step traces), config push, bodylink (motion executor + console), bench viewer, ota (self-update for body + app — [docs/ota.md](docs/ota.md)). (Renamed from `plat`; the WebRTC/STT/TTS **media brain** from PLAN.md §5 is a separate later sidecar, not this.) | **active** |
 
-## node-dock (the part under active development)
+## bot-desk-d1 (the part under active development)
 
 A phone runs a sideloaded Android/Kotlin/Compose app that is the dock's FACE:
 camera/mic perception, STT, TTS, and the face UI. The agentic loop (LLM with
@@ -34,10 +36,10 @@ below), **`bodylink/`** (the original phone↔ESP32 WebSocket protocol —
 station↔ESP32 `bodylink` topic), **`hardware/`** (physical build —
 `3dprinting/`).
 
-### Build & run (node-dock/app — Gradle root is `node-dock/app/`)
+### Build & run (bot-desk-d1/app — Gradle root is `bot-desk-d1/app/`)
 
 ```bash
-cd node-dock/app
+cd bot-desk-d1/app
 cp local.properties.template local.properties   # then fill in SDK path + STATION_URL/DOCK_NAME
 ./gradlew :app:installDebug                       # build + sideload to a connected phone
 ./gradlew test                                    # unit tests (pure-JVM, no device)
@@ -54,7 +56,7 @@ benchmark record; a TS re-run harness against `modules/brain/` is future
 work). Debug builds register `DebugTestReceiver` — drive turns over adb:
 `adb shell am broadcast -a dev.orbit.dock.debug.SAY -e text '…'`.
 
-### Firmware (node-dock/body-firmware/dock_body_v0)
+### Firmware (bot-desk-d1/body-firmware/dock_body_v0)
 
 ESP32 (Seeed XIAO) servo controller, native **ESP-IDF** via **PlatformIO**.
 Build/flash with `pio run` / `pio run -t upload`. Dual-slot OTA partitions +
@@ -131,8 +133,6 @@ the media tap; the SFU + Live Wall are the first piece of it.
 - Benchmark snapshots (`bench/results/<name>.json`) ARE committed as durable
   history; the transient `latest.json` mirror + `*.log` are not. (The bench
   harness code was deleted in the server-brain cutover; results + cases stay.)
-- node-rover's `ext/` (linorobot2 etc.) are vendored third-party clones,
-  gitignored — re-clone rather than track.
 - **Docs TOCs are auto-generated** — long docs (over ~150 lines) carry a
   `<!-- TOC -->…<!-- /TOC -->` block built by `node docs/bin/gen-toc.mjs` (zero-dep).
   Don't hand-edit the block; after changing headings, re-run the script (or

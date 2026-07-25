@@ -111,7 +111,7 @@ android {
             } else {
                 // No keystore configured → debug-signed so the build still works.
                 // Not installable as an OTA update; run gen-keystore.sh first.
-                logger.warn("node-dock: release signing not configured (RELEASE_STORE_FILE in local.properties) — using debug key. OTA updates require a real keystore; see docs/OTA.md §5.1.")
+                logger.warn("bot-desk-d1: release signing not configured (RELEASE_STORE_FILE in local.properties) — using debug key. OTA updates require a real keystore; see docs/OTA.md §5.1.")
                 signingConfigs.getByName("debug")
             }
         }

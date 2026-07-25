@@ -4,7 +4,7 @@
  *
  * Source of truth: docs/brain.md (at the repo root)
  *   Session ⊃ Turns ⊃ Steps ⊃ (one LLM call each)
- *   AgentEvent: node-dock/app/agent-core/.../agent/Types.kt
+ *   AgentEvent: bot-desk-d1/app/agent-core/.../agent/Types.kt
  *
  * A host emits a flat stream of AgentEventDto frames within a turn; the station
  * reconstructs the nested Session/Turn/Step tree from them.

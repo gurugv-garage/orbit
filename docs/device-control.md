@@ -147,7 +147,7 @@ Shizuku needs a start each boot (unless rooted). Reuse the skills' existing
   (tools.ts:404-416), config-gated by `brainDeviceControl`. Uses existing
   `deps.rpc` / `deps.dock` / `deps.getTurnContext` (no new deps), `cap:'device-control'`.
 
-**Phone** (`node-dock/app`):
+**Phone** (`bot-desk-d1/app`):
 - Gradle: `shizuku-api` + `shizuku-provider` (`libs.versions.toml` + `build.gradle.kts`).
 - `AndroidManifest.xml`: the `rikka.shizuku.ShizukuProvider` `<provider>`.
 - **new** `…/dock/device/ShizukuShell.kt`: `isReady()`, allowlist gate, `run()`
@@ -168,7 +168,7 @@ Shizuku needs a start each boot (unless rooted). Reuse the skills' existing
 5. Full loop: enable `brainDeviceControl`; drive a turn ("take a screenshot of
    yourself"); confirm in the obs trace tool-call → tool-result → narration, and
    the artifact on the phone.
-6. Builds: `cd orbit-station && npm run build`; `cd node-dock/app &&
+6. Builds: `cd orbit-station && npm run build`; `cd bot-desk-d1/app &&
    ./gradlew :app:installDebug && ./gradlew test`.
 
 ## 7. Decision log

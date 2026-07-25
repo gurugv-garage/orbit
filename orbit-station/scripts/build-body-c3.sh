@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OTA build hook — node-dock body, ESP32-C3 variant. docs/OTA.md §2.3.
+# OTA build hook — bot-desk-d1 body, ESP32-C3 variant. docs/OTA.md §2.3.
 #
 # Same firmware source as build-body.sh, built for the C3 (RISC-V) env instead
 # of the S3 (Xtensa) env. The two binaries are NOT interchangeable, so they are
@@ -9,7 +9,7 @@ set -euo pipefail
 
 # orbit-station/scripts/ -> repo root
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FW_DIR="$ROOT/node-dock/body-firmware/dock_body_v0"
+FW_DIR="$ROOT/bot-desk-d1/body-firmware/dock_body_v0"
 OUT_DIR="$ROOT/orbit-station/var/ota/body-c3"
 VERSION_H="$FW_DIR/include/version.h"
 PIO_ENV="esp32c3_mini"

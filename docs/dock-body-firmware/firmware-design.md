@@ -1,6 +1,6 @@
 # dock body — firmware design (as-built)
 
-The firmware that runs on the dock body's ESP32 (`node-dock/body-firmware/dock_body_v0`).
+The firmware that runs on the dock body's ESP32 (`bot-desk-d1/body-firmware/dock_body_v0`).
 Native **ESP-IDF** (v5.5.x) via **PlatformIO**, C. This doc is the **software
 architecture**; the physical build (boards, power, wiring) is
 [hardware-design.md](hardware-design.md).
@@ -214,9 +214,9 @@ here if a runtime-tunable knob is needed.⟩
 ## 9. Related
 
 - [hardware-design.md](hardware-design.md) — boards, power, wiring, antenna.
-- `node-dock/body-firmware/dock_body_v0/progress.md` — chronological bring-up
+- `bot-desk-d1/body-firmware/dock_body_v0/progress.md` — chronological bring-up
   journal (milestones + the deep C3 debugging stories).
-- `node-dock/bodylink/DESIGN.md` — the original BodyLink protocol message shapes.
+- `bot-desk-d1/bodylink/DESIGN.md` — the original BodyLink protocol message shapes.
 - `docs/ota.md` — the OTA system (build hooks, artifacts, rollback) end-to-end.
 - `docs/modules/runtime-dock-binding.md` — the dock-binding protocol in full.
 - `docs/decision-traces/server-brain-impl.md` §5 — the station↔body link design.

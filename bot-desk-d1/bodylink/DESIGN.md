@@ -16,7 +16,7 @@ its capabilities (parts + parameter ranges + home pose) at handshake; the
 Brain sends `set_target` commands and the Body executes them. One command,
 per-part idempotent — usable for both immediate intent and periodic heartbeat.
 
-**Where it's used.** [orbit's node-dock](../) — the dock is the reference
+**Where it's used.** [orbit's bot-desk-d1](../) — the dock is the reference
 implementation. The protocol is deliberately small so a future second body
 (a different MCU, a different mechanical layout) can speak it without
 rewriting the Brain side.

@@ -62,7 +62,7 @@ export function Sense() {
       {nodes.length === 0 && (
         <div style={{ opacity: 0.5, fontSize: 13, lineHeight: 1.6 }}>
           No sense node has connected yet.<br />
-          Flash <code>node-sense/poc</code> and power the board — it joins Wi-Fi and
+          Flash <code>bot-rover-r1/poc</code> and power the board — it joins Wi-Fi and
           streams here on its own.
         </div>
       )}

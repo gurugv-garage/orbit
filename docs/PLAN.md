@@ -23,7 +23,7 @@
   - [Software stack](#software-stack)
   - [Standalone behavior](#standalone-behavior)
   - [Key limitations](#key-limitations)
-- [4. node-dock](#4-node-dock)
+- [4. bot-desk-d1](#4-bot-desk-d1)
   - [Per-dock BOM](#per-dock-bom)
   - [Why phones (not a Pi + USB mic / camera)](#why-phones-not-a-pi--usb-mic--camera)
   - [What runs on the phone](#what-runs-on-the-phone)
@@ -82,7 +82,7 @@
                   └─────┬───────────────────────┬────┘
             WebRTC      │                       │      ROS2 bridge
                   ┌────▼──────────────┐    ┌────▼──────────────┐
-                  │ node-dock         │    │ node-rover         │
+                  │ bot-desk-d1         │    │ node-rover         │
                   │ (desk companion:  │    │ (linorobot2 floor  │
                   │  phone + optional │    │  robot)            │
                   │  servo body)      │    │                    │
@@ -94,12 +94,12 @@ Naming:
 - **orbit** — the platform / project umbrella.
 - **plat** — central platform service. Agent (LLM, orchestration), WebRTC SFU, world model. Runs on laptop / home server / cloud.
 - **node-rover** — mobile floor robot. linorobot2-based. ROS2 internally.
-- **node-dock** — stationary desk companion. Phone-based (mic + cam + speaker + screen + sensors all on-device). Optional servo body driven by an MCU for head/eye motion.
+- **bot-desk-d1** — stationary desk companion. Phone-based (mic + cam + speaker + screen + sensors all on-device). Optional servo body driven by an MCU for head/eye motion.
 
 Independence:
 
 - **node-rover** standalone: teleop / wander / Nav2 from RViz without plat or any dock.
-- **node-dock** standalone: with plat alone (no rover) = always-on voice + visual assistant with active behavior. Multiple docks = multi-room assistant with presence routing.
+- **bot-desk-d1** standalone: with plat alone (no rover) = always-on voice + visual assistant with active behavior. Multiple docks = multi-room assistant with presence routing.
 - **plat** standalone: useless but harmless.
 
 Nodes **never talk directly**. plat is the only bridge.
@@ -112,7 +112,7 @@ Multiple docks may interconnect, but always through plat — same hub-and-spoke 
 
 End-user-visible behaviors and which pieces they need.
 
-| Behavior | node-dock | node-rover | plat |
+| Behavior | bot-desk-d1 | node-rover | plat |
 |---|---|---|---|
 | Always-on listen + speak | ✓ | | ✓ |
 | Free-form conversation | ✓ | | ✓ |
@@ -173,7 +173,7 @@ Drivable via teleop, runs `wander` node, executes Nav2 goals from RViz — witho
 
 ---
 
-## 4. node-dock
+## 4. bot-desk-d1
 
 A stationary desk companion. Phone-based: a Pixel-class Android phone provides mic + camera + speaker + screen + ambient/proximity/accelerometer sensors. Optionally encased in a body with servos driven by an MCU for head pan/tilt and idle gestures.
 
@@ -225,7 +225,7 @@ Custom **native Kotlin app**. Browser/PWA kiosk path was investigated and dismis
 The phone snaps into a 3D-printed shell with hinges. An **ESP32-S3** drives
 small servos for head nod + arm abduction + body yaw. Phone connects to
 the ESP32 over **Wi-Fi WebSocket** (ESP32 = server, phone = client; see
-[../node-dock/bodylink/DESIGN.md](../node-dock/bodylink/DESIGN.md)). Phone
+[../bot-desk-d1/bodylink/DESIGN.md](../bot-desk-d1/bodylink/DESIGN.md)). Phone
 owns the high-level behavior and sends `set_state(part, state)` commands
 referencing the body's self-declared state catalog; ESP32 streams reported
 state back at 10 Hz.
@@ -233,7 +233,7 @@ state back at 10 Hz.
 Final hardware joint count: **4 DOF** — DS3218 (foot yaw, ±90°), MG90D
 (neck pitch), 2× SG90 (lateral shoulder abduction, T-pose direction). BOM
 + assembly + 3D-print SCAD/STL at
-[../node-dock/hardware/](../node-dock/hardware/).
+[../bot-desk-d1/hardware/](../bot-desk-d1/hardware/).
 
 Power: USB-C PD into the body splits to phone charge + 5V servo rail. Servo
 rail isolated with a cap to absorb stall spikes; the DS3218 + SG90s peak
@@ -244,7 +244,7 @@ wraps the WebSocket protocol and exposes `profile`/`intent`/`events`/`connected`
 StateFlows. The agent drives the body through its `move_body(part,state)` /
 `gesture` / `move_sequence` LLM tools, which resolve to `set_target` commands on
 the wire. A Python MuJoCo sim at
-[../node-dock/bodylink/sim/](../node-dock/bodylink/sim/) implements the
+[../bot-desk-d1/bodylink/sim/](../bot-desk-d1/bodylink/sim/) implements the
 same protocol so the phone-side stack can be developed and verified
 without hardware. Gaze tracking uses MediaPipe FaceMesh on-device.
 
@@ -388,8 +388,8 @@ Lives on the laptop (or cloud / dedicated home server later). One process tree:
 
 | From | To | Substrate | Examples |
 |---|---|---|---|
-| node-dock | plat | WebRTC | continuous audio + video tracks |
-| plat | node-dock | WebRTC | TTS audio track, intent commands via data channel |
+| bot-desk-d1 | plat | WebRTC | continuous audio + video tracks |
+| plat | bot-desk-d1 | WebRTC | TTS audio track, intent commands via data channel |
 | node-rover | plat | ROS2 (bridge or native node on plat host) | position, camera, status |
 | plat | node-rover | ROS2 | high-level intents (navigate-to-room, find-person, grab-object) |
 | dock ↔ dock | — | — | **No direct link.** plat bridges. |
@@ -424,7 +424,7 @@ Drop-in swaps that don't break the architecture.
 
 ## 8. Open questions
 
-**node-dock**
+**bot-desk-d1**
 - Which phones available — Pixel-class with GrapheneOS strongly preferred
 - Charge-limiting approach: AccA + root, Chargie hardware, or physical battery removal + USB direct
 - Custom Kotlin app — fork HA Companion or write from scratch
@@ -461,7 +461,7 @@ Compact: decision, reason, what would flip it.
 Deployment shape made primitive in the protocol: one station per house; N docks; **each dock is a composition of components** (this dock = phone + ESP32; another dock = a different shape; the rover = a dock whose components declare `drive`/`nav`). Hello v2 separates four identities that were conflated: `dock` (tenant — sessions/history/obs bind here), `component` (slot within the dock — addressing/presence bind here), `kind`+`build` (the software in the slot — OTA binds here), `id` (the hardware — diagnostics bind here). Same software on two hardwares = same kind, different id; claiming an occupied `(dock, component)` is the **hardware-swap path** (newest wins, session continues), not an error. Components declare **capability tags** (`voice`, `face`, `camera`, `servo`, …) and station modules route by capability via the dock directory (`resolveCap`), so a differently-shaped dock needs zero station changes. The directory holds a per-dock **manifest** (expected components — what makes *absence* meaningful) and fans directed `presence` frames to each dock's own members on the heartbeat cadence, so every component knows its siblings are there or not. **Cross-dock is designed in, used rarely:** devices are tenant-locked (can only act on their own dock); dock-commanding-dock (desk dock → rover) is a station-module in-process call + directed frames — possible because all brains already live in the station — gated by per-dock **grants** (tool exposure is policy, default none); dock-to-dock A/V generalizes the SFU viewer side to any sink-cap component (streams stay station-fanned so the taps see everything; P2P is a deferred optimization). Details: [docs/decision-traces/server-brain-impl.md](decision-traces/server-brain-impl.md) §2/§3. **Would flip if** device count or media fan-through outgrew one Node process — then the directory/grants model survives and only the fan-out moves.
 
 ### One WebSocket server: station drives the body, firmware goes client-only (2026-06-12)
-The ESP32's BodyLink WS server is removed; its existing station WS connection becomes the only socket it holds, carrying `set_target` in and `applied`/`event`/state out (the BodyLink contract semantics — per-part idempotency, clamps, profile, hold-pose-on-disconnect — survive unchanged on the new transport). The phone never talks to the firmware again; it gets a ~1 Hz body-status digest for display only. **Reasons:** (1) the original ESP32-as-server choice was never documented, and reconstructing it shows it was about *availability and addressability* ("dial the stable party" — Android punishes inbound listeners; the address belongs on the side with a UI), **not** about authority — and the station is now the stablest, most addressable party in the system; (2) with the brain at the station ([docs/decision-traces/server-brain-design.md](decision-traces/server-brain-design.md)), station→body is one radio leg and zero RPCs vs brain→phone→body's two legs plus an RPC; (3) it deletes the dual-master conflict (phone vs console — now one executor in one process), the docks module's `bodyAddr` brokering, the phone's whole `body/` package, and the documented `faceGestures` keep-in-sync duplication (the config-registry copy becomes the only copy, executed where it's stored); (4) audit showed the phone→body link had **no latency-sensitive users**: gaze tracking drives on-screen eyes only, idle gestures are firmware-local — its only callers were LLM tools that now originate at the station anyway. Big-bang cutover with the server-brain work (controlled project, no rollout constraints). Implementation: [docs/decision-traces/server-brain-impl.md](decision-traces/server-brain-impl.md). **Would flip if** a genuinely tight phone-perception→motion loop appears that station-side perception (SFU fusion) can't serve — that would justify re-adding a direct link, not re-adding the server. **Recovered context (same day):** one original motivation *was* authority-shaped after all — a parked idea of shipping BodyLink as a standalone SDK ("flash the ESP32, point any client at it, control servos over Wi-Fi out of the box"), where body-as-server with pluggable clients is the right shape. Parked, not dead; noted in [bodylink/DESIGN.md](../node-dock/bodylink/DESIGN.md). If that SDK is ever pursued, the standalone server mode returns as a *product* of the protocol — orbit's own deployment stays station-mastered regardless.
+The ESP32's BodyLink WS server is removed; its existing station WS connection becomes the only socket it holds, carrying `set_target` in and `applied`/`event`/state out (the BodyLink contract semantics — per-part idempotency, clamps, profile, hold-pose-on-disconnect — survive unchanged on the new transport). The phone never talks to the firmware again; it gets a ~1 Hz body-status digest for display only. **Reasons:** (1) the original ESP32-as-server choice was never documented, and reconstructing it shows it was about *availability and addressability* ("dial the stable party" — Android punishes inbound listeners; the address belongs on the side with a UI), **not** about authority — and the station is now the stablest, most addressable party in the system; (2) with the brain at the station ([docs/decision-traces/server-brain-design.md](decision-traces/server-brain-design.md)), station→body is one radio leg and zero RPCs vs brain→phone→body's two legs plus an RPC; (3) it deletes the dual-master conflict (phone vs console — now one executor in one process), the docks module's `bodyAddr` brokering, the phone's whole `body/` package, and the documented `faceGestures` keep-in-sync duplication (the config-registry copy becomes the only copy, executed where it's stored); (4) audit showed the phone→body link had **no latency-sensitive users**: gaze tracking drives on-screen eyes only, idle gestures are firmware-local — its only callers were LLM tools that now originate at the station anyway. Big-bang cutover with the server-brain work (controlled project, no rollout constraints). Implementation: [docs/decision-traces/server-brain-impl.md](decision-traces/server-brain-impl.md). **Would flip if** a genuinely tight phone-perception→motion loop appears that station-side perception (SFU fusion) can't serve — that would justify re-adding a direct link, not re-adding the server. **Recovered context (same day):** one original motivation *was* authority-shaped after all — a parked idea of shipping BodyLink as a standalone SDK ("flash the ESP32, point any client at it, control servos over Wi-Fi out of the box"), where body-as-server with pluggable clients is the right shape. Parked, not dead; noted in [bodylink/DESIGN.md](../bot-desk-d1/bodylink/DESIGN.md). If that SDK is ever pursued, the standalone server mode returns as a *product* of the protocol — orbit's own deployment stays station-mastered regardless.
 
 ### Server-side brain experiment (2026-06-11)
 Explore moving the dock's LLM orchestration from the phone to orbit-station as a **parallel path behind a `brainMode: local | station` config flag** — phone becomes perception (transcripts, telemetry, camera) + actuation (face, TTS, servos via remote tool-calls), station runs the loop by embedding the original TS pi (`@earendil-works/pi-agent-core` + `pi-ai`, the upstream of our vendored Kotlin port). Per the §10 frame, **capability is the driver, not latency**: brain iteration becomes a server reload instead of an APK sideload, real providers + keys move out of the APK, sessions survive app restarts (with compaction instead of blunt trimming), and the prompt can fuse station-side perception. Measured obs data (320 turns) says the added hops cost ~25–100ms on a ~2455ms p50 turn — noise against LLM TTFT (p50 1334ms), partially offset by `recollect_face` going in-process and the LLM call moving off phone Wi-Fi. **STT/TTS stay on the phone for phase 1** (transcripts up, sentence text down, streaming-first on every hop); a server media brain remains a separate later decision, de-risked via STT shadow mode on the existing SFU tap. Station dependency is accepted as architecture (it was coming anyway); when the station is unreachable in station mode, fail loudly and flip the flag. Full design + risks: [docs/decision-traces/server-brain-design.md](decision-traces/server-brain-design.md). **Would flip if** real-phone measurements show Wi-Fi jitter making turns or interruption feel worse than local mode, or if the Kotlin/TS dual-surface maintenance cost outweighs the iteration win.
@@ -472,7 +472,7 @@ Explore moving the dock's LLM orchestration from the phone to orbit-station as a
 `plat` was specced as one heavy process doing both the **media brain** (WebRTC SFU + Silero VAD + faster-whisper STT + MediaPipe + Piper TTS + ROS2 bridge) and, implicitly, all the cross-device glue. Building started on the glue and it became clear those are two different animals: the media pipeline is real-time, Python/Go, GPU-adjacent; the glue is a control plane — observability, config, a body console, a supervisor — best as a small Node/TS service with a browser UI. **Split them.** Renamed `plat/` → `orbit-station/` and built the control plane: one WebSocket every firmware/app connects to, an in-process event bus, and modules (observability of agent-core traces, config push-on-change, bodylink console, `mind` stub, bench viewer). Node + TypeScript; backend (`server/`, raw `ws`) + React/Vite UI (`web/`). The media brain is **deferred to a separate sidecar** (still specced in §5). **Transport:** raw WebSocket everywhere (not socket.io) — the ESP32 can't easily speak socket.io, and one trivial framing for all peers beats a JS-centric one + a bridge. **No fakes in the architecture** — the dock app (emulator or physical device, holding a WS) and the ESP32 (WS client; USB is only for PlatformIO flash/monitor) are the real producers; a manual `npm run smoke` poke exists only for eyeballing the UI. **Would flip if** the media work turns out small enough to co-host, or if everything moved to one language.
 
 ### orbit terminology (2026-05-18)
-Renamed everything for clarity. **orbit** = platform. **node-rover** = mobile robot (was `botz`). **node-dock** = stationary desk companion (was "I/O node" / "deskz"). **plat** = central agent + platform service. Repo layout: `{plat,node-rover,node-dock,docs}/` at the root. The earlier "I/O nodes one per room" framing was folded into node-dock — a dock can sit on a desk, kitchen counter, or bedside table; "one per room" is just N>1 docks. The "dumb edge device" framing was relaxed — a dock can have local active behavior (gaze, idle gestures) that doesn't require a plat round-trip, while plat still owns intent.
+Renamed everything for clarity. **orbit** = platform. **node-rover** = mobile robot (was `botz`). **bot-desk-d1** = stationary desk companion (was "I/O node" / "deskz"). **plat** = central agent + platform service. Repo layout: `{plat,node-rover,bot-desk-d1,docs}/` at the root. The earlier "I/O nodes one per room" framing was folded into bot-desk-d1 — a dock can sit on a desk, kitchen counter, or bedside table; "one per room" is just N>1 docks. The "dumb edge device" framing was relaxed — a dock can have local active behavior (gaze, idle gestures) that doesn't require a plat round-trip, while plat still owns intent.
 
 ### Multi-node architecture (dock + rover + plat)
 The original "one bot does everything" framing coupled the conversational stack to a mobile platform — bad for AEC during motion, far-field while moving, and the "no mic where the bot isn't" problem. Decoupled into N nodes + plat. **Would flip if** the project scope shrank to "just the rover" or "just the dock."
@@ -568,7 +568,7 @@ checklist so the choice isn't accidental:
 5. **Change management** — if we ship it here and later need to move it, what's the cost. Soft tie-breaker toward the more portable option; never blocks on its own.
 6. **Best UX** — does an option noticeably improve feel (e.g. on-device wake-word feels instant and works offline).
 
-**In practice:** node-dock can run a local agent for some tasks AND stream to
+**In practice:** bot-desk-d1 can run a local agent for some tasks AND stream to
 plat for others — no "everything goes here" rule. plat stays small until a
 feature *needs* it (cross-device state, shared world model, GPU-bound
 inference). WebRTC, ROS2 bridge, websockets, gRPC are tools picked per-feature,

@@ -112,7 +112,7 @@ health routine, thresholds, and the results log — see
 - `cd orbit-station && npm run smoke` — fake dock + body peers against a live
   station (no hardware).
 - `npm test --workspace server` — unit suite (conversation-state, stop-intent,
-  busy-queue, addressed, obs, cost…). `cd node-dock/app && ./gradlew test`.
+  busy-queue, addressed, obs, cost…). `cd bot-desk-d1/app && ./gradlew test`.
 - After any scenario: read it back on `/#timeline` or pull
   `GET /api/observability/incident?dock&from&to&format=md` and hand the
   markdown to an LLM.

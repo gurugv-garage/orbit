@@ -13,7 +13,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FW_DIR="$ROOT/node-dock/body-firmware/dock_body_v0"
+FW_DIR="$ROOT/bot-desk-d1/body-firmware/dock_body_v0"
 SECRETS="$FW_DIR/include/secrets.h"
 EXAMPLE="$FW_DIR/include/secrets.h.example"
 PIO="${PIO:-$HOME/.platformio/penv/bin/pio}"

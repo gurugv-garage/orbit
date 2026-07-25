@@ -137,7 +137,7 @@ but it has **no camera/mic**, so vision/identity/gate can't fire from it. For th
 pipeline, connect a phone:
 
 ```bash
-cd /Users/guru/garage/orbit/node-dock/app
+cd /Users/guru/garage/orbit/bot-desk-d1/app
 ./gradlew :app:installDebug                 # sideload (STATION_URL in local.properties)
 # USB tether so the phone reaches the station:
 adb reverse tcp:8099 tcp:8099

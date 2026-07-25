@@ -1,6 +1,6 @@
 /**
  * Case loading + objective scoring. The `expect` assertions are a 1:1 port of
- * the Kotlin bench's checks (node-dock/app/bench), now run against the SAME
+ * the Kotlin bench's checks (bot-desk-d1/app/bench), now run against the SAME
  * brain code the live dock uses (modules/brain schemas + prompt + tools).
  */
 
@@ -133,7 +133,7 @@ export function score(expect: Expect, obs: TurnObservation): string[] {
 /** base64 of a case image (cases/images first, then the legacy bench/images). */
 export function caseImageBase64(image: string | null | undefined): string | undefined {
   if (!image) return undefined;
-  for (const dir of [IMAGES_DIR, join(DIR, '..', '..', '..', '..', '..', 'node-dock', 'app', 'bench', 'images')]) {
+  for (const dir of [IMAGES_DIR, join(DIR, '..', '..', '..', '..', '..', 'bot-desk-d1', 'app', 'bench', 'images')]) {
     const p = join(dir, image);
     if (existsSync(p)) return readFileSync(p).toString('base64');
   }

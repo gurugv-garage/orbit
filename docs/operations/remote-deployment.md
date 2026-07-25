@@ -309,7 +309,7 @@ The clean end-state is almost certainly **low-res cheap stream for detection + a
 high-quality on-demand frame for the brain's vision**, gated on change. The current
 flat-2.5 Mbps setting is a deliberate LAN-only choice to be reverted here.
 
-Cite: `node-dock/app/.../perception/MediaStreamer.kt` (VP8 encoding params),
+Cite: `bot-desk-d1/app/.../perception/MediaStreamer.kt` (VP8 encoding params),
 `orbit-station/server/src/modules/perception/face/frame-grabber.ts` (`-q:v`),
 `.../perception/FaceTracker.kt` `encodeJpegBase64` (the on-demand JPEG path).
 5. **Env-var rewiring** (all already supported):

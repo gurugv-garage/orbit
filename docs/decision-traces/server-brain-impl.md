@@ -658,7 +658,7 @@ keeps the existing outbox semantics.
   only socket. *Removal note:* keep the command-handling core
   (`set_target`/`profile`/`applied`/clamps) transport-agnostic when cutting
   the listener out — a standalone-server mode is a parked SDK idea
-  ([bodylink/DESIGN.md](../../node-dock/bodylink/DESIGN.md) banner) and may
+  ([bodylink/DESIGN.md](../../bot-desk-d1/bodylink/DESIGN.md) banner) and may
   return as a product of the protocol; delete the socket, not the shape.
 - **Port the BodyLink contract to the station connection** (most exists via
   the console path; verify parity): per-part idempotent `set_target`,
@@ -932,7 +932,7 @@ targets `resolveCap(dock,'servo')`), `modules/docks/index.ts` (directory per
 subscribe, not just browsers), `modules/perception/index.ts` (export
 enroll/recognize), `package.json` (pi deps, `smoke:brain`), README.
 
-**node-dock/app** — new: `agent/RemoteBrain.kt`, `agent/ToolStatus.kt`.
+**bot-desk-d1/app** — new: `agent/RemoteBrain.kt`, `agent/ToolStatus.kt`.
 Edits: `station/StationLink.kt` (`publishCritical`, `agent`+`bodylink`
 subscribe + callbacks; **hello v2**: `component:"phone"`,
 `kind:"dock-android-app"`, `caps:["voice","face","camera"]`; consume
@@ -941,7 +941,7 @@ panel reads digests. Deletes: per §4 table (incl. the whole `body/` package).
 `local.properties.template`: `STATION_URL` + `DOCK_NAME` only (component
 defaults to `phone`).
 
-**node-dock/body-firmware/dock_body_v0** — remove the WS server + `bodyAddr`
+**bot-desk-d1/body-firmware/dock_body_v0** — remove the WS server + `bodyAddr`
 hello field; **hello v2** (`component:"body"`, `kind:"dock-body-fw"`,
 `caps:["servo"]`); consume `presence` (a "phone present" bool, available to
 future behaviors); `set_target`/`applied`/`profile` parity on the station
@@ -950,7 +950,7 @@ station REST.
 
 **docs** — this file; [PLAN.md](../PLAN.md) §9 entries (server brain amendment +
 "one server" body decision); [SERVER-BRAIN.md](server-brain-design.md) banner;
-[bodylink/DESIGN.md](../../node-dock/bodylink/DESIGN.md) banner (topology
+[bodylink/DESIGN.md](../../bot-desk-d1/bodylink/DESIGN.md) banner (topology
 retired, contract semantics live on over the station socket); CLAUDE.md
-node-dock section at cutover.
+bot-desk-d1 section at cutover.
 

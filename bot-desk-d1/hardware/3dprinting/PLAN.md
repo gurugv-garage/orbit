@@ -1,4 +1,4 @@
-# 3D-printing plan — node-dock shell
+# 3D-printing plan — bot-desk-d1 shell
 
 Source XML: [../../bodylink/sim/bodies/dock_humanoid.xml](../../bodylink/sim/bodies/dock_humanoid.xml)
 Material: **PLA+** (all parts).
@@ -13,7 +13,7 @@ Parametric, text-based, diffs in git. All shared dimensions live in
 
 ```bash
 brew install openscad         # one-time
-cd node-dock/hardware/3dprinting
+cd bot-desk-d1/hardware/3dprinting
 make                          # builds all STLs into stl/
 ```
 

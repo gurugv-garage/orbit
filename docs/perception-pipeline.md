@@ -394,7 +394,7 @@ arousal, valence or vocal-affect field, and no such processor exists anywhere
 sound sad, I picked up on a slight sadness in your voice"* (observed, session
 `s-lr0l`), it is **hallucinating** — inferring affect from the transcript's word
 choice and/or this face line, then misattributing it to *hearing*. Guardrail +
-a real vocal-affect stream are backlogged as node-dock item **(H)** in
+a real vocal-affect stream are backlogged as bot-desk-d1 item **(H)** in
 [TODO.md](TODO.md) §5.
 
 ---

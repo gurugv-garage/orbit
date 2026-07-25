@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OTA build hook — node-dock app (Android). docs/OTA.md §2.3.
+# OTA build hook — bot-desk-d1 app (Android). docs/OTA.md §2.3.
 #
 # Runs in a tmux session (`tmux attach -t ota-build-app` to watch/debug).
 # Builds a SIGNED release APK, copies it into the station's artifact store, and
@@ -14,7 +14,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-APP_DIR="$ROOT/node-dock/app"
+APP_DIR="$ROOT/bot-desk-d1/app"
 OUT_DIR="$ROOT/orbit-station/var/ota/app"
 
 echo "== ota build: app =="

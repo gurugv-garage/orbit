@@ -16,7 +16,7 @@ export const FACES = [
 /**
  * The dock's selectable face appearances ("skins"). Each is a distinct look AND
  * voice on the phone. Keep in sync with FaceRegistry on the dock app
- * (node-dock/.../ui/face/FaceRegistry.kt) and the `faceStyle` config enum.
+ * (bot-desk-d1/.../ui/face/FaceRegistry.kt) and the `faceStyle` config enum.
  */
 export const FACE_STYLES = [
   'aurora', 'puppy', 'vader', 'robot', 'ghost', 'owl', 'dragon',

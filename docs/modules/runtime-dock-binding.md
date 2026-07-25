@@ -18,8 +18,8 @@
 - [Implementation plan](#implementation-plan)
   - [Server (`orbit-station/server`)](#server-orbit-stationserver)
   - [Web (`orbit-station/web`)](#web-orbit-stationweb)
-  - [Phone app (`node-dock/app`)](#phone-app-node-dockapp)
-  - [Firmware (`node-dock/body-firmware/dock_body_v0`)](#firmware-node-dockbody-firmwaredock_body_v0)
+  - [Phone app (`bot-desk-d1/app`)](#phone-app-bot-desk-d1app)
+  - [Firmware (`bot-desk-d1/body-firmware/dock_body_v0`)](#firmware-bot-desk-d1body-firmwaredock_body_v0)
 - [Lifecycle scenarios (validated against the audit)](#lifecycle-scenarios-validated-against-the-audit)
 - [Test status (as of branch `dock-name-mgmt`)](#test-status-as-of-branch-dock-name-mgmt)
   - [How to test the firmware (ESP32 body) — pending](#how-to-test-the-firmware-esp32-body--pending)
@@ -239,7 +239,7 @@ state under old name" is the *only* state question, cleanly answered.
    `modules/Overview.tsx`, or the always-visible `components/DockStatus.tsx`) with a
    **Claim** button → dock-name field → `POST /api/docks/bind`. Show `kind` + short id.
 
-### Phone app (`node-dock/app`)
+### Phone app (`bot-desk-d1/app`)
 
 6. **Stable id:** send `Settings.Secure.ANDROID_ID` as hello `id` (new
    `station/DeviceId.kt` or extend `station/InstallId.kt`); wire at `DockScreen.kt`
@@ -253,7 +253,7 @@ state under old name" is the *only* state question, cleanly answered.
 9. **Unclaimed UX:** brain/face idle; show "unclaimed — claim me in the console
    (id: …)" reusing the not-configured path in `RemoteBrain.kt`.
 
-### Firmware (`node-dock/body-firmware/dock_body_v0`)
+### Firmware (`bot-desk-d1/body-firmware/dock_body_v0`)
 
 10. **Stable id:** widen MAC-derived id to **full 6-byte MAC** (`src/station_link.c`,
     `station_link_start` snprintf ~L325).

@@ -54,7 +54,7 @@
   - [4.6 Deferred to the memory follow-up](#46-deferred-to-the-memory-follow-up)
 - [Decision 5 — Session lifecycle: one current_session, kept fresh](#decision-5--session-lifecycle-one-current_session-kept-fresh)
 - [Build phases (proposed)](#build-phases-proposed)
-  - [APP (node-dock) changes — only where genuinely required](#app-node-dock-changes--only-where-genuinely-required)
+  - [APP (bot-desk-d1) changes — only where genuinely required](#app-bot-desk-d1-changes--only-where-genuinely-required)
 - [A1 — the always-on-mic shift: the build plan](#a1--the-always-on-mic-shift-the-build-plan)
   - [Where the two sides stood pre-A1 (the starting point this solved)](#where-the-two-sides-stood-pre-a1-the-starting-point-this-solved)
   - [The keystone constraint (why phases are ordered as they are)](#the-keystone-constraint-why-phases-are-ordered-as-they-are)
@@ -564,7 +564,7 @@ gating — apply to task comms too; keep them unified, don't fork.)
    a real arrival snapshot → real watcher → real gate → real session turn → the dock
    speaks). Playwright-verified: the toggle flips and the server agrees.
 
-### APP (node-dock) changes — only where genuinely required
+### APP (bot-desk-d1) changes — only where genuinely required
 Most of this is **server-side and needs NO app change** (the phone already adopts
 station-originated autonomous turns — that's how tasks speak; a self-thought rides the
 same `autonomous:true` turn-status). App work is pinned to two specific needs, deferred

@@ -1,4 +1,4 @@
-# node-dock hardware
+# bot-desk-d1 hardware
 
 Physical-build artifacts for the dock companion robot.
 

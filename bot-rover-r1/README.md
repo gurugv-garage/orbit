@@ -1,6 +1,6 @@
-# node-sense — ESP32-S3 camera+mic sensor node (POC, **parked 2026-07-25**)
+# bot-rover-r1 — ESP32-S3 camera+mic sensor node (POC, **parked 2026-07-25**)
 
-A third node type beside node-dock and node-rover: a **Seeed XIAO ESP32S3
+A third node type beside bot-desk-d1 and node-rover: a **Seeed XIAO ESP32S3
 Sense** that streams its camera and mic to orbit-station as additional
 perception sources — no phone, no servos, just eyes and ears.
 
@@ -166,7 +166,7 @@ two-way audio, off-LAN placement, or Live Wall demand).
 
 ```bash
 # firmware (board on USB-C)
-cd node-sense/poc
+cd bot-rover-r1/poc
 cp include/secrets.h.example include/secrets.h   # Wi-Fi creds + station URL
 pio run -t upload
 pio device monitor                               # join + stream + fps/RMS logs

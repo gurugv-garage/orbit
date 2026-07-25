@@ -1,6 +1,6 @@
-# node-dock app — build plan
+# bot-desk-d1 app — build plan
 
-Working plan for the Android app at `node-dock/app/`. Source of truth for
+Working plan for the Android app at `bot-desk-d1/app/`. Source of truth for
 what's being built, in what order, and what's deferred. The file map lives in
 [../README.md](../README.md#project-map); how a turn works (lifecycle + state
 machines + agent mechanics) in [dock-agent-loop.md](dock-agent-loop.md); the interaction contract in

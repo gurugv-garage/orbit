@@ -1,4 +1,4 @@
-# node-dock — orbit desk companion
+# bot-desk-d1 — orbit desk companion
 
 Stationary desk companion node of the [orbit](../) platform.
 
@@ -141,10 +141,10 @@ comes to revisit, work from a clean spec rather than digging in git.
 ## Project map
 
 Where each part lives, what it is, and its current state (paths relative to
-`node-dock/`):
+`bot-desk-d1/`):
 
 ```
-node-dock/
+bot-desk-d1/
 ├── README.md                   start-here front page (this file).
 │
 ├── app/                        Android dock app (Kotlin, Compose).
@@ -220,6 +220,6 @@ node-dock/
 
 ## Commit log conventions
 
-Lowercase prefix (`node-dock/body:`, `bodylink:`, `node-dock/app:`)
+Lowercase prefix (`bot-desk-d1/body:`, `bodylink:`, `bot-desk-d1/app:`)
 + em-dash + concise summary. Body has bullets. Trailer:
 `Co-Authored-By: Claude <noreply@anthropic.com>`.

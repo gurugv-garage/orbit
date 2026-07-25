@@ -5,9 +5,9 @@ correctly in the station (dock grouping, body-address brokering, agent traces,
 body console). Source of truth: [`server/src/core/protocol.ts`](server/src/core/protocol.ts).
 
 > **Status: both sides implemented.**
-> - ESP32 station-client: `node-dock/body-firmware/dock_body_v0/src/station_link.{c,h}`
+> - ESP32 station-client: `bot-desk-d1/body-firmware/dock_body_v0/src/station_link.{c,h}`
 >   (wired in `main.c`; compiles). Phone-facing :17317 server unchanged.
-> - Dock app: `node-dock/app/.../dock/station/StationLink.kt` +
+> - Dock app: `bot-desk-d1/app/.../dock/station/StationLink.kt` +
 >   `DockAgent.shipToStation()` (wired in `DockScreen.kt`; compiles).
 > - Both flip on only when their station URL is set, and fall back to baked-in
 >   config otherwise (see below). The exact frames below were replayed against a

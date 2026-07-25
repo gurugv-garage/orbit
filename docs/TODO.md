@@ -1,6 +1,6 @@
 # orbit — TODO
 
-Progress tracker for the orbit platform. Pieces per `PLAN.md`: **node-rover** (mobile robot), **node-dock** (desk companion), **plat** (central agent + WebRTC SFU). Within each: sim → real hardware. Check items as they ship.
+Progress tracker for the orbit platform. Pieces per `PLAN.md`: **node-rover** (mobile robot), **bot-desk-d1** (desk companion), **plat** (central agent + WebRTC SFU). Within each: sim → real hardware. Check items as they ship.
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open question/blocked
 
@@ -14,7 +14,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
   - [1.3 Sim — manipulation](#13-sim--manipulation)
   - [1.4 Sim — agent interface](#14-sim--agent-interface)
   - [1.5 Hardware (later — sim must be solid first)](#15-hardware-later--sim-must-be-solid-first)
-- [2 · node-dock (Android phone per location, optional servo body)](#2--node-dock-android-phone-per-location-optional-servo-body)
+- [2 · bot-desk-d1 (Android phone per location, optional servo body)](#2--bot-desk-d1-android-phone-per-location-optional-servo-body)
   - [2.1 Single-node MVP (phone at one location → plat)](#21-single-node-mvp-phone-at-one-location--plat)
   - [2.2 Multi-node (2+ phones)](#22-multi-node-2-phones)
   - [2.3 Hardening (per `PLAN.md` Section 4 risks)](#23-hardening-per-planmd-section-4-risks)
@@ -30,12 +30,12 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
   - [3.6 Degradation modes](#36-degradation-modes)
 - [4 · Behaviors (end-user-visible)](#4--behaviors-end-user-visible)
 - [5 · Backlog — features parked for later](#5--backlog--features-parked-for-later)
-  - [node-dock](#node-dock)
+  - [bot-desk-d1](#bot-desk-d1)
   - [node-rover](#node-rover)
   - [Shared (dock ↔ rover, first feature that requires plat)](#shared-dock--rover-first-feature-that-requires-plat)
 - [6 · Open questions (from PLAN.md Section 8)](#6--open-questions-from-planmd-section-8)
   - [node-rover](#node-rover-1)
-  - [node-dock](#node-dock-1)
+  - [bot-desk-d1](#bot-desk-d1-1)
   - [plat](#plat)
   - [Cross-cutting](#cross-cutting)
 <!-- /TOC -->
@@ -127,7 +127,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 
 ---
 
-## 2 · node-dock (Android phone per location, optional servo body)
+## 2 · bot-desk-d1 (Android phone per location, optional servo body)
 
 ### 2.1 Single-node MVP (phone at one location → plat)
 - [ ] Inventory which phones are available; confirm at least one is Pixel-class
@@ -360,15 +360,15 @@ live") for the lens used to evaluate where each lives. Each is sized rough-T-shi
 (S/M/L) and tagged with the most likely host: **dock**, **rover**, **plat**,
 or **shared**.
 
-### node-dock
+### bot-desk-d1
 
 - [x] **BodyLink (Brain side) — sim path** — DONE. Protocol designed
-  ([../node-dock/bodylink/DESIGN.md](../node-dock/bodylink/DESIGN.md)), Python
-  MuJoCo sim built (`node-dock/bodylink/sim/`, 30/30 integration tests pass),
+  ([../bot-desk-d1/bodylink/DESIGN.md](../bot-desk-d1/bodylink/DESIGN.md)), Python
+  MuJoCo sim built (`bot-desk-d1/bodylink/sim/`, 30/30 integration tests pass),
   Kotlin `BodyLinkComms` client wired into the dock app, 4 part-specific LLM
   tools registered, live body-state badge on the main screen. Verified
   end-to-end on AVD + physical phone: LLM picks tools, sim moves, badge
-  updates. See [../node-dock/app/PLAN.md](../node-dock/app/PLAN.md)
+  updates. See [../bot-desk-d1/app/PLAN.md](../bot-desk-d1/app/PLAN.md)
   §M7 for the full breakdown.
 - [ ] **BodyLink stage 3** — Compose schematic robot canvas (replace the
   text body badge with a live stick-figure drawn from BodyState).
@@ -381,7 +381,7 @@ or **shared**.
   (esp_wifi + esp_http_server WS + mcpwm servo + station_link client).
   Runs on hardware, dials orbit-station, obeys console commands. Hardware
   (BOM, assembly, 3D-print SCAD/STL) at
-  [../node-dock/hardware/](../node-dock/hardware/); physical body assembly
+  [../bot-desk-d1/hardware/](../bot-desk-d1/hardware/); physical body assembly
   still pending.
 - [x] **(A) Persistent memory / conversation history** — DONE, server-side. The
   per-dock **memory store** (sqlite via the perception module: type/subject/lineage +
@@ -441,7 +441,7 @@ or **shared**.
 - [?] Chassis fabrication: 3D-printed vs laser-cut acrylic
 - [?] Battery retrofit timing (after sim → real hardware milestone)
 
-### node-dock
+### bot-desk-d1
 - [?] Which specific phones are on hand
 - [?] Charge-limiting approach finalized
 - [?] Fork HA Companion vs write Kotlin app from scratch

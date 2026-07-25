@@ -69,7 +69,7 @@ hard cap terminates the peer.
 
 `on_ws_event` parses `ev->data_ptr/data_len` directly and ignores
 `payload_len`/`payload_offset`/`fin`
-(`node-dock/body-firmware/dock_body_v0/src/station_link.c:369-372`); the
+(`bot-desk-d1/body-firmware/dock_body_v0/src/station_link.c:369-372`); the
 esp_websocket_client buffer defaults to 1024 B. Larger frames arrive
 fragmented, fail `cJSON_ParseWithLength`, and vanish — no log, no error
 frame. Everything sent today happens to be small, so this is a landmine:
@@ -91,7 +91,7 @@ every config frame is dropped at `station_link.c:303`. Either implement
 
 After 20 consecutive failures the firmware sets `WIFI_FAIL_BIT` and stops
 retrying forever — "parks and waits for power-cycle"
-(`node-dock/body-firmware/dock_body_v0/src/wifi_sta.c:26-30,72-79`). A
+(`bot-desk-d1/body-firmware/dock_body_v0/src/wifi_sta.c:26-30,72-79`). A
 router outage that outlasts the budget = dead body until someone pulls the
 plug. **Fix shape:** a timer that re-arms the retry budget every few
 minutes.
@@ -109,7 +109,7 @@ wanted for short moves).
 ### A6. Phone can't detect a half-open socket
 
 StationLink's only disconnect signal is the incoming-frame loop ending
-(`node-dock/app/.../station/StationLink.kt:244`) — no read-idle watchdog,
+(`bot-desk-d1/app/.../station/StationLink.kt:244`) — no read-idle watchdog,
 no missed-heartbeat check. On a silent network drop, `_connected` stays
 true and a mid-turn failure is rescued only by the 75 s watchdog
 (`RemoteBrain.kt:764`). **Fix shape:** the station pings every 2 s, so

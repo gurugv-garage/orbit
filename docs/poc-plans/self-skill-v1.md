@@ -78,20 +78,20 @@ the server:
 
 - **Your MIND (station server, `orbit-station/server/src/**`)** — edit the file.
   It restarts the station the moment you write it (see rule 3).
-- **Your FACE (Android app, `node-dock/app/**`, Kotlin)** — e.g. your voice/TTS,
+- **Your FACE (Android app, `bot-desk-d1/app/**`, Kotlin)** — e.g. your voice/TTS,
   the face UI. You CAN change this. It reaches the phone by **OTA**: edit the
   source, build it (station build hook / `orbit-station/scripts/build-app.sh`),
   and the phone **self-installs silently**. Do NOT tell the user this is "a
   different system you can't touch" — that's wrong. Ask the user to confirm they
   want the update, then drive the OTA.
-- **Your BODY (ESP32 firmware, `node-dock/body-firmware/**`, C/ESP-IDF)** — servo
+- **Your BODY (ESP32 firmware, `bot-desk-d1/body-firmware/**`, C/ESP-IDF)** — servo
   behaviour, motion. You CAN change this too. It reaches the body by OTA
   (`esp_https_ota` + A/B rollback; `scripts/build-body*.sh`).
 
 **Before doing an app or firmware change, READ THE INSTRUCTIONS — don't guess:**
 - OTA (how app + body self-update, build hooks, the flow): read `docs/ota.md`.
-- App build/run: `node-dock/app` README + `CLAUDE.md`.
-- Firmware build/flash: `node-dock/body-firmware/dock_body_v0` (ESP-IDF/PlatformIO).
+- App build/run: `bot-desk-d1/app` README + `CLAUDE.md`.
+- Firmware build/flash: `bot-desk-d1/body-firmware/dock_body_v0` (ESP-IDF/PlatformIO).
 - Whenever a task touches a subsystem, look for its doc under `docs/` (e.g.
   `docs/brain.md`, `docs/perception-pipeline.md`, `docs/tasks.md`) and read it
   first — the repo documents how each part works.

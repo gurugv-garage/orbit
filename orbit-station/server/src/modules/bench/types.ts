@@ -1,7 +1,7 @@
 /**
  * Benchmark types — shared by the runner, the grader, and the snapshot the
  * viewer reads. The snapshot schema is FROZEN: old committed snapshots
- * (node-dock/app/bench/results/*) must keep rendering, so additive only.
+ * (bot-desk-d1/app/bench/results/*) must keep rendering, so additive only.
  */
 
 /** A case's pass/fail assertions (the `expect` block in cases/*.json). */

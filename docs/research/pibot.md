@@ -307,7 +307,7 @@ AEC objection — my first draft claimed moving TTS to the station would lose ha
   resamples to 16k, and **renders it through WebRTC's ADM** via `WebRtcAudio.renderTtsPcm`,
   which (per the code comment) "plays it out the speaker AND makes it the software-AEC
   reference, so the station's STT no longer transcribes the dock's own voice"
-  ([DockTts.kt:241-273](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/tts/DockTts.kt#L241)).
+  ([DockTts.kt:241-273](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/tts/DockTts.kt#L241)).
 - So the AEC reference is **whatever WebRTC's ADM plays out** — it doesn't care if the PCM
   came from a local `synthesizeToFile` or was streamed from the station. Swapping the
   *source* to station-side Qwen3-TTS and feeding the same `renderTtsPcm` keeps AEC intact.
@@ -318,7 +318,7 @@ AEC objection — my first draft claimed moving TTS to the station would lose ha
 
 **Real remaining costs** of moving TTS to the station:
 1. **Station GPU contention — the BIGGEST cost, and not free.** Today TTS runs on the
-   *phone's* Android engine ([DockTts.kt](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/tts/DockTts.kt))
+   *phone's* Android engine ([DockTts.kt](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/tts/DockTts.kt))
    — zero station GPU. Moving it to an MLX worker makes it compete for the station's single
    serialized Metal GPU. **MLX/Metal is not thread-safe**, so every model runs one-at-a-time
    on a dedicated thread, one model per process, and inference SERIALIZES at the GPU
@@ -335,7 +335,7 @@ AEC objection — my first draft claimed moving TTS to the station would lose ha
    Android synth — *on top of* any GPU-queue wait from (1).
 3. **Playback-timing bookkeeping** — today `feedSynthesized` derives playback duration from
    PCM length to drive the speaking-gate edges
-   ([DockTts.kt:278-285](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/tts/DockTts.kt#L278));
+   ([DockTts.kt:278-285](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/tts/DockTts.kt#L278));
    streamed PCM needs the same duration accounting (straightforward).
 
 **Verdict**: a legitimate option, not blocked by AEC — but the cost is **station GPU
@@ -368,7 +368,7 @@ status. Do not edit findings above in place — strike through and explain inste
   so it's a non-starter if orbit needs Indic; the portable win is interim-every-250ms
   streaming. Pocket TTS runs local on a *Mac* not a *phone*.
 - **2026-06-22** (same day, correction) — Fixed an error in #14: I claimed station-side TTS
-  would lose hardware AEC. WRONG. Verified against [DockTts.kt:241-273](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/tts/DockTts.kt#L241):
+  would lose hardware AEC. WRONG. Verified against [DockTts.kt:241-273](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/tts/DockTts.kt#L241):
   orbit already renders TTS PCM through WebRTC's ADM (which IS the AEC reference), so the
   audio source (local synth vs station-streamed) is irrelevant to AEC. Streaming Qwen3-TTS
   PCM into the existing `renderTtsPcm` path keeps cancellation. #14 downgraded from

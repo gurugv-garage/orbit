@@ -97,7 +97,7 @@ The app holds a WS connection and publishes agent-core `AgentEvent`s on the
 `obs` topic (and listens on `config`).
 
 1. Configure the app's station URL to **`ws://10.0.2.2:8099/ws`**.
-2. Launch the AVD + app (`node-dock/app`: `./gradlew :app:installDebug`).
+2. Launch the AVD + app (`bot-desk-d1/app`: `./gradlew :app:installDebug`).
 3. In **Overview**, confirm an `app` peer appears with the dock's id.
 4. Speak/type to the dock to drive a turn. In **Observability**, the turn should
    stream in: `TurnStart → StepStart → (tool calls) → StepEnd → … → TurnEnd`,
@@ -127,13 +127,13 @@ roster should recover after a network blip without a restart.
 
 ## 5. ESP32 firmware (BodyLink over WS)
 
-Per `node-dock/bodylink/DESIGN.md`, the ESP32 is a WS client that dials the
+Per `bot-desk-d1/bodylink/DESIGN.md`, the ESP32 is a WS client that dials the
 station, sends `hello` (role `firmware`) + its `profile`, then streams `state`
 and obeys `command` frames. (USB is only for flashing/monitoring via PlatformIO,
 **not** a station transport.)
 
 1. Flash + monitor: `pio run -t upload && pio device monitor` (in
-   `node-dock/body-firmware/dock_body_v0`).
+   `bot-desk-d1/body-firmware/dock_body_v0`).
 2. Set the firmware's station URL → **`ws://192.168.1.10:8099/ws`**.
 3. On boot the firmware should connect; **Overview** shows a `firmware` peer.
 4. **BodyLink** view renders the real profile (parts, param ranges from the

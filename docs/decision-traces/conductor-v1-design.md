@@ -210,7 +210,7 @@ server-STT cutover; cleanup tracked separately) — see the verified note below.
 **Verified (2026-06-26, in code) — the dead on-phone wake path:** the dock waking on a phrase
 did NOT work before this, because of a **dormant legacy on-phone wake pipeline** left over
 from before the server-STT cutover:
-  - `node-dock app/.../perception/PorcupineWakeWord.kt` — a real Porcupine detector, but
+  - `bot-desk-d1 app/.../perception/PorcupineWakeWord.kt` — a real Porcupine detector, but
     **disabled** (no `PORCUPINE_ACCESS_KEY` → "stays disabled, never fires"); keyword "jarvis".
   - `SileroVad.kt` — the on-phone VAD, known **broken** (LSTM state diverges).
   - `PerceptionPipeline.kt` ran both on mic frames, but **STT is now server-side**

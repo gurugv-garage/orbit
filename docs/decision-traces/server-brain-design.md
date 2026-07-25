@@ -4,7 +4,7 @@
 # Server-side brain — moving the dock's agent loop to orbit-station
 
 **Status: design + risk analysis (2026-06-11).** This is the exploration
-behind moving the LLM agentic orchestration off the phone (node-dock/app, the
+behind moving the LLM agentic orchestration off the phone (bot-desk-d1/app, the
 vendored Kotlin pi port) onto orbit-station (Node/TS, embedding the original
 TypeScript [pi](https://github.com/earendil-works/pi)), with the phone
 becoming perception + actuation. Companion to [PLAN.md](../PLAN.md) §5/§10 and
@@ -78,7 +78,7 @@ latency is roughly break-even (§7), and iteration speed, real providers,
 durable sessions, and perception fusion are the wins.
 
 The TS pi packages (`@earendil-works/pi-agent-core` + `@earendil-works/pi-ai`,
-MIT, actively maintained) are the original that `node-dock/app/agent-core` was
+MIT, actively maintained) are the original that `bot-desk-d1/app/agent-core` was
 ported from — identical Turn/Step/event vocabulary, embeddable as a library,
 with multi-provider streaming (Anthropic, Google, OpenAI, Bedrock,
 openai-compatible/Ollama) that replaces `DockStreamFn` outright.
@@ -439,7 +439,7 @@ station mode.
 | station | [`server/src/core/protocol.ts`](../orbit-station/server/src/core/protocol.ts) | add the `agent` topic; the wire contract |
 | station | [`server/src/modules/perception/index.ts`](../orbit-station/server/src/modules/perception/index.ts) | the directed `reqId` RPC pattern to replicate; face tools to call in-process |
 | station | [`server/src/modules/config/registry.ts`](../orbit-station/server/src/modules/config/registry.ts) | the `brainMode` flag |
-| phone | [`DockAgent.kt`](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/agent/DockAgent.kt) | the loop being ported: prompt grounding, `sanitizeHistory`, sentence streaming, cancel semantics |
-| phone | [`StationLink.kt`](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/station/StationLink.kt) | WS plumbing to extend with the `agent` topic |
+| phone | [`DockAgent.kt`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/agent/DockAgent.kt) | the loop being ported: prompt grounding, `sanitizeHistory`, sentence streaming, cancel semantics |
+| phone | [`StationLink.kt`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/station/StationLink.kt) | WS plumbing to extend with the `agent` topic |
 | upstream | [github.com/earendil-works/pi](https://github.com/earendil-works/pi) | `@earendil-works/pi-agent-core` + `pi-ai` (MIT) |
 

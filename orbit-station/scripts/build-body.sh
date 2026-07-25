@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OTA build hook — node-dock body (ESP32). docs/OTA.md §2.3.
+# OTA build hook — bot-desk-d1 body (ESP32). docs/OTA.md §2.3.
 #
 # Runs in a tmux session launched by the ota module (so you can `tmux attach -t
 # ota-build-body` and watch/debug live). Builds the firmware, copies the .bin
@@ -13,7 +13,7 @@ set -euo pipefail
 
 # orbit-station/scripts/ -> repo root
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FW_DIR="$ROOT/node-dock/body-firmware/dock_body_v0"
+FW_DIR="$ROOT/bot-desk-d1/body-firmware/dock_body_v0"
 OUT_DIR="$ROOT/orbit-station/var/ota/body"
 VERSION_H="$FW_DIR/include/version.h"
 PIO_ENV="seeed_xiao_esp32s3"   # the S3 (Xtensa) target; C3 is build-body-c3.sh

@@ -3,7 +3,7 @@
  *
  * The MotionExecutor (motion.ts) is the body's SINGLE MASTER: the brain's
  * move/gesture tools and the console sliders both route through it, in one
- * process (the phone↔ESP32 link is retired — see node-dock/bodylink/DESIGN.md
+ * process (the phone↔ESP32 link is retired — see bot-desk-d1/bodylink/DESIGN.md
  * banner). The firmware holds ONE socket (to the station) and speaks the
  * BodyLink vocabulary on this topic:
  *

@@ -55,7 +55,7 @@ core (`voice/agent_session.py`, `voice/agent_activity.py`,
 `voice/audio_recognition.py`), the plugin ABCs, the turn-detector plugin, and
 the JS port — with exact `file:line` cites. Orbit's side was mapped from its
 **real source** (`orbit-station/server/src/modules/brain/*`,
-`perception/processors/*`, `node-dock/app/.../perception|agent|tts/*`), also
+`perception/processors/*`, `bot-desk-d1/app/.../perception|agent|tts/*`), also
 cited. What was **NOT** done: neither framework was installed, run, or
 benchmarked; the "`rtc.AudioFrame` can be constructed from raw PCM without
 connecting" claim is inferred from type usage, not executed; HF-side license
@@ -221,7 +221,7 @@ Our coordination is split across (map cited to real source):
   `brain/sentence.ts` — the satellite policies.
 - `perception/index.ts` + `processors/speech-watch.ts` + `vad-endpoint.ts` — STT,
   VAD/energy floors, echo-gate, addressed shadow tap.
-- `node-dock/.../agent/RemoteBrain.kt` — phone-side **pure renderer** of
+- `bot-desk-d1/.../agent/RemoteBrain.kt` — phone-side **pure renderer** of
   control frames + local stop + face-state; `tts/DockTts.kt` — on-device TTS +
   keepalive.
 
