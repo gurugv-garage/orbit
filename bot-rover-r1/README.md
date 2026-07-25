@@ -136,6 +136,15 @@ transcribed verbatim.
 
 ## Convergence plan (when un-parked)
 
+> **EXECUTED 2026-07-25** on `poc/single-brain-refactor`: option A + the
+> "orthogonal, do first" registration both landed. The node registers as a
+> BotComponent (gateway external peers — claim/bind like any device; kind
+> `rover-esp32-sense`, legacy `sense-node-poc` accepted) and its decoded
+> buffers feed the PerceptionProcessingHub (`pushJpeg`/`pushPcm`) — speech
+> (STT + addressed-gate), face/identity and vision snapshots run on it once
+> claimed. The private STT path below is deleted; the Sense tab keeps only
+> camera/mic debug. Hardware end-to-end verify still pending (board off).
+
 …the perception pipeline consumes **decoded buffers, not transports**.
 Options assessed:
 
