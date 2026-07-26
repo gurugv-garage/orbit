@@ -654,7 +654,9 @@ function WhoBadge({ who }: { who?: WhoVM }) {
  *  'webagent-console:…', etc. A real STT utterance id has a different shape, so
  *  this distinguishes "driven turn, no clip" from "spoken turn, has a clip". */
 function isInjectedId(uid: string): boolean {
-  return /^[a-z-]+:\d{13}$/.test(uid);
+  // ONLY the known injector prefixes — a real utterance id is '<botId>:<ts>'
+  // (e.g. 'dock-redmi:…') and must NOT count as injected (it has a real clip).
+  return uid.startsWith('debug:') || uid.startsWith('webagent-console:');
 }
 
 /** Interleave DAY-HEADER markers into a newest-first session list so an
@@ -837,20 +839,21 @@ function TurnRow({ turn, open, onToggle, feedback, bot }: { turn: TurnVM; open: 
           </span>
         )}
         {(() => {
-          // Injected (no real audio) triggers carry an utteranceId prefixed by
-          // their INJECTOR: 'debug:' = debug REST API, 'webagent-console:' = the
-          // Agents Talk panel, etc. Show the exact source so a driven turn is
-          // never mistaken for a spoken one.
-          const uid = turn.trigger?.utteranceId;
-          const injected = uid?.match(/^([a-z-]+):\d{13}$/)?.[1];
-          const label = injected === 'debug' ? 'debug-api'
-            : injected ? injected                       // e.g. 'webagent-console'
-            : turn.trigger?.via === 'phone:turn-request' ? 'phone-debug' : null;
-          if (!label) return null;
+          // INJECTED (no real audio) triggers only. Injectors are a KNOWN set —
+          // NOT "any prefix": a real spoken utterance's id is '<botId>:<ts>'
+          // (e.g. 'dock-redmi:1785…'), which must NOT read as injected. Match
+          // the explicit injector names only.
+          const uid = turn.trigger?.utteranceId ?? '';
+          const injected =
+            uid.startsWith('debug:') ? 'debug-api'
+            : uid.startsWith('webagent-console:') ? 'webagent-console'
+            : turn.trigger?.via === 'phone:turn-request' ? 'phone-debug'
+            : null;
+          if (!injected) return null;
           return (
             <span className="pill sm" title="programmatic trigger — no real audio behind this turn"
               style={{ borderColor: 'rgba(255,120,200,0.6)' }}>
-              💉 {label}
+              💉 {injected}
             </span>
           );
         })()}
