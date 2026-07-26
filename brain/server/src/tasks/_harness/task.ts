@@ -486,7 +486,7 @@ export abstract class Task {
    *  so the task's own LLM calls appear in the Cost tab (kind=task) under its
    *  bot. One `ask`/`prompt` = one obs turn. Best-effort; never throws. */
   #shipLlmUsage(agent: Agent): void {
-    const msgs = agent.state.messages as Array<{ role?: string; usage?: { input?: number; output?: number; totalTokens?: number; cost?: { total?: number }; model?: string }; model?: string }>;
+    const msgs = agent.state.messages as Array<{ role?: string; content?: unknown; usage?: { input?: number; output?: number; totalTokens?: number; cost?: { total?: number }; model?: string }; model?: string }>;
     const last = msgs.at(-1);
     const u = last?.role === 'assistant' ? last.usage : undefined;
     if (!u) return; // no usage reported (faux model / error) — nothing to bill.
@@ -495,11 +495,18 @@ export abstract class Task {
     const turnId = `t-${(this.#obsSeq++).toString(36)}`;
     const model = last?.model ?? '';
     const base = { sessionId, turnId, source: this.#ident.bot };
-    // a self-contained one-step turn: Start → Step(usage) → End.
-    this.#shipObs({ ...base, kind: 'TurnStart', ts, seq: 0, data: { trigger: { kind: 'task', text: this.#ident.name } } });
+    // Capture the CONTENT too — the task's PROMPT (the last user turn) and the
+    // model's REPLY (the last assistant turn) — so the trace shows what the task
+    // asked and what Gemini answered ("nothing unusual"), not just token counts.
+    const promptText = textOf(msgs.filter((m) => m.role === 'user').at(-1)?.content);
+    const replyText = textOf(last?.content);
+    // a self-contained one-step turn: Start → Step(usage+text) → End.
+    this.#shipObs({ ...base, kind: 'TurnStart', ts, seq: 0, data: { trigger: { kind: 'task',
+      text: promptText ? `${this.#ident.name}: ${promptText.slice(0, 120)}` : this.#ident.name } } });
     this.#shipObs({ ...base, kind: 'StepStart', ts, seq: 1 });
     this.#shipObs({ ...base, kind: 'StepEnd', ts, seq: 2, data: {
       model,
+      ...(replyText ? { text: replyText } : {}),
       usage: { inputTokens: u.input, outputTokens: u.output, totalTokens: u.totalTokens, cost: u.cost?.total },
     } });
     this.#shipObs({ ...base, kind: 'TurnEnd', ts, seq: 3 });
@@ -513,4 +520,16 @@ export abstract class Task {
   #send(obj: unknown): void {
     try { this.#ws?.send(JSON.stringify(obj)); } catch { /* socket gone */ }
   }
+}
+
+/** Extract the readable text from a message's content — a plain string, or an
+ *  array of content blocks (join the text blocks, skip images). '' if none. */
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((b) => (b && typeof b === 'object' && 'text' in b ? String((b as { text: unknown }).text ?? '') : ''))
+      .join(' ').trim();
+  }
+  return '';
 }
