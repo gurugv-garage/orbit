@@ -227,6 +227,10 @@ export function Observability() {
 
   // filters
   const [fSession, setFSession] = useState('');
+  // Which layer to show: conversation turns, background perception calls, or both.
+  const [fView, setFView] = useState<'all' | 'conversation' | 'perception'>('all');
+  // Background-call type filter (summary / vision / speech / …) — '' = all types.
+  const [fPercKind, setFPercKind] = useState('');
   // deep link from the Timeline: #observability?session=<sid>&turn=<tid>
   useEffect(() => {
     const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
@@ -418,7 +422,20 @@ export function Observability() {
   // conversation traces. (cost-report.ts on the server emits these.)
   const isPerc = (sid: string) => sid.startsWith('perception:');
   const groups = useMemo(() => allGroups.filter((g) => !isPerc(g.sid)), [allGroups]);
-  const percGroups = useMemo(() => allGroups.filter((g) => isPerc(g.sid)), [allGroups]);
+  const percGroupsAll = useMemo(() => allGroups.filter((g) => isPerc(g.sid)), [allGroups]);
+  // distinct background-call TYPES (summary / vision / speech …) for the sub-filter.
+  const percKinds = useMemo(() => {
+    const s = new Set<string>();
+    for (const g of percGroupsAll) for (const t of g.turns) if (t.trigger?.kind) s.add(t.trigger.kind);
+    return [...s].sort();
+  }, [percGroupsAll]);
+  // apply the type sub-filter: keep only calls of the chosen kind (drop now-empty groups).
+  const percGroups = useMemo(() => {
+    if (!fPercKind) return percGroupsAll;
+    return percGroupsAll
+      .map((g) => ({ ...g, turns: g.turns.filter((t) => t.trigger?.kind === fPercKind) }))
+      .filter((g) => g.turns.length > 0);
+  }, [percGroupsAll, fPercKind]);
 
   const toggleReplays = (key: string) => setOpenReplays((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
   const toggleTurn = (id: string) => setExpanded((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -441,6 +458,24 @@ export function Observability() {
       <p className="subtitle">agent-core Session ⊃ Turn ⊃ Step ⊃ LLM-call · {sessions.length} sessions · {turns.length} turns · IST</p>
 
       <div className="obs-filters">
+        {/* WHICH LAYER: conversation turns vs the bot's background perception/enrichment calls */}
+        <div className="obs-viewtabs" style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--line)' }}>
+          {(['all', 'conversation', 'perception'] as const).map((v) => (
+            <button key={v} onClick={() => setFView(v)}
+              className={fView === v ? 'active' : ''}
+              style={{ padding: '5px 12px', fontSize: 12, border: 'none', cursor: 'pointer',
+                background: fView === v ? 'var(--panel-2)' : 'transparent',
+                color: fView === v ? 'var(--fg)' : 'var(--dim)', fontWeight: fView === v ? 600 : 400 }}>
+              {v === 'all' ? 'All' : v === 'conversation' ? '💬 Conversation' : '🧠 Perception'}
+            </button>
+          ))}
+        </div>
+        {fView === 'perception' && percKinds.length > 0 && (
+          <select value={fPercKind} onChange={(e) => setFPercKind(e.target.value)}>
+            <option value="">all types</option>
+            {percKinds.map((k) => <option key={k} value={k}>{k}</option>)}
+          </select>
+        )}
         <select value={fSession} onChange={(e) => setFSession(e.target.value)}>
           <option value="">all sessions</option>
           {sessions.map((s) => <option key={s} value={s}>{s.replace('sess-', '')}</option>)}
@@ -458,9 +493,11 @@ export function Observability() {
         <input className="obs-search" placeholder="search text / args / result…" value={fSearch} onChange={(e) => setFSearch(e.target.value)} />
       </div>
 
-      {groups.length === 0 ? <div className="empty">No turns. Run the bot app or <code>npm run smoke</code>.</div> :
+      {fView !== 'perception' && (groups.length === 0 ? <div className="empty">No turns. Run the bot app or <code>npm run smoke</code>.</div> :
         <div className="obs-sessions">
-          {groups.map((g) => {
+          {withDayHeaders(groups).map((g) => 'dayHeader' in g ? (
+            <div key={`day-${g.dayHeader}`} className="obs-day-header" style={{ margin: '20px 0 6px', paddingBottom: 4, borderBottom: '1px solid var(--line)', color: 'var(--dim)', fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{g.dayHeader}</div>
+          ) : (() => {
             const collapsed = collapsedSessions.has(g.sid);
             const live = lanes.find((l) => l.bot === g.source && l.sessionId === g.sid);
             return (
@@ -548,13 +585,13 @@ export function Observability() {
                 })()}
               </div>
             );
-          })}
-        </div>}
+          })())}
+        </div>)}
 
       {/* PERCEPTION lane — distinct + collapsed, so the bot's own background
           model activity (cost noise) doesn't pollute the conversation traces.
           Header shows what the bot is perceiving with right now. */}
-      {(percGroups.length > 0 || percModels.length > 0) && (
+      {fView !== 'conversation' && (percGroups.length > 0 || percModels.length > 0) && (
         <div className="obs-perc-lane" style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
             <strong style={{ fontSize: 12 }}>🧠 Perception activity</strong>
@@ -580,7 +617,7 @@ export function Observability() {
                     <span className="muted sm">· {clock(g.started)}–{clock(g.last)}</span>
                   </button>
                   {!collapsed && g.turns.map((t) => (
-                    <TurnRow key={t.id} turn={t} open={expanded.has(t.id)} onToggle={() => toggleTurn(t.id)} feedback={fbByTurn.get(turnKey(t.sessionId, t.id))} />
+                    <PerceptionRow key={t.id} call={t} open={expanded.has(t.id)} onToggle={() => toggleTurn(t.id)} />
                   ))}
                 </div>
               );
@@ -589,6 +626,82 @@ export function Observability() {
         </div>
       )}
     </section>
+  );
+}
+
+/** Interleave DAY-HEADER markers into a newest-first session list so an
+ *  ever-growing history reads in dated sections ("Today", "Yesterday", or the
+ *  date). Groups carry `last` (ms); a header is emitted whenever the day changes. */
+type DayMarker = { dayHeader: string };
+function withDayHeaders<T extends { last: number }>(groups: T[]): (T | DayMarker)[] {
+  const out: (T | DayMarker)[] = [];
+  let curDay = '';
+  for (const g of groups) {
+    const d = dayLabel(g.last);
+    if (d !== curDay) { out.push({ dayHeader: d }); curDay = d; }
+    out.push(g);
+  }
+  return out;
+}
+function dayLabel(ms: number): string {
+  const d = new Date(ms);
+  const today = new Date();
+  const y = new Date(today); y.setDate(today.getDate() - 1);
+  const same = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (same(d, today)) return 'Today';
+  if (same(d, y)) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/** One BACKGROUND perception/enrichment model call (STT re-transcribe, vision,
+ *  summarizer) — NOT a conversation turn. It has cost + token usage but no user
+ *  utterance and no streamed reply, so it must NOT reuse the conversation
+ *  TurnRow (which shows "WaitForToken"/"SILENT" — meaningless here and reads as
+ *  broken). This renders what a background call actually IS: which model ran,
+ *  what it cost, and what it produced. */
+function PerceptionRow({ call, open, onToggle }: { call: TurnVM; open: boolean; onToggle: () => void }) {
+  const kind = call.trigger?.kind ?? 'perception';
+  const inTok = call.steps.reduce((s, x) => s + (x.inTok ?? 0), 0);
+  const outTok = call.steps.reduce((s, x) => s + (x.outTok ?? 0), 0);
+  const cost = call.steps.reduce((s, x) => s + (x.cost ?? 0), 0);
+  const model = (call.steps.find((s) => s.model)?.model ?? '').replace(/^.*\//, '');
+  // the produced text (a summary/vision caption); empty = the model returned nothing.
+  const output = call.steps.map((s) => s.text?.trim()).filter(Boolean).join(' ');
+  const durMs = call.endedAt && call.startedAt ? call.endedAt - call.startedAt : undefined;
+
+  return (
+    <div className={`obs-turn${open ? ' open' : ''}`}>
+      <button className="obs-turn-head" onClick={onToggle}>
+        <span className="obs-caret">{open ? '▾' : '▸'}</span>
+        <span className="obs-turn-time mono">{clockMs(call.startedAt)}</span>
+        <span className="pill sm" style={{ background: '#e0b34518', border: '1px solid #e0b34544', color: '#e0b345' }}>{kind}</span>
+        {model && <span className="pill sm mono" title="the model that ran">{model}</span>}
+        <span className="muted sm mono">{fmtTok(inTok)}→{fmtTok(outTok)} tok</span>
+        {durMs != null && durMs > 0 && <span className="muted sm mono">· {durMs < 1000 ? `${durMs}ms` : `${(durMs / 1000).toFixed(1)}s`}</span>}
+        <span className="muted sm mono">· ${cost.toFixed(3)}</span>
+        <span className="obs-turn-prompt muted" style={{ marginLeft: 8, fontStyle: output ? 'normal' : 'italic', opacity: output ? 0.9 : 0.5 }}>
+          {output ? (output.length > 120 ? output.slice(0, 120) + '…' : output) : 'no output produced'}
+        </span>
+      </button>
+      {open && (
+        <div className="obs-turn-body" style={{ padding: '4px 12px 12px 34px' }}>
+          {output ? (
+            <div style={{ fontSize: 13, lineHeight: 1.5, whiteSpace: 'pre-wrap', background: '#ffffff06', border: '1px solid #ffffff10', borderRadius: 8, padding: '8px 12px' }}>{output}</div>
+          ) : (
+            <div className="muted sm" style={{ fontStyle: 'italic' }}>This background call produced no text (e.g. a summary of a quiet window). It still consumed {fmtTok(inTok)} input tokens (${cost.toFixed(3)}).</div>
+          )}
+          <div className="muted sm" style={{ marginTop: 8, display: 'grid', gap: 6 }}>
+            {call.steps.map((s, i) => (
+              <div key={i} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span className="mono">step {i}: {(s.model ?? '?').replace(/^.*\//, '')} · {fmtTok(s.inTok ?? 0)}→{fmtTok(s.outTok ?? 0)} · ${(s.cost ?? 0).toFixed(3)}</span>
+                {/* the exact INPUT PROMPT this call sent (lazy-fetched from the request ring) */}
+                <RequestPeek sessionId={call.sessionId} turnId={call.id} stepIdx={s.idx} cacheRead={s.cacheRead} inputTokens={s.inTok} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
