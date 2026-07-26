@@ -229,7 +229,7 @@ export function Observability() {
   // filters
   const [fSession, setFSession] = useState('');
   // Which layer to show: conversation turns, background perception calls, or both.
-  const [fView, setFView] = useState<'all' | 'conversation' | 'perception'>('all');
+  const [fView, setFView] = useState<'all' | 'conversation' | 'tasks' | 'perception'>('all');
   // Background-call type filter (summary / vision / speech / …) — '' = all types.
   const [fPercKind, setFPercKind] = useState('');
   // deep link from the Timeline: #observability?session=<sid>&turn=<tid>
@@ -422,7 +422,11 @@ export function Observability() {
   // conversation, so split it into its own collapsed lane instead of polluting the
   // conversation traces. (cost-report.ts on the server emits these.)
   const isPerc = (sid: string) => sid.startsWith('perception:');
-  const groups = useMemo(() => allGroups.filter((g) => !isPerc(g.sid)), [allGroups]);
+  // Background TASKS run as their own `task:<name>:<id>` sessions — a distinct
+  // category (like perception), not conversation. Split them out too.
+  const isTask = (sid: string) => sid.startsWith('task:');
+  const groups = useMemo(() => allGroups.filter((g) => !isPerc(g.sid) && !isTask(g.sid)), [allGroups]);
+  const taskGroups = useMemo(() => allGroups.filter((g) => isTask(g.sid)), [allGroups]);
   const percGroupsAll = useMemo(() => allGroups.filter((g) => isPerc(g.sid)), [allGroups]);
   // distinct background-call TYPES (summary / vision / speech …) for the sub-filter.
   const percKinds = useMemo(() => {
@@ -461,13 +465,13 @@ export function Observability() {
       <div className="obs-filters">
         {/* WHICH LAYER: conversation turns vs the bot's background perception/enrichment calls */}
         <div className="obs-viewtabs" style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--line)' }}>
-          {(['all', 'conversation', 'perception'] as const).map((v) => (
+          {(['all', 'conversation', 'tasks', 'perception'] as const).map((v) => (
             <button key={v} onClick={() => setFView(v)}
               className={fView === v ? 'active' : ''}
               style={{ padding: '5px 12px', fontSize: 12, border: 'none', cursor: 'pointer',
                 background: fView === v ? 'var(--panel-2)' : 'transparent',
                 color: fView === v ? 'var(--fg)' : 'var(--dim)', fontWeight: fView === v ? 600 : 400 }}>
-              {v === 'all' ? 'All' : v === 'conversation' ? '💬 Conversation' : '🧠 Perception'}
+              {v === 'all' ? 'All' : v === 'conversation' ? '💬 Conversation' : v === 'tasks' ? '⏱ Tasks' : '🧠 Perception'}
             </button>
           ))}
         </div>
@@ -494,7 +498,7 @@ export function Observability() {
         <input className="obs-search" placeholder="search text / args / result…" value={fSearch} onChange={(e) => setFSearch(e.target.value)} />
       </div>
 
-      {fView !== 'perception' && (groups.length === 0 ? <div className="empty">No turns. Run the bot app or <code>npm run smoke</code>.</div> :
+      {(fView === 'all' || fView === 'conversation') && (groups.length === 0 ? <div className="empty">No turns. Run the bot app or <code>npm run smoke</code>.</div> :
         <div className="obs-sessions">
           {withDayHeaders(groups).map((g) => 'dayHeader' in g ? (
             <div key={`day-${g.dayHeader}`} className="obs-day-header" style={{ margin: '20px 0 6px', paddingBottom: 4, borderBottom: '1px solid var(--line)', color: 'var(--dim)', fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{g.dayHeader}</div>
@@ -589,10 +593,44 @@ export function Observability() {
           })())}
         </div>)}
 
+      {/* TASKS lane — background jobs (task:<name>:<id> sessions), distinct
+          from conversation. Ordered newest-activity-first (allGroups is sorted
+          by g.last). */}
+      {(fView === 'all' || fView === 'tasks') && taskGroups.length > 0 && (
+        <div className="obs-perc-lane" style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+            <strong style={{ fontSize: 12 }}>⏱ Tasks</strong>
+            <span className="muted sm">background jobs — separate OS processes, not conversation</span>
+          </div>
+          <div className="obs-sessions">
+            {taskGroups.map((g) => {
+              const collapsed = collapsedSessions.has(g.sid);
+              // task:<name>:<id> → show the task NAME prominently.
+              const taskName = g.sid.replace(/^task:/, '').replace(/:[^:]+$/, '');
+              return (
+                <div key={g.sid} className="obs-session">
+                  <button className="obs-session-head" onClick={() => toggleSession(g.sid)}>
+                    <span className="obs-caret">{collapsed ? '▸' : '▾'}</span>
+                    <span className="mono obs-session-id" style={{ color: 'var(--accent)' }}>{taskName}</span>
+                    <span className="pill sm">{g.source ?? '—'}</span>
+                    <span className="muted sm">{g.turns.length} run{g.turns.length === 1 ? '' : 's'}</span>
+                    <UsageChip u={sumUsage(g.turns)} title="task total" />
+                    <span className="muted sm">· {clock(g.started)}–{clock(g.last)}</span>
+                  </button>
+                  {!collapsed && g.turns.map((t) => (
+                    <TurnRow key={t.id} turn={t} open={expanded.has(t.id)} onToggle={() => toggleTurn(t.id)} feedback={fbByTurn.get(turnKey(t.sessionId, t.id))} />
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* PERCEPTION lane — distinct + collapsed, so the bot's own background
           model activity (cost noise) doesn't pollute the conversation traces.
           Header shows what the bot is perceiving with right now. */}
-      {fView !== 'conversation' && (percGroups.length > 0 || percModels.length > 0) && (
+      {(fView === 'all' || fView === 'perception') && (percGroups.length > 0 || percModels.length > 0) && (
         <div className="obs-perc-lane" style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
             <strong style={{ fontSize: 12 }}>🧠 Perception activity</strong>
