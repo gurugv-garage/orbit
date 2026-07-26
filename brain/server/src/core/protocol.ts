@@ -199,8 +199,12 @@ export interface PeerHealth {
 export interface BotComponent {
   /** the slot name within the bot ("phone", "body", …). */
   component: string;
-  /** the software in the slot ("dock-android-app", "dock-body-fw"). */
+  /** the software in the slot ("dock-android-app", "dock-body-fw") —
+   *  arch-precise build identity (the OTA target key). */
   kind?: string;
+  /** the component TYPE (family), arch-free ("dock-body" covers S3+C3
+   *  builds) — what the console shows and slots match on. */
+  family?: string;
   /** capability tags this component serves ("voice", "servo", …). */
   caps?: string[];
   /** hardware/instance id currently filling the slot. */

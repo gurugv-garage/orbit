@@ -556,8 +556,25 @@ export function PerceptionStudio() {
   // this console's own browser stream if started. (perception-pipeline §1a)
   useEffect(() => {
     let alive = true;
-    const load = () => api.get<{ producers?: { streamId: string; label: string; tracks: { audio: boolean; video: boolean } }[] }>('/media/status')
-      .then((r) => { if (alive) setProducers(r.producers ?? []); }).catch(() => {});
+    const load = () => Promise.all([
+      api.get<{ producers?: { streamId: string; label: string; tracks: { audio: boolean; video: boolean } }[] }>('/media/status').catch(() => ({ producers: [] })),
+      // decoded transports (the rover's binary ingest) aren't SFU producers —
+      // union the perception seam's active sources so they show LIVE too.
+      api.get<Array<{ streamId: string; botId: string; kinds: string[]; decoded: boolean }>>('/perception/live').catch(() => []),
+    ]).then(([m, live]) => {
+      if (!alive) return;
+      const prods = m.producers ?? [];
+      const have = new Set(prods.map((p) => p.streamId));
+      for (const s of Array.isArray(live) ? live : []) {
+        if (have.has(s.streamId)) continue;
+        prods.push({
+          streamId: s.streamId,
+          label: s.botId,
+          tracks: { audio: s.kinds.includes('audio'), video: s.kinds.includes('video') },
+        });
+      }
+      setProducers(prods);
+    }).catch(() => {});
     load();
     const t = setInterval(load, 3000);
     return () => { alive = false; clearInterval(t); };

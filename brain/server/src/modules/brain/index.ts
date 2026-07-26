@@ -800,6 +800,18 @@ export function brainModule(w: BrainWiring): StationModule {
         // phrase can't crack quiet either — the UI toggle / timed expiry / a
         // fresh keep_quiet is the only way in and out.
         if (session(t.botId).isQuiet()) { trace('skip:quiet'); return; }
+        // LISTENER-ONLY bots (single-brain refactor): a bot with NO declared
+        // voice surface (e.g. the rover — camera+mic, no speaker) does not run
+        // conversation turns off its mic. Its speech still lands in records/
+        // grounding upstream; it just never answers into the void — which also
+        // stops duplicate turns when two bots' mics hear the SAME utterance.
+        // Escape hatch: set BRAIN_MUTE_BOTS_CONVERSE=1 to let voiceless bots
+        // converse anyway (e.g. testing tools on a speakerless rig).
+        if (!w.directory.resolveFunction(t.botId, 'voice')
+            && process.env.BRAIN_MUTE_BOTS_CONVERSE !== '1') {
+          trace('skip:no-voice-surface');
+          return;
+        }
         // WAKE (conductor's `wakeUp` behaviour): when the bot is NOT in a listening window
         // and this utterance matches the wake phrase, WAKE — open listening + speak the prompt
         // — and consume the utterance (it was just "hey orbit", not a turn). Governed by the

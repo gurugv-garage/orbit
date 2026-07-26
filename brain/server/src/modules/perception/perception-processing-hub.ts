@@ -165,6 +165,18 @@ export class PerceptionProcessingHub implements MediaTap {
   /** streamIds whose media is decoded-push (no RTP tracks). */
   #decoded = new Set<string>();
 
+  /** Every ACTIVE source (RTP + decoded) with its media kinds — the console's
+   *  live-source list. The SFU's /media/status only knows WebRTC producers, so
+   *  decoded transports (the rover) would render "offline" without this. */
+  activeSources(): Array<{ streamId: string; botId: string; kinds: MediaKind[]; decoded: boolean }> {
+    return [...this.#active.entries()].map(([streamId, kinds]) => ({
+      streamId,
+      botId: this.#resolveBot(streamId),
+      kinds: [...kinds],
+      decoded: this.#decoded.has(streamId),
+    }));
+  }
+
   attachDecodedSource(streamId: string, kinds: MediaKind[]): void {
     this.#decoded.add(streamId);
     const set = this.#active.get(streamId) ?? new Set<MediaKind>();

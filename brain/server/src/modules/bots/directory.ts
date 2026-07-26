@@ -24,7 +24,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
 import type { BotComponent, BotInfo } from '../../core/protocol.js';
-import { componentDefFor } from '../../core/definitions.js';
+import { componentDefFor, familyFor } from '../../core/definitions.js';
 import { dataPath } from '../../core/data-dir.js';
 
 /**
@@ -174,7 +174,8 @@ export class Directory {
       const onlinePeer = live.find((p) => p.component === slot);
       if (onlinePeer) return { ...snapshot(onlinePeer), online: true };
       const known = d.lastKnown[slot];
-      if (known) return { ...known, online: false };
+      // family is derivable — fill it for snapshots persisted before the field.
+      if (known) return { ...known, family: known.family ?? familyFor(known.kind), online: false };
       // declared in the manifest but never seen
       return { component: slot, id: '', online: false };
     });
@@ -317,6 +318,7 @@ function snapshot(p: RosterEntry): Omit<BotComponent, 'online'> {
   return {
     component: p.component!,
     kind: p.kind,
+    family: familyFor(p.kind),
     caps: p.caps,
     id: p.id,
     label: p.label,

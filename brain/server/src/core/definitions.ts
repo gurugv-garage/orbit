@@ -35,8 +35,13 @@ export interface StreamDef {
 // ── BotComponent definitions ─────────────────────────────────────────────────
 
 export interface BotComponentDef {
-  /** the wire `kind` — the component's type and the OTA target. Model-free. */
+  /** the wire `kind` — arch-precise build identity and the OTA target key. */
   kind: string;
+  /** the component TYPE (family): what the component IS, arch-free — e.g. both
+   *  S3 and C3 body builds are family `dock-body`. Display + slot matching use
+   *  this; only OTA needs the arch-precise `kind`. Arch may also ride the
+   *  instance (device id) when useful. Defaults to `kind` when omitted. */
+  family?: string;
   /** default slot/component name instances take within a bot. */
   component: string;
   /** descriptive capability tags (display only — never routing). */
@@ -52,6 +57,7 @@ export interface BotComponentDef {
 export const COMPONENT_DEFS: Record<string, BotComponentDef> = {
   'dock-android-app': {
     kind: 'dock-android-app',
+    family: 'dock-face',
     component: 'phone',
     caps: ['voice', 'face', 'camera'],
     streams: [
@@ -64,6 +70,7 @@ export const COMPONENT_DEFS: Record<string, BotComponentDef> = {
   },
   'dock-body-fw': {
     kind: 'dock-body-fw',
+    family: 'dock-body',
     component: 'body',
     caps: ['servo'],
     streams: [
@@ -73,6 +80,7 @@ export const COMPONENT_DEFS: Record<string, BotComponentDef> = {
   },
   'dock-body-fw-c3': {
     kind: 'dock-body-fw-c3',
+    family: 'dock-body',
     component: 'body',
     caps: ['servo'],
     streams: [
@@ -83,6 +91,7 @@ export const COMPONENT_DEFS: Record<string, BotComponentDef> = {
   },
   'rover-esp32-sense': {
     kind: 'rover-esp32-sense',
+    family: 'rover-sense',
     component: 'sense',
     caps: ['camera', 'mic'],
     streams: [
@@ -167,4 +176,10 @@ export function botDefFor(componentKinds: Array<string | undefined>): BotDef | u
     if (requiredMet && score > bestScore) { best = def; bestScore = score; }
   }
   return best;
+}
+
+/** The component's TYPE (family) for a wire kind — arch-free display/matching. */
+export function familyFor(kind?: string): string | undefined {
+  const def = componentDefFor(kind);
+  return def ? (def.family ?? def.kind) : kind;
 }

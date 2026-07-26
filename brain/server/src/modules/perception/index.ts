@@ -87,7 +87,10 @@ async function pingSidecars(): Promise<SidecarHealth[]> {
       if (!r.ok) return { name: s.name, kind: s.kind, url: s.url, up: false, latencyMs, error: `HTTP ${r.status}` };
       const body = (await r.json()) as Record<string, unknown>;
       const model = (body[s.modelField] as string | undefined) ?? null;
-      return { name: s.name, kind: s.kind, url: s.url, up: true, model, latencyMs };
+      // the chip label is the LIVE model when the sidecar reports one — the
+      // static `kind` is only a fallback (it lied "whisper" while parakeet ran).
+      const kind = model ? model.replace(/^.*\//, '') : s.kind;
+      return { name: s.name, kind, url: s.url, up: true, model, latencyMs };
     } catch (err) {
       return { name: s.name, kind: s.kind, url: s.url, up: false,
         error: err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'unreachable' };
@@ -1685,6 +1688,13 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         if (typeof body.nonSpeech === 'boolean') { enricher_.nonSpeech = body.nonSpeech; pathsChanged = true; }
         if (pathsChanged) applyEnrichPaths(); // push the gate change to every live detector
         json(res, 200, getEnricherState()); // `enabled` ignored — enricher is always on
+        return true;
+      }
+      // GET /live — every ACTIVE source on the perception seam (RTP + decoded),
+      // with bot + media kinds. The console unions this with /media/status so
+      // decoded transports (the rover) show live, not offline.
+      if (req.method === 'GET' && subPath === '/live') {
+        json(res, 200, getHub()?.activeSources() ?? []);
         return true;
       }
       // DEBUG: dump the current decoded frame the face processor sees, to inspect

@@ -35,6 +35,9 @@ import type { PresenceFrame } from '../../core/protocol.js';
 import { BOT_DEFS, COMPONENT_DEFS, DERIVED_STREAM_DEFS, botDefFor } from '../../core/definitions.js';
 import type { Directory } from './directory.js';
 import type { WebSocketGateway, RosterEntry } from '../../core/websocket-gateway.js';
+
+/** Module-load time ≈ Brain process start (tsx watch restarts reload us). */
+const BRAIN_STARTED_AT = Date.now();
 import type { BindingStore } from './bindings.js';
 
 /** slow re-send so devices that missed a presence frame self-heal. */
@@ -163,6 +166,13 @@ export function botsModule(
       // Unclaimed devices: live, announced, non-browser peers with no bot yet
       // (docs/modules/runtime-bot-binding.md). Task peers (component
       // 'task:*') are background jobs, never a claimable device.
+      // GET /uptime — when this Brain process started; the console renders a
+      // locally-ticking "up for X" chip from it (one fetch, no polling).
+      if (subPath === '/uptime' && req.method === 'GET') {
+        json(res, 200, { startedAt: BRAIN_STARTED_AT, now: Date.now() });
+        return true;
+      }
+
       // Debug: the raw roster incl. each peer's live topic SUBSCRIPTIONS —
       // first stop when a directed frame (OTA offer, speak) silently vanishes:
       // a peer that isn't subscribed to a topic never sees frames on it.

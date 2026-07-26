@@ -5,8 +5,8 @@
 // binary. Bump RV_FW_BUILD on every OTA-able release.
 #pragma once
 
-#define RV_FW_BUILD   2
-#define RV_FW_VERSION "0.2.0"
+#define RV_FW_BUILD   3
+#define RV_FW_VERSION "0.2.1"
 // build 2 / v0.2.0 — OTA-capable: dual-slot partitions + rollback + poll
 //   updater (station /api/ota/rover/latest); hello carries kind
 //   rover-esp32-sense + build. (build 1 = the pre-OTA POC.)

@@ -1,5 +1,26 @@
 import { useEffect, useState } from 'react';
 import { useConnected } from './lib/useStation';
+
+/** "up 3h 12m" chip under the brand — one fetch of the Brain's start time,
+ *  then a local 30s ticker (no polling; drift-free since it's an absolute). */
+function Uptime() {
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    fetch('/api/bots/uptime').then((r) => r.json())
+      .then((j: { startedAt?: number }) => { if (j.startedAt) setStartedAt(j.startedAt); })
+      .catch(() => {});
+    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  if (!startedAt) return null;
+  let s = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  const d = Math.floor(s / 86400); s -= d * 86400;
+  const h = Math.floor(s / 3600); s -= h * 3600;
+  const m = Math.floor(s / 60);
+  const txt = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+  return <small style={{ display: 'block', opacity: 0.55, fontSize: 10 }} title={new Date(startedAt).toLocaleString()}>up {txt}</small>;
+}
 import { BotStatus } from './components/BotStatus';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Overview } from './modules/Overview';
@@ -79,7 +100,11 @@ export function App() {
         <nav className="side">
           <div className="brand">
             <span className="orb" />
-            <div><h1>orbit&nbsp;station</h1><small>mission control</small></div>
+            <div>
+              <h1>orbit&nbsp;brain</h1>
+              <small>one brain · many bots</small>
+              <Uptime />
+            </div>
           </div>
           <ul className="navlist">
             {VIEWS.map((v) => (

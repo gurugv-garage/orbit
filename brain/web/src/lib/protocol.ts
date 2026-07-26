@@ -58,7 +58,9 @@ export interface PeerHealth {
   rssi?: number; heap_free?: number; reconnects?: number; ts?: number;
 }
 export interface BotComponent {
-  component: string; kind?: string; caps?: string[]; id: string; label?: string;
+  component: string; kind?: string;
+  /** arch-free component type (family), e.g. dock-body for S3+C3 builds. */
+  family?: string; caps?: string[]; id: string; label?: string;
   online: boolean; ip?: string; lastSeen?: number;
   build?: number; links?: Record<string, boolean>; health?: PeerHealth;
 }
