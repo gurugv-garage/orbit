@@ -870,7 +870,7 @@ export function brainModule(w: BrainWiring): StationModule {
                 trigger: { kind: 'user', text: command, via: 'wake+command', utteranceId: t.utteranceId },
                 stationOriginated: true,
                 stt: { confTier: t.confTier, avgLogprob: t.avgLogprob, noSpeechProb: t.noSpeechProb,
-                  compressionRatio: t.compressionRatio, voice: t.voice },
+                  compressionRatio: t.compressionRatio, voice: t.voice, who: t.who },
               }).catch((err) => console.error(`[brain] ${t.botId}: wake+command turn crashed`, err));
               return;
             }
@@ -975,7 +975,7 @@ export function brainModule(w: BrainWiring): StationModule {
               merges: info.merges + 1,
               stt: { confTier: t.confTier, avgLogprob: t.avgLogprob,
                 noSpeechProb: t.noSpeechProb, compressionRatio: t.compressionRatio,
-                voice: t.voice },
+                voice: t.voice, who: t.who },
             }).catch((err) => console.error(`[brain] ${t.botId}: merged turn crashed`, err));
             return;
           }
@@ -1049,7 +1049,7 @@ export function brainModule(w: BrainWiring): StationModule {
           stationOriginated: true, // A1.2: the phone must ADOPT this (it didn't start it)
           // STT confidence → observability turn trace (why this heard utterance ran).
           stt: { confTier: t.confTier, avgLogprob: t.avgLogprob, noSpeechProb: t.noSpeechProb,
-            compressionRatio: t.compressionRatio, voice: t.voice },
+            compressionRatio: t.compressionRatio, voice: t.voice, who: t.who },
         }).catch((err) => console.error(`[brain] ${t.botId}: addressed turn crashed`, err));
         // (busy-queue drain: no longer here — the session's onSettled hook drains
         // for EVERY turn kind when the speech lane goes quiet; see drainBusy above.)

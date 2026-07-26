@@ -30,7 +30,8 @@
 import type { RtpPacket } from 'werift';
 import type { MediaKind } from '../../media/tap.js';
 import type { StreamContext, StreamProcessor } from '../processor.js';
-import { makeSnapshot, type SnapshotStore } from '../snapshots.js';
+import { makeSnapshot, isoIst, type SnapshotStore } from '../snapshots.js';
+import { fuseWho, bestFace, type FaceSignal, type VoiceSignal } from '../who.js';
 import { botConditions } from '../../../core/conditions.js';
 import { recordConvEvent } from '../../observability/conv-events.js';
 import { UtteranceDetector, SAMPLE_RATE } from './vad-endpoint.js';
@@ -502,6 +503,9 @@ export interface FinalTranscriptEvent {
   /** Voice fingerprint of the utterance (best enrolled candidate + whether it cleared
    *  the match bar) — the brain's HEARING identity, distinct from face identity. */
   voice?: import('../voice/service.js').VoiceLabel;
+  /** Authoritative provenance — voice + concurrent face fused into one
+   *  name+confidence+via (who.ts). The obs turn row + grounding read this. */
+  who?: import('../who.js').Who;
 }
 
 /** A LIVE interim (partial) transcript emitted mid-utterance for the bot UI. seq is
@@ -689,9 +693,17 @@ export function speechWatchProcessor(
         // Keep the utterance's audio (bounded dump) so the console can play the row
         // and enrollment can retain the clip. `clip:true` tells the UI a ▶ exists.
         const clip = saveUtteranceWav(ctx.botId, pcm, startedAt.getTime());
+        // PROVENANCE ("by whom"): fuse the fresh voice fingerprint with the face
+        // identity STATE at speech-start (the last identity record as of then).
+        // One authoritative `who` stamped on the record (who.ts) — grounding &
+        // memory read it instead of re-deriving at render time.
+        const idRec = store.stateAt('identity', isoIst(startedAt));
+        const faces = (idRec?.payload as { faces?: FaceSignal[] } | undefined)?.faces;
+        const who = fuseWho(voice as VoiceSignal | undefined, bestFace(faces));
         const rec = makeSnapshot({
           botId: ctx.botId,
           component: ctx.component,
+          who,
           source: { id: ctx.streamId, kind: 'speech', device: 'bot-webrtc', host: 'station' },
           model: { name: tr.model, endpoint: SIDECAR_URL },
           from: startedAt, to: endedAt,
@@ -780,6 +792,7 @@ export function speechWatchProcessor(
             utteranceId, sttFinalAt: sttDoneAt,
             avgLogprob: tr.avgLogprob, noSpeechProb: tr.noSpeechProb, compressionRatio: tr.compressionRatio,
             voice, // who the voice sounded like (fingerprint) — the brain's hearing-identity
+            who,   // authoritative "by whom" (voice+face fused) — for the obs turn tag
           });
         }
       };

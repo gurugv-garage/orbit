@@ -14,6 +14,7 @@
  */
 
 import type { SnapshotRecord } from './snapshots.js';
+import { renderWho } from './who.js';
 import { reportGeminiCost } from './cost-report.js';
 
 const MODEL = process.env.PERCEPTION_SUMMARY_MODEL ?? 'gemini-2.5-flash';
@@ -309,12 +310,14 @@ export function stitch(records: SnapshotRecord[], windowFromIso?: string): strin
     } else if (r.source.kind === 'speech') {
       flushRuns();
       // LIVE PARAKEET (liveOnly) — kept only when NOT superseded by an enriched record (dropSupersededSpeech).
-      // WHO SAID IT: the voice FINGERPRINT (enrolled-gallery match, strong) wins; else fall back to
-      // the mouth-open visual heuristic (weak → "likely"). With the Gemini enricher off these
-      // records ARE the durable transcript, so the speaker attribution matters here.
-      const v = (r.payload as { voice?: { name?: string; match?: boolean } }).voice;
-      const speaker = v?.match && v.name ? v.name : activeSpeaker(sorted, r);
-      const tag = v?.match && v.name ? ` [${v.name} — voice match]` : speaker ? ` [likely ${speaker}]` : '';
+      // WHO SAID IT: read the authoritative `who` stamped at ingest (who.ts —
+      // voice + face fused into name+confidence+via). One consistent format
+      // instead of the old divergent "[X — voice match]" / "[likely X]" rules.
+      // Fall back to the mouth-open heuristic only for legacy records with no
+      // stamped `who`.
+      const tag = r.who && r.who.name
+        ? ` [${renderWho(r.who)}${r.who.via.length ? ` — ${r.who.via.join('+')}` : ''}]`
+        : (() => { const s = activeSpeaker(sorted, r); return s ? ` [likely ${s}]` : ''; })();
       const tier = (r.payload as { confTier?: string }).confTier
         ?? ((r.payload as { lowConfidence?: boolean }).lowConfidence ? 'shaky' : 'good');
       if (tier === 'garbage') {

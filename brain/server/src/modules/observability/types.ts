@@ -172,7 +172,9 @@ export interface TurnRecord {
    *  GET /api/perception/utterance-audio/<bot>/<audioStartMs> (audioStartMs =
    *  the trigger.utteranceId suffix). */
   stt?: { confTier?: string; avgLogprob?: number | null; noSpeechProb?: number | null;
-    compressionRatio?: number | null; voice?: { name: string; score?: number; match?: boolean } };
+    compressionRatio?: number | null; voice?: { name: string; score?: number; match?: boolean };
+    /** authoritative provenance — "by whom" — voice+face fused (who.ts). */
+    who?: { name: string | null; confidence: number; via: string[] } };
 }
 
 // ── cost aggregation (the Cost console tab) ─────────────────────────────────

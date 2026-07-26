@@ -12,6 +12,7 @@
 
 import type { StreamContext, StreamProcessor } from '../processor.js';
 import { makeSnapshot, type SnapshotStore } from '../snapshots.js';
+import { fuseWho, bestFace } from '../who.js';
 import type { FaceIdentity } from './face-recognition.js';
 
 /** How often to run face recognition (cheap; ~tens of ms per frame). */
@@ -158,6 +159,10 @@ export function identitySnapshotProcessor(
       store.add(makeSnapshot({
         botId: s.ctx.botId,
         component: s.ctx.component,
+        // PROVENANCE: face-only 'who' (no voice on an identity record). One
+        // authoritative tag so a vision-driven "who's here" reads the same
+        // envelope as a speech-driven "who spoke". (who.ts)
+        who: fuseWho(undefined, bestFace(present)),
         source: { id: s.ctx.streamId, kind: 'identity', device: 'bot-webrtc', host: 'station' },
         model: { name: 'face-api', endpoint: 'in-process' },
         from, to,

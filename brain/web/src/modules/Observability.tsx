@@ -16,7 +16,8 @@ interface SpeechVM { startedAt: number; endedAt?: number }
  *  (server: brain/conversation-state.ts AdmitTrace, riding trigger.window). */
 interface AdmitVM { rule?: string; mode?: string; windowSrc?: string; openedBy?: string; openedAt?: number; msToExpiry?: number }
 interface TriggerVM { kind: string; text?: string; via?: string; window?: AdmitVM; utteranceId?: string }
-interface SttVM { confTier?: string; avgLogprob?: number | null; noSpeechProb?: number | null; compressionRatio?: number | null; voice?: { name: string; score?: number; match?: boolean } }
+interface WhoVM { name: string | null; confidence: number; via: string[] }
+interface SttVM { confTier?: string; avgLogprob?: number | null; noSpeechProb?: number | null; compressionRatio?: number | null; voice?: { name: string; score?: number; match?: boolean }; who?: WhoVM }
 interface TurnVM { id: string; sessionId: string; source?: string; trigger?: TriggerVM; startedAt: number; endedAt?: number; ended: boolean; steps: StepVM[]; speech: SpeechVM[]; image?: string; stt?: SttVM; speechStopped?: string }
 
 interface StoredTool { toolCallId: string; toolName: string; args?: unknown; result?: string; isError?: boolean; startedAt?: number; endedAt?: number }
@@ -629,6 +630,26 @@ export function Observability() {
   );
 }
 
+/** The "by whom" provenance tag on a turn row — name + confidence + the
+ *  source(s) it was identified from (voice/face), or 'unknown'. One
+ *  authoritative answer (server: who.ts), shown on every turn. */
+function WhoBadge({ who }: { who?: WhoVM }) {
+  if (!who) return null; // no provenance on this turn (e.g. injected/self/task)
+  const pct = Math.round(who.confidence * 100);
+  if (!who.name) {
+    return <span className="pill sm" style={{ opacity: 0.6 }} title="couldn't identify the speaker from any signal">👤 unknown</span>;
+  }
+  // confidence-coded colour: high green, mid amber, low grey.
+  const col = who.confidence >= 0.6 ? '#8fd6a0' : who.confidence >= 0.3 ? '#e0b345' : '#889';
+  const src = who.via.length ? who.via.join('+') : 'inferred';
+  return (
+    <span className="pill sm" style={{ borderColor: col + '66', color: col }}
+      title={`identified as ${who.name} · ${pct}% confidence · from ${src}`}>
+      👤 {who.name} {pct}%{who.via.length ? ` · ${src}` : ''}
+    </span>
+  );
+}
+
 /** An INJECTED (no-audio) trigger id is '<source>:<13-digit-ts>' — 'debug:…',
  *  'webagent-console:…', etc. A real STT utterance id has a different shape, so
  *  this distinguishes "driven turn, no clip" from "spoken turn, has a clip". */
@@ -834,6 +855,9 @@ function TurnRow({ turn, open, onToggle, feedback, bot }: { turn: TurnVM; open: 
           );
         })()}
         {turn.trigger?.text && <span className="obs-turn-prompt" title={turn.trigger.text}>“{turn.trigger.text}”</span>}
+        {/* WHO said it — the authoritative provenance tag (voice+face fused).
+            name + confidence + source(s), or 'unknown'. On every turn row. */}
+        <WhoBadge who={turn.stt?.who} />
         <span className={`obs-turn-dur${dur(turn) > 4000 ? ' slow' : ''}`}>{fmtMs(dur(turn))}</span>
         <span className="muted sm">{turn.steps.length} step{turn.steps.length !== 1 ? 's' : ''}</span>
         <UsageChip u={turnUsage(turn)} title="turn total" />

@@ -116,7 +116,8 @@ export interface TurnRequest {
    *  `voice` = the utterance's voice fingerprint (hearing-identity): when it cleared
    *  the match bar the turn prompt names the speaker as the interlocutor. */
   stt?: { confTier?: string; avgLogprob?: number | null; noSpeechProb?: number | null; compressionRatio?: number | null;
-    voice?: { name: string; score?: number; match?: boolean } };
+    voice?: { name: string; score?: number; match?: boolean };
+    who?: { name: string | null; confidence: number; via: string[] } };
   /** How many times this turn is a MERGE-SUPERSEDE of a prior thinking turn
    *  (Addendum 10: speech heard mid-thinking cancels + re-asks with the
    *  addition folded in). Bounds the abort-restart loop (cap in brain index). */

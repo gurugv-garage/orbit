@@ -18,6 +18,7 @@
  */
 
 import { persistRecord, loadRecent } from './retention.js';
+import type { Who } from './who.js';
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
@@ -84,6 +85,10 @@ export interface SnapshotRecord {
   /** source component address (absent for station-produced records: summaries,
    *  bodymotion — their producer is the Brain, not a sensing component). */
   component?: ComponentAddr;
+  /** authoritative person-provenance — "by whom" — fused from all identity
+   *  signals at ingest (who.ts). Absent on records where the question doesn't
+   *  apply (bodymotion, summaries). name:null + confidence:0 = 'unknown'. */
+  who?: Who;
   source: SnapshotSource;
   model: { name: string; endpoint: string };
   interval: { from: string; to: string; durationMs: number };
@@ -94,12 +99,14 @@ export function makeSnapshot(args: {
   botId: string; source: SnapshotSource; model: { name: string; endpoint: string };
   from: Date; to: Date; payload: { text: string } & Record<string, unknown>;
   component?: ComponentAddr;
+  who?: Who;
 }): SnapshotRecord {
   return {
     ts: isoIst(args.from),
     tz: 'IST',
     botId: args.botId,
     ...(args.component ? { component: args.component } : {}),
+    ...(args.who ? { who: args.who } : {}),
     source: args.source,
     model: args.model,
     interval: {

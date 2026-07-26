@@ -37,6 +37,8 @@ export interface HeardUtterance {
   compressionRatio?: number | null;
   /** voice fingerprint (hearing-identity): best enrolled candidate + match flag. */
   voice?: { name: string; score?: number; match?: boolean };
+  /** authoritative provenance — voice+face fused (who.ts): name+confidence+via. */
+  who?: { name: string | null; confidence: number; via: string[] };
 }
 
 export class BusyQueue {
