@@ -62,7 +62,7 @@ def evidence(dock):
         ev["ego_err"] = str(e)[:50]
     # span-summaries + raw counts straight from disk (the station writes them). HERE is
     # docs/decision-traces/experiments/ego-sim/scripts → 5 levels up to the repo root.
-    root = os.path.join(HERE, "../../../../../orbit-station/server/.data/perception/records", dock)
+    root = os.path.join(HERE, "../../../../../brain/server/.data/perception/records", dock)
     root = os.path.normpath(root)
     try:
         ss = os.path.join(root, "span-summaries.jsonl")

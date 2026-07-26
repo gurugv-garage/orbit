@@ -18,7 +18,7 @@ Purely static — reads .data on disk, no station required.
 import json, glob, os, sys
 from datetime import datetime
 
-ROOT = "/Users/guru/garage/orbit/orbit-station/server/.data"
+ROOT = "/Users/guru/garage/orbit/brain/server/.data"
 DOCK = sys.argv[1] if len(sys.argv) > 1 else "dock-redmi"
 CONTEXT_WINDOW_MS = 4 * 60 * 1000   # look back 4 min for conversation context
 MAX_CONTEXT_MSGS = 8

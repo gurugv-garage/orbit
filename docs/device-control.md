@@ -78,7 +78,7 @@ shell.** Two facts that shape the build:
 
 ## 2. Surface: a station brain tool, not an on-phone capability
 
-Per [CLAUDE.md](../CLAUDE.md), **the brain lives in orbit-station**, the phone
+Per [CLAUDE.md](../CLAUDE.md), **the brain lives in brain**, the phone
 is the FACE + (now) the actuator. So device-control is exposed as a **station
 brain tool** that RPCs *down* to the phone — identical in shape to `set_face`.
 The phone never decides to run a command on its own; the LLM (in the station)
@@ -140,14 +140,14 @@ Shizuku needs a start each boot (unless rooted). Reuse the skills' existing
 
 ## 5. Build outline (where each piece slots in)
 
-**Station** (`orbit-station/server/src/modules/brain/`):
+**Station** (`brain/server/src/modules/brain/`):
 - `schemas.ts` — `runDeviceCommandSchema` (one `command` string + optional
   `timeoutMs`) modeled on `setFaceSchema`.
 - `tools.ts` — a `tool('run_device_command', …)` entry modeled on `set_face`
   (tools.ts:404-416), config-gated by `brainDeviceControl`. Uses existing
   `deps.rpc` / `deps.dock` / `deps.getTurnContext` (no new deps), `cap:'device-control'`.
 
-**Phone** (`node-dock/app`):
+**Phone** (`bot-desk-d1/app`):
 - Gradle: `shizuku-api` + `shizuku-provider` (`libs.versions.toml` + `build.gradle.kts`).
 - `AndroidManifest.xml`: the `rikka.shizuku.ShizukuProvider` `<provider>`.
 - **new** `…/dock/device/ShizukuShell.kt`: `isReady()`, allowlist gate, `run()`
@@ -168,7 +168,7 @@ Shizuku needs a start each boot (unless rooted). Reuse the skills' existing
 5. Full loop: enable `brainDeviceControl`; drive a turn ("take a screenshot of
    yourself"); confirm in the obs trace tool-call → tool-result → narration, and
    the artifact on the phone.
-6. Builds: `cd orbit-station && npm run build`; `cd node-dock/app &&
+6. Builds: `cd brain && npm run build`; `cd bot-desk-d1/app &&
    ./gradlew :app:installDebug && ./gradlew test`.
 
 ## 7. Decision log

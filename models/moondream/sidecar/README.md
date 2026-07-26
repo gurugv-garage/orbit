@@ -1,6 +1,6 @@
 # moondream sidecar
 
-The local HTTP service orbit-station's perception processor calls to turn a
+The local HTTP service brain's perception processor calls to turn a
 frame + instruction into an answer. One interface, two backends — prod starts on
 md2, swaps to md3 with a flag, and the orbit TS side never changes.
 

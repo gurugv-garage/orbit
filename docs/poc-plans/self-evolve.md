@@ -53,7 +53,7 @@ already has `read_file`/`edit_file`/`run_command` over its own host — in princ
 grep its own source, curl its own REST APIs, read its own data files, and answer nearly
 everything. If that's true, the real gaps are only:
 
-- **self-knowledge** — it has no idea it *is* orbit-station, where its code/data/APIs live,
+- **self-knowledge** — it has no idea it *is* brain, where its code/data/APIs live,
   or that investigating itself is even an option (the base prompt is persona+embodiment only);
 - **prompt shape** — orbit's assembled prompt (persona, speak-aloud discipline, grounding,
   ego) may confuse pi's coding behavior — a "be brief, you're spoken aloud" agent is a bad
@@ -70,19 +70,19 @@ Reachability of each self-surface, as built:
 
 | Surface | Data exists? | Brain can reach it? |
 |---|---|---|
-| Own source code | ✓ the repo | ✓ `read_file`/`write_file`/`edit_file`/`run_command` when `brainFileAccess` on ([filetools.ts](../../orbit-station/server/src/modules/brain/filetools.ts)) |
-| System prompt composition | ✓ `buildSystemPrompt` ([prompt.ts](../../orbit-station/server/src/modules/brain/prompt.ts):127) + snapshot in obs `SessionEnrichment.profile` | ✗ no tool; not described in prompt |
+| Own source code | ✓ the repo | ✓ `read_file`/`write_file`/`edit_file`/`run_command` when `brainFileAccess` on ([filetools.ts](../../brain/server/src/modules/brain/filetools.ts)) |
+| System prompt composition | ✓ `buildSystemPrompt` ([prompt.ts](../../brain/server/src/modules/brain/prompt.ts):127) + snapshot in obs `SessionEnrichment.profile` | ✗ no tool; not described in prompt |
 | Architecture / module map | ✓ CLAUDE.md, docs/ | ✗ zero structural self-knowledge in prompt |
-| Config keys + values | ✓ registry w/ descriptions+schemas ([registry.ts](../../orbit-station/server/src/modules/config/registry.ts):163-277), live per-turn reads; `PATCH /api/config` | ◐ reachable via `run_command` curl in theory; brain doesn't know the endpoint or keys exist |
+| Config keys + values | ✓ registry w/ descriptions+schemas ([registry.ts](../../brain/server/src/modules/config/registry.ts):163-277), live per-turn reads; `PATCH /api/config` | ◐ reachable via `run_command` curl in theory; brain doesn't know the endpoint or keys exist |
 | Turn trace (prompts, tool args, results, timings, cost) | ✓ obs SQLite `obs_turns` + FTS5, ~2000 turns; REST `/api/observability/*` | ◐ `inspect_observability` returns timings/health only — NOT the recorded content |
-| Addressed-decision ("was that for me?") | ✓ 50-entry in-memory ring + `SessionEnrichment.addressed` ([brain/index.ts](../../orbit-station/server/src/modules/brain/index.ts):646) | ✗ REST-only (`/debug/addressed`), non-persistent |
+| Addressed-decision ("was that for me?") | ✓ 50-entry in-memory ring + `SessionEnrichment.addressed` ([brain/index.ts](../../brain/server/src/modules/brain/index.ts):646) | ✗ REST-only (`/debug/addressed`), non-persistent |
 | Ego (who am I) | ✓ `.data/ego/<dock>/ego.md` + trace of past selves | ◐ injected passively every turn; readable via file tools |
 | Perception now | ✓ grounding + snapshots | ✓ passive grounding + `force_get_current` |
 | Perception recall / memory | ✓ MemoryStore (SQLite + embeddings) | ✓ `recall_memory` family |
 | Body state | ✓ digest, lease, pose; REST `/api/bodylink/*` | ◐ one passive pose line |
 | LLM spend | ✓ `/api/observability/cost/*` | ◐ curl-able, unknown to the model |
 | Station server logs | ✗ **stdout only, no file** | ✗ blind |
-| Sidecar logs (STT/vision) | ✗ **spawned `stdio:'ignore'`** ([sidecars.ts](../../orbit-station/server/src/modules/perception/sidecars.ts):112) | ✗ blind |
+| Sidecar logs (STT/vision) | ✗ **spawned `stdio:'ignore'`** ([sidecars.ts](../../brain/server/src/modules/perception/sidecars.ts):112) | ✗ blind |
 | Task logs | ✓ `task.log` per instance | ✓ `get_task_status` tail |
 | Session history (past conversations) | ✓ `.data/brain/<dock>/s-*.json` + summaries | ◐ current transcript + one summary; older via file tools |
 
@@ -201,7 +201,7 @@ the ⚑ stories (injected paths prove mechanism only — verify in the user's mo
   utterance through the real addressed→turn path. Poll
   `/api/observability/sessions/:id` until the turn reaches a terminal state; save the
   full turn JSON. (Run-1 driver: a ~70-line python script; commit as
-  `orbit-station/scripts/self-evolve-battery.mjs` when the battery stabilizes.)
+  `brain/scripts/self-evolve-battery.mjs` when the battery stabilizes.)
 - **Unaddressed staging:** `POST /:dock/debug/hear {text}` — feeds an utterance with NO
   tap (drives the real skip/busy-queue path); `debug/event` for raw taps/vad if needed.
 - **Grade from ground truth,** never from the reply alone: the obs trace shows which

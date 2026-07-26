@@ -83,7 +83,7 @@ What the harness lets us measure (the real STT pain points):
 
 ### The judging console (the human-in-the-loop tool)
 
-A console in orbit-station to make capture judging *fast and visual*: play the
+A console in brain to make capture judging *fast and visual*: play the
 recorded **A/V with the snapshot timeline synced to playback time**. As the video
 plays (or you scrub), it shows exactly **which vision snapshot + STT transcript were
 produced at that moment**, aligned in time — so you can judge "did capture match

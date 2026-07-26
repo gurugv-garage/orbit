@@ -79,8 +79,8 @@ on-device ML stacks — ML Kit (face) and ONNX Runtime (FER + Silero VAD) — so
 
 ## REQUIRED separate server change
 
-orbit-station must learn the new `kind`s or the phone publishes into the void (harmless
-meanwhile). Locate ingest: `grep -rn "recognize-request\|perception" orbit-station/server/src/modules/`
+brain must learn the new `kind`s or the phone publishes into the void (harmless
+meanwhile). Locate ingest: `grep -rn "recognize-request\|perception" brain/server/src/modules/`
 — likely `modules/brain` (per-dock session context) or a `modules/perception` consumer. Feed
 `gesture`/`pose` into the per-dock brain context where `identity`/`presence` already ground
 the LLM. Not designed.
@@ -96,11 +96,11 @@ the LLM. Not designed.
 
 ## Files in scope (when implemented)
 
-- `node-dock/app/.../perception/MediaPipeVision.kt` — new
-- `node-dock/app/.../perception/FaceTracker.kt` — `onVisionFrame` hook (:59 / :304)
-- `node-dock/app/.../perception/PerceptionEvent.kt` — `HandGesture`, `BodyPose`
-- `node-dock/app/.../ui/DockScreen.kt` — construct VisionPipeline (~:223), publish effect
+- `bot-desk-d1/app/.../perception/MediaPipeVision.kt` — new
+- `bot-desk-d1/app/.../perception/FaceTracker.kt` — `onVisionFrame` hook (:59 / :304)
+- `bot-desk-d1/app/.../perception/PerceptionEvent.kt` — `HandGesture`, `BodyPose`
+- `bot-desk-d1/app/.../ui/DockScreen.kt` — construct VisionPipeline (~:223), publish effect
   (~:319 template), dispose
-- `node-dock/app/app/build.gradle.kts` + `gradle/libs.versions.toml` +
+- `bot-desk-d1/app/app/build.gradle.kts` + `gradle/libs.versions.toml` +
   `scripts/fetch-models.sh` + `.gitignore`
-- *(separate)* `orbit-station/server/src/modules/…` — consume `gesture`/`pose`
+- *(separate)* `brain/server/src/modules/…` — consume `gesture`/`pose`

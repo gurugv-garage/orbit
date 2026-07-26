@@ -128,8 +128,8 @@ like the phone is broken.
 ## Deploying: use the script
 
 ```bash
-# bump versionCode in node-dock/app/app/build.gradle.kts FIRST (it's the OTA gate)
-orbit-station/scripts/ota-app-deploy.sh 47 dock-redmi
+# bump versionCode in bot-desk-d1/app/app/build.gradle.kts FIRST (it's the OTA gate)
+brain/scripts/ota-app-deploy.sh 47 dock-redmi
 ```
 
 It handles all three silent-failure modes below (stage race, zero peers, stale

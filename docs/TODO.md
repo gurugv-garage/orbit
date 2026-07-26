@@ -1,6 +1,6 @@
 # orbit — TODO
 
-Progress tracker for the orbit platform. Pieces per `PLAN.md`: **node-rover** (mobile robot), **node-dock** (desk companion), **plat** (central agent + WebRTC SFU). Within each: sim → real hardware. Check items as they ship.
+Progress tracker for the orbit platform. Pieces per `PLAN.md`: **node-rover** (mobile robot), **bot-desk-d1** (desk companion), **plat** (central agent + WebRTC SFU). Within each: sim → real hardware. Check items as they ship.
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open question/blocked
 
@@ -14,14 +14,14 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
   - [1.3 Sim — manipulation](#13-sim--manipulation)
   - [1.4 Sim — agent interface](#14-sim--agent-interface)
   - [1.5 Hardware (later — sim must be solid first)](#15-hardware-later--sim-must-be-solid-first)
-- [2 · node-dock (Android phone per location, optional servo body)](#2--node-dock-android-phone-per-location-optional-servo-body)
+- [2 · bot-desk-d1 (Android phone per location, optional servo body)](#2--bot-desk-d1-android-phone-per-location-optional-servo-body)
   - [2.1 Single-node MVP (phone at one location → plat)](#21-single-node-mvp-phone-at-one-location--plat)
   - [2.2 Multi-node (2+ phones)](#22-multi-node-2-phones)
   - [2.3 Hardening (per `PLAN.md` Section 4 risks)](#23-hardening-per-planmd-section-4-risks)
   - [2.5 Self-update (OTA) — see [ota.md](ota.md)](#25-self-update-ota--see-otamdotamd)
   - [2.4 Fallback path (if Android proves too painful)](#24-fallback-path-if-android-proves-too-painful)
-- [3 · plat → orbit-station (laptop / home server / cloud)](#3--plat--orbit-station-laptop--home-server--cloud)
-  - [3.0 orbit-station control plane](#30-orbit-station-control-plane)
+- [3 · plat → brain (laptop / home server / cloud)](#3--plat--brain-laptop--home-server--cloud)
+  - [3.0 brain control plane](#30-brain-control-plane)
   - [3.1 Audio pipeline — ▸ SUPERSEDED by the built perception/media stack](#31-audio-pipeline---superseded-by-the-built-perceptionmedia-stack)
   - [3.2 Vision pipeline — ▸ SUPERSEDED by the built perception pipeline](#32-vision-pipeline---superseded-by-the-built-perception-pipeline)
   - [3.3 LLM orchestration — ▸ BUILT as the server brain](#33-llm-orchestration---built-as-the-server-brain)
@@ -30,12 +30,12 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
   - [3.6 Degradation modes](#36-degradation-modes)
 - [4 · Behaviors (end-user-visible)](#4--behaviors-end-user-visible)
 - [5 · Backlog — features parked for later](#5--backlog--features-parked-for-later)
-  - [node-dock](#node-dock)
+  - [bot-desk-d1](#bot-desk-d1)
   - [node-rover](#node-rover)
   - [Shared (dock ↔ rover, first feature that requires plat)](#shared-dock--rover-first-feature-that-requires-plat)
 - [6 · Open questions (from PLAN.md Section 8)](#6--open-questions-from-planmd-section-8)
   - [node-rover](#node-rover-1)
-  - [node-dock](#node-dock-1)
+  - [bot-desk-d1](#bot-desk-d1-1)
   - [plat](#plat)
   - [Cross-cutting](#cross-cutting)
 <!-- /TOC -->
@@ -127,7 +127,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 
 ---
 
-## 2 · node-dock (Android phone per location, optional servo body)
+## 2 · bot-desk-d1 (Android phone per location, optional servo body)
 
 ### 2.1 Single-node MVP (phone at one location → plat)
 - [ ] Inventory which phones are available; confirm at least one is Pixel-class
@@ -182,7 +182,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 - [ ] CI: build app against next Android beta to catch API regressions early
 
 ### 2.5 Self-update (OTA) — see [ota.md](ota.md)
-- [x] orbit-station `ota` module: artifact store, REST (serve/build/announce),
+- [x] brain `ota` module: artifact store, REST (serve/build/announce),
   version-compare on connect + heartbeat, tmux-backed builds, release notes
 - [x] Console Updates tab: per-target cards, trigger buttons, live phase bar,
   attachable build session; build numbers on Overview + roster
@@ -204,14 +204,14 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 
 ---
 
-## 3 · plat → orbit-station (laptop / home server / cloud)
+## 3 · plat → brain (laptop / home server / cloud)
 
-> **Renamed `plat` → `orbit-station` + split (2026-06-02).** The **control
-> plane** is built (`orbit-station/`, Node/TS): one WebSocket, browser UI, and
+> **Renamed `plat` → `brain` + split (2026-06-02).** The **control
+> plane** is built (`brain/`, Node/TS): one WebSocket, browser UI, and
 > modules — brain (the dock's server-side LLM loop), observability, config push,
 > bodylink, bench viewer, ota, **media** (WebRTC SFU + processing
 > tap) and **perception** (the on-device understanding pipeline). See
-> `orbit-station/README.md` + `TESTING.md`.
+> `brain/README.md` + `TESTING.md`.
 >
 > **Architecture has moved on from §3.1-3.4 below.** Those checkboxes describe the
 > ORIGINAL `plat` media plan (LiveKit + faster-whisper + Piper + MediaPipe +
@@ -226,7 +226,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 > tested on hardware). §3.1-3.4 are kept as the historical plan; the ▸ notes mark
 > what superseded each.
 
-### 3.0 orbit-station control plane
+### 3.0 brain control plane
 - [x] **Conversation-quality wave (2026-07-13, branch `conv-quality-july-13`)** — the
   busy-queue black hole fixed (settle-point drain, nothing heard is silently lost),
   reflex voice-stop/pause/dismissal ("stop"/"wait"/"shut up" — app build 31 actually
@@ -301,7 +301,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 - [ ] On-demand object detection for "find the X" — *not built (the VLM covers describe)*
 
 ### 3.3 LLM orchestration — ▸ BUILT as the server brain
-> The dock's LLM loop runs in `orbit-station/modules/brain/` (embedded TS pi); see
+> The dock's LLM loop runs in `brain/modules/brain/` (embedded TS pi); see
 > [brain.md](brain.md). Model is config (`brainModel`, default
 > gemini-2.5-flash; any provider). Tools, per-dock sessions, autonomous/`self` turns,
 > grounding, memory, and the proactive gate are all wired
@@ -360,15 +360,15 @@ live") for the lens used to evaluate where each lives. Each is sized rough-T-shi
 (S/M/L) and tagged with the most likely host: **dock**, **rover**, **plat**,
 or **shared**.
 
-### node-dock
+### bot-desk-d1
 
 - [x] **BodyLink (Brain side) — sim path** — DONE. Protocol designed
-  ([../node-dock/bodylink/DESIGN.md](../node-dock/bodylink/DESIGN.md)), Python
-  MuJoCo sim built (`node-dock/bodylink/sim/`, 30/30 integration tests pass),
+  ([../bot-desk-d1/bodylink/DESIGN.md](../bot-desk-d1/bodylink/DESIGN.md)), Python
+  MuJoCo sim built (`bot-desk-d1/bodylink/sim/`, 30/30 integration tests pass),
   Kotlin `BodyLinkComms` client wired into the dock app, 4 part-specific LLM
   tools registered, live body-state badge on the main screen. Verified
   end-to-end on AVD + physical phone: LLM picks tools, sim moves, badge
-  updates. See [../node-dock/app/PLAN.md](../node-dock/app/PLAN.md)
+  updates. See [../bot-desk-d1/app/PLAN.md](../bot-desk-d1/app/PLAN.md)
   §M7 for the full breakdown.
 - [ ] **BodyLink stage 3** — Compose schematic robot canvas (replace the
   text body badge with a live stick-figure drawn from BodyState).
@@ -379,9 +379,9 @@ or **shared**.
   re-enable for phone-side use).
 - [x] **BodyLink ESP32 firmware** — native ESP-IDF on the XIAO ESP32-S3
   (esp_wifi + esp_http_server WS + mcpwm servo + station_link client).
-  Runs on hardware, dials orbit-station, obeys console commands. Hardware
+  Runs on hardware, dials brain, obeys console commands. Hardware
   (BOM, assembly, 3D-print SCAD/STL) at
-  [../node-dock/hardware/](../node-dock/hardware/); physical body assembly
+  [../bot-desk-d1/hardware/](../bot-desk-d1/hardware/); physical body assembly
   still pending.
 - [x] **(A) Persistent memory / conversation history** — DONE, server-side. The
   per-dock **memory store** (sqlite via the perception module: type/subject/lineage +
@@ -441,7 +441,7 @@ or **shared**.
 - [?] Chassis fabrication: 3D-printed vs laser-cut acrylic
 - [?] Battery retrofit timing (after sim → real hardware milestone)
 
-### node-dock
+### bot-desk-d1
 - [?] Which specific phones are on hand
 - [?] Charge-limiting approach finalized
 - [?] Fork HA Companion vs write Kotlin app from scratch

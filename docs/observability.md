@@ -12,7 +12,7 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 - [REST (all under /api)](#rest-all-under-api)
 - [Driving it for tests (no live mic needed)](#driving-it-for-tests-no-live-mic-needed)
 - [conv_events vocabulary (lane · type → meaning)](#conv_events-vocabulary-lane--type--meaning)
-- [On disk (all self-pruning, cwd = orbit-station)](#on-disk-all-self-pruning-cwd--orbit-station)
+- [On disk (all self-pruning, cwd = brain)](#on-disk-all-self-pruning-cwd--brain)
 - [Key gate thresholds (context for reading events; all env-tunable)](#key-gate-thresholds-context-for-reading-events-all-env-tunable)
 - [How to debug an incident (recipe)](#how-to-debug-an-incident-recipe)
 - [Beyond the conversation pipeline (whole-system observability)](#beyond-the-conversation-pipeline-whole-system-observability)
@@ -126,7 +126,7 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
   {heldMs}, `tts-play-start`, `speak-edge` {rising}, `face-state` {from,to},
   `state-heal` {from}. Carries deviceTs; ts−deviceTs ≈ skew+transit.
 
-## On disk (all self-pruning, cwd = orbit-station)
+## On disk (all self-pruning, cwd = brain)
 
 - `orbit.db` — tables `conv_events`, `obs_sessions`, `obs_turns`, `obs_fts`,
   `obs_requests` (gzipped exact LLM requests, ~1wk byte-ring).

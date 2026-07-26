@@ -15,7 +15,7 @@ import json, glob, os, sys, re
 from datetime import datetime
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
-DATA = os.path.join(ROOT, "orbit-station/server/.data")
+DATA = os.path.join(ROOT, "brain/server/.data")
 DOCK = sys.argv[1] if len(sys.argv) > 1 else "dock-redmi"
 MAX_TURNS = int(sys.argv[2]) if len(sys.argv) > 2 else 120
 OUT = os.path.join(os.path.dirname(__file__), f"../inputs/experience-{DOCK}.txt")

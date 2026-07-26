@@ -1,0 +1,7 @@
+.pio/
+.vscode/
+managed_components/
+dependencies.lock
+sdkconfig.seeed_xiao_esp32s3
+poc-out/
+include/secrets.h

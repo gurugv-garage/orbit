@@ -90,7 +90,7 @@ other.
 
 The user wants notifications to carry **text, image, audio/voice, video** and an
 **option to speak it out.** The dock's current rendering surface (verified against
-`node-dock/app`) constrains this hard, and the plan must be honest about it:
+`bot-desk-d1/app`) constrains this hard, and the plan must be honest about it:
 
 | Media | Can the dock render it now? | Delivery |
 |---|---|---|
@@ -103,7 +103,7 @@ The user wants notifications to carry **text, image, audio/voice, video** and an
 > **CORRECTION (from §10 pressure test).** An earlier draft of this table claimed a
 > notification could speak by sending a standalone `speak` frame with a synthetic
 > `turnId`, because `DockTts` holds no turn state. **That is wrong.** `onSpeak`
-> ([RemoteBrain.kt:521](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/agent/RemoteBrain.kt#L521))
+> ([RemoteBrain.kt:521](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/agent/RemoteBrain.kt#L521))
 > **drops any `speak` frame whose `turnId` ≠ `currentTurnId`**, and `currentTurnId`
 > is only set when a real turn starts (user turn, or an *adopted* autonomous turn). A
 > raw notification speak frame would be silently dropped. The **only** way to make the
@@ -306,13 +306,13 @@ rather than trusting the design prose. Verdicts:
 
 - **"Speak a notification with a raw `speak` frame + synthetic `turnId`." → FALSE.**
   `onSpeak` drops any frame whose `turnId` ≠ `currentTurnId`
-  ([RemoteBrain.kt:521](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/agent/RemoteBrain.kt#L521)),
+  ([RemoteBrain.kt:521](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/agent/RemoteBrain.kt#L521)),
   and `currentTurnId` is only set when a real turn starts. The shortcut never existed.
   **Impact: none on the design** — §4b already routes speak through one autonomous turn,
   which is the only working path. The §3 table was corrected.
 - **"Delivery copies `task-digest` (directed frame, 3 s sweep, free crash-recovery)." → TRUE,**
   with one caveat: the sweep is unconditional and directed frames **bypass the hub's
-  1 MB backpressure shed** ([websocket-gateway.ts:146](../../orbit-station/server/src/core/websocket-gateway.ts#L146)).
+  1 MB backpressure shed** ([websocket-gateway.ts:146](../../brain/server/src/core/websocket-gateway.ts#L146)).
   task-digest is tiny (4 string fields, no images), so this is free **today**. A
   notification digest carrying **base64 images re-pushed every 3 s** is a real cost
   cliff (~165 KB/s for 10 images). Mitigation already deferred in §6.1 (images via asset
@@ -320,7 +320,7 @@ rather than trusting the design prose. Verdicts:
 - **Persistence + producer wiring → SOUND, with the concurrency gap noted in §5.**
   The data-root + tmp-rename pattern is proven; the clean task-finish hook is right after
   `enqueueAutonomousTurn` in `onTaskSignal`
-  ([brain/index.ts:120](../../orbit-station/server/src/modules/brain/index.ts#L120)).
+  ([brain/index.ts:120](../../brain/server/src/modules/brain/index.ts#L120)).
   The only real gap was concurrent writers, fixed structurally (single-owner store, §5).
 
 **Conclusion: no POC needed.** The one uncertainty (speak-out-of-turn) resolved *toward*
@@ -338,7 +338,7 @@ it produced two facts that reshape — and currently deflate — the idea:
 
 1. **The queue is server-side, not on the client.** It's `#autoQueue` in
    `DockBrainSession`
-   ([session.ts:164](../../orbit-station/server/src/modules/brain/session.ts#L164)) —
+   ([session.ts:164](../../brain/server/src/modules/brain/session.ts#L164)) —
    per-dock, in-memory, bounded to 4, drained when idle. The phone has **no message
    queue**; `DockTts.pending` is only a TTS sentence buffer, and the phone is otherwise a
    pure renderer of the current turn.

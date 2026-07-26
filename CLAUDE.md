@@ -1,116 +1,142 @@
 # orbit — personal robotics platform
 
-Multi-device personal robotics: a mobile floor robot (**node-rover**), one or
-more stationary desk companions (**node-dock**), and a central service that
-bridges them (**orbit-station**, formerly `plat`). The orbit root is the repo
-root; all paths in these docs are relative to it.
+Multi-device personal robotics on the **one-Brain model**
+([docs/inprogress/terminology.md](docs/inprogress/terminology.md) — the domain
+vocabulary): one central **Brain** (`brain/`, the Node/TS server + console)
+with a distributed body of **BotComponents**; **Bots** are the applications a
+user talks to, each a binding of components. Hardware folders are named
+`bot-<kind>-<model>` (desk companions `bot-desk-d1/`, sensory rovers
+`bot-rover-r1/`); model is name-only, no logic is model-aware. The orbit root
+is the repo root; all paths in these docs are relative to it.
 
 ## Layout
 
 | Folder | What | State |
 |---|---|---|
-| `docs/` | PLAN.md (architecture + decision log), TODO.md (progress) — **read these first**; `decision-traces/` (why a thing was built, as it happened), `modules/` (frozen as-built docs for a self-contained feature/module, e.g. [runtime-dock-binding](docs/modules/runtime-dock-binding.md)) | living |
-| `node-dock/` | Stationary desk companion: an Android phone (face UI + camera/mic perception + TTS) and an ESP32 servo body. **The LLM brain and body control live in orbit-station** (server brain — [docs/decision-traces/server-brain-impl.md](docs/decision-traces/server-brain-impl.md)); the phone and ESP32 are both station WS clients and never talk to each other | **active** |
-| `node-rover/` | Mobile floor robot, linorobot2-based, ROS2. Sim works through nav; hardware/manipulation next | sim done |
-| `orbit-station/` | Central **brain + control plane**: Node/TS, one WebSocket for all firmware/apps, browser UI. Modules: **brain** (per-dock pi agent sessions — the dock's LLM loop), docks (registry + capability routing), observability (Session/Turn/Step traces), config push, bodylink (motion executor + console), bench viewer, ota (self-update for body + app — [docs/ota.md](docs/ota.md)). (Renamed from `plat`; the WebRTC/STT/TTS **media brain** from PLAN.md §5 is a separate later sidecar, not this.) | **active** |
+| `docs/` | PLAN.md (architecture + decision log), TODO.md (progress) — **read these first**; `inprogress/terminology.md` (the v2 domain model), `decision-traces/` (why a thing was built, as it happened), `modules/` (frozen as-built docs, e.g. [runtime-bot-binding](docs/modules/runtime-bot-binding.md)) | living |
+| `bot-desk-d1/` | Desk companion hardware, model d1: an Android phone (face UI, camera/mic, TTS) + an ESP32 servo body. **All intelligence lives in the Brain** ([docs/decision-traces/server-brain-impl.md](docs/decision-traces/server-brain-impl.md)); phone and ESP32 are both Brain WS clients and never talk to each other | **active** |
+| `bot-rover-r1/` | Sensory rover hardware, model r1 (no wheels yet): XIAO ESP32-S3 Sense camera+mic board streaming to the Brain over a binary WS; OTA-capable (poll model). [bot-rover-r1/README.md](bot-rover-r1/README.md). (The old ROS2 `node-rover/` is retired — git history only) | **active** |
+| `brain/` | The **Brain** — central intelligence + control plane (renamed from `orbit-station`): Node/TS, one WebSocket for all firmware/apps, browser console. See module list below | **active** |
 
-## node-dock (the part under active development)
+## Domain words (used everywhere below)
 
-A phone runs a sideloaded Android/Kotlin/Compose app that is the dock's FACE:
-camera/mic perception, STT, TTS, and the face UI. The agentic loop (LLM with
-tool-calling) runs in **orbit-station** (`modules/brain/`, embedding upstream
-TS pi); the app's `RemoteBrain` ships turn-requests up the station WS and
-renders the brain's `speak`/`tool-call`/`turn-status` frames as dock UX. Body
-motion is driven by the station too — the phone only displays a ~1 Hz body
-digest. Wire protocol + design: [docs/decision-traces/server-brain-impl.md](docs/decision-traces/server-brain-impl.md).
-Brain **extension capabilities** (exposing pi's own documented surface — Skills,
-Extensions/`registerTool`, Custom Models/Providers — a committed goal, not yet
-built): [docs/decision-traces/server-brain-selfmod.md](docs/decision-traces/server-brain-selfmod.md).
+- **Brain** — the one entity; `brain/` is its code. There is exactly one.
+- **BotComponent** — a physical endpoint (phone app, ESP32 body, rover board).
+  Its **definition** is the wire `kind` (e.g. `dock-android-app`,
+  `dock-body-fw-c3`, `rover-esp32-sense`) — declared in
+  `brain/server/src/core/definitions.ts` (streams, caps, config; the OTA target).
+- **Bot** — what a user interacts with: a named binding of components
+  (e.g. `dock-redmi`, a *bot-desk-d1*). Today's code/wire word for a bot
+  instance is still `bot` (legacy `dock` accepted on the wire).
+- Routing is by **declaration** (`Directory.resolveFunction` — streams a
+  definition emits / command surfaces it consumes); `caps` is display-only.
+
+## bot-desk-d1 (desk companion)
+
+A phone runs a sideloaded Android/Kotlin/Compose app that is the bot's FACE:
+camera/mic capture, TTS voicing, and the face UI. The agentic loop (LLM with
+tool-calling) runs in the Brain (`modules/brain/`, embedding upstream TS pi);
+the app's `RemoteBrain` ships turn-requests up the WS (`StationLink` — code
+name unchanged) and renders `speak`/`tool-call`/`turn-status` frames as UX.
+Body motion is Brain-driven too — the phone only displays a ~1 Hz body digest.
+Wire protocol + design: [docs/decision-traces/server-brain-impl.md](docs/decision-traces/server-brain-impl.md).
+Brain **extension capabilities** (Skills, Extensions/`registerTool`, Custom
+Models/Providers — committed goal, not yet built):
+[docs/decision-traces/server-brain-selfmod.md](docs/decision-traces/server-brain-selfmod.md).
 
 Subfolders: **`app/`** (the Android app — Gradle root, see below),
-**`body-firmware/`** (the ESP32 servo controller, `dock_body_v0`; see Firmware
-below), **`bodylink/`** (the original phone↔ESP32 WebSocket protocol —
-`DESIGN.md` + a `sim/` body simulator; §3 message shapes still define the
-station↔ESP32 `bodylink` topic), **`hardware/`** (physical build —
-`3dprinting/`).
+**`body-firmware/`** (the ESP32 servo controller, `dock_body_v0`),
+**`bodylink/`** (the original phone↔ESP32 protocol — `DESIGN.md` + a `sim/`
+body simulator; §3 message shapes still define the Brain↔ESP32 `bodylink`
+topic), **`hardware/`** (physical build — `3dprinting/`).
 
-### Build & run (node-dock/app — Gradle root is `node-dock/app/`)
+### Build & run (bot-desk-d1/app — Gradle root is `bot-desk-d1/app/`)
 
 ```bash
-cd node-dock/app
+cd bot-desk-d1/app
 cp local.properties.template local.properties   # then fill in SDK path + STATION_URL/DOCK_NAME
 ./gradlew :app:installDebug                       # build + sideload to a connected phone
 ./gradlew test                                    # unit tests (pure-JVM, no device)
 ```
 
-One Gradle module, **`:app`** — Compose UI, perception, audio, the station
+One Gradle module, **`:app`** — Compose UI, perception capture, audio, the WS
 link (`StationLink`) and the brain facade (`RemoteBrain`). No LLM transport,
-no API keys: model + persona + provider keys are station config
-(`orbit-station/.env` + the config console). The server-brain cutover deleted
-the old `:agent-core` (vendored pi-kt; its Session/Turn/Step vocabulary doc
-moved to [docs/brain.md](docs/brain.md)) and the `:bench` harness
-code (`bench/cases` + committed `bench/results/` snapshots remain as the
-benchmark record; a TS re-run harness against `modules/brain/` is future
-work). Debug builds register `DebugTestReceiver` — drive turns over adb:
-`adb shell am broadcast -a dev.orbit.dock.debug.SAY -e text '…'`.
+no API keys: model + persona + provider keys are Brain config (`brain/.env` +
+the config console). Debug builds register `DebugTestReceiver` — drive turns
+over adb: `adb shell am broadcast -a dev.orbit.dock.debug.SAY -e text '…'`
+(or headless via REST: `POST /api/brain/:bot/debug/hear {text}`).
 
-### Firmware (node-dock/body-firmware/dock_body_v0)
+### Firmware (bot-desk-d1/body-firmware/dock_body_v0)
 
-ESP32 (Seeed XIAO) servo controller, native **ESP-IDF** via **PlatformIO**.
-Build/flash with `pio run` / `pio run -t upload`. Dual-slot OTA partitions +
-rollback; after the first cabled flash, updates are over-the-air from
-orbit-station (`station_ota.c`; see [docs/ota.md](docs/ota.md)). Build/version in
-`include/version.h` (`BL_FW_BUILD` is the OTA gate). The `.vscode/` include paths
-are machine-specific (regenerated by PlatformIO; gitignored).
+ESP32 (Seeed XIAO, S3 + C3 variants from one tree) servo controller, native
+**ESP-IDF** via **PlatformIO**. Build/flash with `pio run` / `pio run -t
+upload`. Dual-slot OTA partitions + rollback; after the first cabled flash,
+updates are over-the-air from the Brain (`station_ota.c`, push-offer model —
+[docs/ota.md](docs/ota.md)). Build/version in `include/version.h`
+(`BL_FW_BUILD` is the OTA gate). `.vscode/` include paths are machine-specific
+(regenerated by PlatformIO; gitignored).
 
-## orbit-station (central control plane)
+## bot-rover-r1 (sensory rover)
+
+XIAO ESP32-S3 Sense (OV3660 camera + PDM mic) streaming JPEG/PCM to the Brain
+over a **binary WS** at `/sense` (an ESP32 can't do WebRTC). The Brain's sense
+module is a pure **transport adapter**: it registers the board as a
+BotComponent (claimable like any device) and feeds decoded buffers into the
+perception seam — the SAME processors (STT + addressed-gate, face/identity,
+vision snapshots) run on it once it's claimed into a bot. OTA is **poll-based**
+(`station_ota.c` polls `/api/ota/rover/latest` hourly; `RV_FW_BUILD` in
+`include/version.h`). Ingest hygiene (DC filter + gain for the quiet PDM mic)
+is applied at the adapter, endpointing knobs live per-source in speech-watch
+(`SENSE_*` envs). [bot-rover-r1/README.md](bot-rover-r1/README.md).
+
+## brain (the Brain — central intelligence + control plane)
 
 Node/TS, npm workspaces: **`server/`** (raw-WS hub + in-process bus + modules +
-REST) and **`web/`** (React + Vite + TS browser UI, space-themed). One process,
-one WebSocket (`/ws`) that the dock app + ESP32 + browser all connect to.
+REST) and **`web/`** (React + Vite + TS browser console, space-themed). One
+process, one WebSocket (`/ws`) for the phone app + ESP32 bodies + browser
+(plus the binary `/sense` ingest for rover boards).
 
 ```bash
-cd orbit-station
+cd brain
 npm install
 npm run dev      # single port :8099 (backend serves UI; both rebuild on change)
 npm run dev:split # two ports: Vite UI :5173 proxying :8099 (faster UI hot-reload)
 npm run build && npm run start   # single process, served from :8099
-npm run smoke    # manual end-to-end: fake dock + body peers (server must be up)
+npm run smoke    # manual end-to-end: fake bot + body peers (server must be up)
 ```
 
 Modules each own a bus topic + REST mount (`/api/<module>`): **brain** (the
-dock's LLM loop — per-dock pi agent sessions, remote tool RPC to the phone,
-persisted bounded sessions; `GET /api/brain/:dock/sessions`; test console =
-the web UI's Brain view; also owns **tasks** — background jobs the brain runs
-as separate OS processes that connect back over the WS `tasks` topic, see
-[docs/tasks.md](docs/tasks.md)), docks (registry — groups peers by dock name,
-capability routing via `resolveCap`; `GET /api/docks`), observability
-(Session/Turn/Step trace ingest — vocabulary in
-[docs/brain.md](docs/brain.md)), config (defaults +
-push-on-change to firmware/app; `brain*` keys = the dock's brain profile),
-bodylink (the motion executor — the ONLY body command path — + console),
-bench (the dock-LLM results viewer), ota (over-the-air
-self-update for the ESP32 body + Android app — [docs/ota.md](docs/ota.md);
-targets hello-v2 `kind`), media (in-process
-WebRTC **SFU** — the dock streams live A/V here and the console's "Live Wall"
-fans it out to viewers; a **processing tap** lets STT/vision/recording observe
-each stream in-process or via a sidecar — [docs/media-processing.md](docs/media-processing.md)),
-**perception** (the on-device understanding pipeline built on the media tap: five
-shared-format snapshot streams — 👁 vision (qwen2.5-VL via MLX sidecar), 🎙 speech
-(parakeet-tdt MLX by default, whisper fallback; + an optional diarized Gemini
-background re-transcribe for the recall record), 👤 identity + 😮 emotion (face-api), 🤖 bodymotion (robot proprioception/
-ego-motion) — fused on demand by a Gemini summarizer; the **Perception Studio** console
+LLM loop — per-bot pi agent sessions, remote tool RPC to the phone, persisted
+bounded sessions; `GET /api/brain/:bot/sessions`; test console = the web UI's
+Brain view; also owns **tasks** — background jobs run as separate OS processes
+connecting back over the WS `tasks` topic, [docs/tasks.md](docs/tasks.md)),
+**bots** (the registry — Bots, components, bindings; declaration routing via
+`resolveFunction`; `GET /api/bots`, `/api/bots/defs` = the declaration
+registry, `/api/bots/roster` = raw peers + topic subscriptions), observability
+(Session/Turn/Step trace ingest — vocabulary in [docs/brain.md](docs/brain.md)),
+config (defaults + push-on-change to firmware/app; `brain*` keys = a bot's
+brain profile), bodylink (the motion executor — the ONLY body command path — +
+console), bench (LLM results viewer), **ota** (self-update for ESP32 bodies +
+rover + Android app — [docs/ota.md](docs/ota.md); targets = component
+definition `kind`s; bodies/app get push offers, the rover polls), media
+(in-process WebRTC **SFU** — the phone streams live A/V; the console's "Live
+Wall" fans it out; a **processing tap** lets STT/vision/recording observe each
+stream — [docs/media-processing.md](docs/media-processing.md)), **sense** (the
+rover's binary ingest → roster + perception seam), **perception** (the
+understanding pipeline on the media tap + decoded-source seam: shared-format
+snapshot streams — 👁 vision (qwen2.5-VL via MLX sidecar), 🎙 speech
+(parakeet-tdt MLX default, whisper fallback; + optional diarized Gemini
+re-transcribe), 👤 identity + 😮 emotion (face-api), 🤖 bodymotion
+(proprioception), plus enriched/sound/summary — eight kinds total, fused on
+demand by a Gemini summarizer; the **Perception Studio** console
 (`/#perception`) is the iterate-and-review playground with takes (A/B replay) —
-[docs/perception-pipeline.md](docs/perception-pipeline.md) for the as-built design +
-decisions, [docs/perception-to-brain.md](docs/perception-to-brain.md) for the
-agent plug-in (thoughts/grounding/memory/tools/gate — Phases 1-5 built),
-[docs/operations/perception-runbook.md](docs/operations/perception-runbook.md) for **how to run + test it
-end-to-end** (sidecars, station, phone), [models/BENCHMARKS.md](models/BENCHMARKS.md) for the model numbers
-(the tiered-escalation "pyramid" plan is §9 of perception-pipeline.md).
-See [orbit-station/README.md](orbit-station/README.md) and
-[orbit-station/TESTING.md](orbit-station/TESTING.md). The heavier real-time STT/
-TTS **media brain** from PLAN.md §5 can still live as a separate sidecar fed by
-the media tap; the SFU + Live Wall are the first piece of it.
+[docs/perception-pipeline.md](docs/perception-pipeline.md) as-built design,
+[docs/perception-to-brain.md](docs/perception-to-brain.md) the agent plug-in
+(thoughts/grounding/memory/tools/gate — Phases 1-5 built),
+[docs/operations/perception-runbook.md](docs/operations/perception-runbook.md)
+**how to run + test end-to-end** (sidecars, Brain, phone),
+[models/BENCHMARKS.md](models/BENCHMARKS.md) model numbers). See
+[brain/README.md](brain/README.md) and [brain/TESTING.md](brain/TESTING.md).
 
 ## Conventions
 
@@ -123,16 +149,17 @@ the media tap; the SFU + Live Wall are the first piece of it.
 - **Don't `git commit` or `git push` without explicit permission.** Before a
   commit, show what's staged and confirm. Push is separate from commit.
 - **Never commit `local.properties`** (SDK path, station URL, signing
-  passwords — gitignored) or **`orbit-station/.env`** (LLM provider keys).
+  passwords — gitignored) or **`brain/.env`** (LLM provider keys).
   Templates: `local.properties.template`; `.env` keys are read by
   `server/src/main.ts` (GEMINI_API_KEY, OPENROUTER_API_KEY, SLACK_BOT_TOKEN +
   SLACK_DEFAULT_CHANNEL for the Slack tools — see
   [docs/slack.md](docs/slack.md), …).
 - Benchmark snapshots (`bench/results/<name>.json`) ARE committed as durable
-  history; the transient `latest.json` mirror + `*.log` are not. (The bench
-  harness code was deleted in the server-brain cutover; results + cases stay.)
-- node-rover's `ext/` (linorobot2 etc.) are vendored third-party clones,
-  gitignored — re-clone rather than track.
+  history; the transient `latest.json` mirror + `*.log` are not.
+- **Code names lag domain names on purpose.** `StationLink`, `station_ota.c`,
+  the `station` bus topic, `STATION_URL`/`DOCK_NAME` build config: still the
+  literal identifiers in code/config — renamed opportunistically, not
+  speculatively. The domain vocabulary is terminology.md's.
 - **Docs TOCs are auto-generated** — long docs (over ~150 lines) carry a
   `<!-- TOC -->…<!-- /TOC -->` block built by `node docs/bin/gen-toc.mjs` (zero-dep).
   Don't hand-edit the block; after changing headings, re-run the script (or

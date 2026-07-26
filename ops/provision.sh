@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# provision.sh — stand up orbit-station + the faster-whisper STT sidecar on a fresh
+# provision.sh — stand up brain + the faster-whisper STT sidecar on a fresh
 # E2E (Ubuntu 24.04) VM, exactly as the first bring-up did. Idempotent: safe to re-run.
 #
 # Prereqs you do MANUALLY first (see docs/operations/remote-deployment.md §10, §12):
@@ -12,7 +12,7 @@
 # It will: install toolchain → clone (or pull) repo → copy .env + the local-only
 # files → npm install/build → set up the STT venv → install + start both systemd units.
 #
-# NOTE: this copies your LAPTOP's orbit-station/.env to the VM. Secrets never go via git.
+# NOTE: this copies your LAPTOP's brain/.env to the VM. Secrets never go via git.
 
 cd "$(dirname "$0")"
 source ./config.sh
@@ -48,12 +48,12 @@ ok "repo present"
 
 # 3. Copy .env + local-only files (the scp'd drift, §13) ----------------------
 say "3/6  Copy .env + local-only files (never via git)"
-if [ -f "$LAPTOP_REPO/orbit-station/.env" ]; then
-  scp -o BatchMode=yes -i "$SSH_KEY" "$LAPTOP_REPO/orbit-station/.env" "$VM_USER@$VM_IP:$STATION_DIR/.env"
+if [ -f "$LAPTOP_REPO/brain/.env" ]; then
+  scp -o BatchMode=yes -i "$SSH_KEY" "$LAPTOP_REPO/brain/.env" "$VM_USER@$VM_IP:$STATION_DIR/.env"
   remote "chmod 600 '$STATION_DIR/.env'"
   ok ".env copied (chmod 600)"
 else
-  warn "no laptop .env at $LAPTOP_REPO/orbit-station/.env — create it on the VM manually (§10.3)"
+  warn "no laptop .env at $LAPTOP_REPO/brain/.env — create it on the VM manually (§10.3)"
 fi
 # Ensure the VM-specific env vars exist (idempotent append)
 remote "cd '$STATION_DIR'
@@ -63,7 +63,7 @@ remote "cd '$STATION_DIR'
   done"
 ok "VM env vars ensured"
 # Local-only commits not yet pushed (§13) — keep the VM in sync until pushed.
-for f in orbit-station/server/src/main.ts models/perception-sidecar/sidecar_fw.py; do
+for f in brain/server/src/main.ts models/perception-sidecar/sidecar_fw.py; do
   if [ -f "$LAPTOP_REPO/$f" ]; then
     scp -o BatchMode=yes -i "$SSH_KEY" "$LAPTOP_REPO/$f" "$VM_USER@$VM_IP:$REPO_DIR/$f"
   fi
@@ -71,7 +71,7 @@ done
 warn "scp'd main.ts + sidecar_fw.py (unpushed commits, §13) — push them and this becomes a no-op"
 
 # 4. Build the station --------------------------------------------------------
-say "4/6  npm install + build (orbit-station)"
+say "4/6  npm install + build (brain)"
 remote "cd '$STATION_DIR' && npm install --no-audit --no-fund >/dev/null 2>&1 && npm run build >/dev/null 2>&1"
 ok "station built"
 
@@ -86,10 +86,10 @@ remote "set -e
 ok "STT sidecar deps ready"
 
 # 6. systemd units ------------------------------------------------------------
-say "6/6  systemd units (orbit-station + orbit-stt), enable + start"
-remote "cat > /etc/systemd/system/orbit-station.service <<UNIT
+say "6/6  systemd units (brain + orbit-stt), enable + start"
+remote "cat > /etc/systemd/system/brain.service <<UNIT
 [Unit]
-Description=orbit-station
+Description=brain
 After=network-online.target
 Wants=network-online.target
 [Service]
@@ -116,7 +116,7 @@ RestartSec=3
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-systemctl enable --now orbit-stt orbit-station"
+systemctl enable --now orbit-stt brain"
 ok "units installed + started"
 
 say "Done. Verify with:  ops/verify.sh"

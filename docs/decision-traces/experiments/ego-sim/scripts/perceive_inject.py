@@ -26,11 +26,11 @@ import sys, os, json, time
 from datetime import datetime, timezone, timedelta
 
 IST = timezone(timedelta(hours=5, minutes=30))
-# station runs from orbit-station/server, so records live relative to that cwd
+# station runs from brain/server, so records live relative to that cwd
 ROOT_CANDIDATES = [
-    "orbit-station/server/.data/perception/records",
-    "../../../../orbit-station/server/.data/perception/records",
-    os.path.expanduser("~/garage/orbit/orbit-station/server/.data/perception/records"),
+    "brain/server/.data/perception/records",
+    "../../../../brain/server/.data/perception/records",
+    os.path.expanduser("~/garage/orbit/brain/server/.data/perception/records"),
 ]
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Moondream vision sidecar — the single local HTTP service the orbit-station
+Moondream vision sidecar — the single local HTTP service the brain
 perception processor calls to turn a frame + instruction into an answer.
 
 One interface, two backends (chosen by --backend), so prod can start on md2 and

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# verify.sh — prove the remote orbit-station deploy is healthy, end to end.
+# verify.sh — prove the remote brain deploy is healthy, end to end.
 # Read-only: makes no changes. Run from your laptop:  ops/verify.sh
 # Exit non-zero if any check fails (CI/loop-friendly).
 
@@ -20,8 +20,8 @@ check "STT venv present"  "remote '[ -x $VENV_DIR/bin/python ]'"
 check ".env present (600)" "remote '[ -f $STATION_DIR/.env ]'"
 
 say "3. systemd services (active + enabled on boot)"
-check "orbit-station active"   "remote 'systemctl is-active --quiet orbit-station'"
-check "orbit-station enabled"  "remote 'systemctl is-enabled --quiet orbit-station'"
+check "brain active"   "remote 'systemctl is-active --quiet brain'"
+check "brain enabled"  "remote 'systemctl is-enabled --quiet brain'"
 check "orbit-stt active"       "remote 'systemctl is-active --quiet orbit-stt'"
 check "orbit-stt enabled"      "remote 'systemctl is-enabled --quiet orbit-stt'"
 
@@ -52,8 +52,8 @@ check "HTTP /api/docks = 200 (got $HTTP)" "[ '$HTTP' = '200' ]"
 T=$(curl -s -m10 -o /dev/null -w '%{time_total}' "http://$VM_IP:$STATION_PORT/" 2>/dev/null)
 ok "round-trip ${T}s (laptop → $VM_IP)"
 # WebSocket hello→welcome (the dock's actual transport) if node+ws available locally
-if [ -d "$(cd .. && pwd)/orbit-station/node_modules/ws" ]; then
-  WS=$(cd "$(cd .. && pwd)/orbit-station" && node -e '
+if [ -d "$(cd .. && pwd)/brain/node_modules/ws" ]; then
+  WS=$(cd "$(cd .. && pwd)/brain" && node -e '
     const WebSocket=require("ws");const ws=new WebSocket("ws://'$VM_IP':'$STATION_PORT'/ws");
     const t=setTimeout(()=>{console.log("TIMEOUT");process.exit(0)},8000);
     ws.on("message",m=>{const j=JSON.parse(m);console.log(j.t==="welcome"?"WELCOME":j.t);clearTimeout(t);process.exit(0)});

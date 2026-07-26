@@ -6,7 +6,7 @@ runs today. Other parts of the project **adopt these terms** rather than inventi
 their own — so "turn" and "step" mean the same thing everywhere.
 
 The brain is the upstream TypeScript **[pi](https://github.com/earendil-works/pi)**
-agent runtime — a dependency-free LLM tool-calling loop — embedded in orbit-station
+agent runtime — a dependency-free LLM tool-calling loop — embedded in brain
 (`modules/brain/`). It knows nothing about the dock specifically; the station
 supplies a prompt, a model, a set of tools, and a transport, then subscribes to the
 events it emits.
@@ -96,7 +96,7 @@ The brain is **server-side**: the phone is perception + face/voice; the station 
 brain + body control. **One WebSocket server in the whole system (the station).**
 
 ```
- phone (perception + face/voice)            orbit-station (the one server)
+ phone (perception + face/voice)            brain (the one server)
    mic → VAD/wake → Android STT      ──►   modules/brain/  DockBrainSession (per dock)
    RemoteBrain (thin WS client)               ├ pi Agent + pi-ai streamFn
      ├ turn-request {text,context,image?} ──►  ├ prompt builder + sanitizeHistory

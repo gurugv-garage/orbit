@@ -20,7 +20,7 @@ ADDRESSED_CLASSIFIER=0 on the station (or kill :8081) and compare inferMs / gap.
 """
 import argparse, json, os, time
 
-RECORDS = "/Users/guru/garage/orbit/orbit-station/server/.data/perception/records"
+RECORDS = "/Users/guru/garage/orbit/brain/server/.data/perception/records"
 
 def iso_ms(s):
     import datetime

@@ -1,6 +1,6 @@
 # dock body — hardware design (as-built)
 
-The **dock body** is the ESP32 servo actuator of a node-dock: a small posable
+The **dock body** is the ESP32 servo actuator of a bot-desk-d1: a small posable
 robot (neck / foot / two arms) that the brain drives over the station link. This
 doc is the **physical build** — boards, power, wiring, antenna, servos. The
 software that runs on it is [firmware-design.md](firmware-design.md).
@@ -103,7 +103,7 @@ buck tap) and whether the 12 V comes from a barrel jack / bench supply.⟩
 
 The C3 SuperMini has a nasty two-sided Wi-Fi problem the S3 doesn't, solved by a
 **3V3 bulk cap + a tuned TX-power cap**. Full arc is in the firmware bring-up
-journal (`node-dock/body-firmware/dock_body_v0/progress.md`, §"ESP32-C3 SuperMini
+journal (`bot-desk-d1/body-firmware/dock_body_v0/progress.md`, §"ESP32-C3 SuperMini
 Wi-Fi"); the physical fix, summarized:
 
 **The problem.** At full TX power the C3's light 3V3 decoupling lets a transmit
@@ -176,14 +176,14 @@ The S3 needs none of §4 — separate USB + better decoupling + a real antenna.
 | External antenna | u.FL whip | 1 | **S3 only** |
 | 12 V supply | ⟨TODO⟩ | 1 | feeds the buck |
 
-Chassis / 3D-printed parts live in `node-dock/hardware/3dprinting/` (not covered
-here). Electronics cost was ~$19 in the original estimate (`node-dock/hardware/README.md`).
+Chassis / 3D-printed parts live in `bot-desk-d1/hardware/3dprinting/` (not covered
+here). Electronics cost was ~$19 in the original estimate (`bot-desk-d1/hardware/README.md`).
 
 ## 7. Related
 
 - [firmware-design.md](firmware-design.md) — the software architecture that runs
   on this hardware.
-- `node-dock/body-firmware/dock_body_v0/progress.md` — the chronological bring-up
+- `bot-desk-d1/body-firmware/dock_body_v0/progress.md` — the chronological bring-up
   journal (milestones + the full C3 Wi-Fi debugging story + MG90S clone quirks).
-- `node-dock/hardware/README.md` — chassis build + the original BOM/cost.
+- `bot-desk-d1/hardware/README.md` — chassis build + the original BOM/cost.
 - `docs/ota.md` — how firmware reaches the board (first cabled flash, then OTA).

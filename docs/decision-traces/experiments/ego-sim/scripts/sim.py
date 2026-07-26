@@ -26,7 +26,7 @@ import sys, os, json, re, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "../../../../.."))
-ENV = os.path.join(ROOT, "orbit-station/.env")
+ENV = os.path.join(ROOT, "brain/.env")
 sys.path.insert(0, HERE)
 import prompts  # noqa: E402
 

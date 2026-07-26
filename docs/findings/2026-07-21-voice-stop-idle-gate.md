@@ -23,7 +23,7 @@ at the moment the final was processed:
 ## Root cause
 
 The reflex voice-stop / dismissal check is gated on **`pre.mode !== 'idle'`**
-(`orbit-station/server/src/modules/brain/index.ts`, ~L829). A "stop" utterance takes
+(`brain/server/src/modules/brain/index.ts`, ~L829). A "stop" utterance takes
 ~ENDPOINT_MS (1.3s) + STT before it is classified. If, in that ~1.5s, the reply finishes
 and the conversation state drops to `idle` (speakUntil expiry / TTS-end), the "stop" is
 classified AFTER the state says idle → the whole stop-intent block is skipped → it falls

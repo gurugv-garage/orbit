@@ -9,7 +9,7 @@
 > Status: **built and running** (the snapshot pipeline + console). The pyramid's
 > tier-2/3 escalation (§9) is still design.
 
-Code: `orbit-station/server/src/modules/perception/`. Console (the playground):
+Code: `brain/server/src/modules/perception/`. Console (the playground):
 `http://localhost:8099/#perception`.
 
 > **Where perception sits (the middle of three layers).** State is built in three
@@ -24,7 +24,7 @@ Code: `orbit-station/server/src/modules/perception/`. Console (the playground):
 
 ### Code map — key files + entry points
 
-All paths under `orbit-station/server/src/modules/perception/`.
+All paths under `brain/server/src/modules/perception/`.
 
 | Piece | File | Entry point |
 |---|---|---|
@@ -394,7 +394,7 @@ arousal, valence or vocal-affect field, and no such processor exists anywhere
 sound sad, I picked up on a slight sadness in your voice"* (observed, session
 `s-lr0l`), it is **hallucinating** — inferring affect from the transcript's word
 choice and/or this face line, then misattributing it to *hearing*. Guardrail +
-a real vocal-affect stream are backlogged as node-dock item **(H)** in
+a real vocal-affect stream are backlogged as bot-desk-d1 item **(H)** in
 [TODO.md](TODO.md) §5.
 
 ---

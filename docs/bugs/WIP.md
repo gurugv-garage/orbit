@@ -27,11 +27,11 @@ Status legend: 🔴 open · 🟡 partial fix / mitigated · 🟢 fixed (move to 
 
 **Fix landed (not yet device-verified).** The user-speech caption is now GATED on
 an open listening/followup window: the Subtitle shows transcript text only when
-`convMode ∈ {listening, followup}` ([DockScreen.kt — `listeningWindow`](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt)),
+`convMode ∈ {listening, followup}` ([DockScreen.kt — `listeningWindow`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt)),
 so an ungated always-on-STT transcript (or a stale one after a missed
 window-close frame) can't paint. Belt-and-suspenders: PerceptionWiring also
 clears the endpointed `_transcript` when convMode leaves the window
-([PerceptionWiring.renderConvMode](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt)),
+([PerceptionWiring.renderConvMode](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt)),
 mirroring the interim clear that already existed in RemoteBrain. **Restart angle:**
 the gate makes the caption self-heal as soon as ANY non-listening frame arrives,
 which is the common recovery — but I did NOT add a phone-side caption heartbeat,
@@ -53,22 +53,22 @@ points to a state/timing race, not a static condition.
 
 - **Interim (live partial) transcript** — server-side, IS gated by listening.
   `setListeningResolver((dock) => session(dock).isListening())`
-  ([brain/index.ts:336](../../orbit-station/server/src/modules/brain/index.ts#L336));
+  ([brain/index.ts:336](../../brain/server/src/modules/brain/index.ts#L336));
   the perception module won't fire interims unless the resolver returns true
-  ([perception/index.ts:307,431-433](../../orbit-station/server/src/modules/perception/index.ts#L431)).
+  ([perception/index.ts:307,431-433](../../brain/server/src/modules/perception/index.ts#L431)).
   On the phone, an interim is cleared when `convMode` leaves listening/followup
-  ([RemoteBrain.kt:399](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/agent/RemoteBrain.kt#L399)).
+  ([RemoteBrain.kt:399](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/agent/RemoteBrain.kt#L399)).
 
 - **Final transcript** — the always-on server STT, one per endpointed utterance.
   This is **NOT gated by listening at all**. The phone renders the `perception`
   topic `"transcript"` frame for any non-blank text
-  ([DockScreen.kt:199-203](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L199-L203)),
+  ([DockScreen.kt:199-203](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L199-L203)),
   and the subtitle shows it whenever the text is non-blank — the display
   condition checks **neither listening state nor mic state**:
-  [DockScreen.kt:1129](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L1129)
+  [DockScreen.kt:1129](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L1129)
   is just `transcriptText.isNotBlank()`. The final transcript is only cleared on
-  `onTurnSettled` ([DockScreen.kt:124](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L124))
-  or on a new tap ([PerceptionWiring.kt:179](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt#L179)).
+  `onTurnSettled` ([DockScreen.kt:124](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L124))
+  or on a new tap ([PerceptionWiring.kt:179](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt#L179)).
 
 So: a final transcript arriving outside a listening window (which is always
 possible — that path is ungated) renders on the UI and lingers until a turn
@@ -155,19 +155,19 @@ enter listening state anyway, and shows "waking up" while still listening.
 Mic-off should mean NOT listening at all.
 
 **Verified (sure).** `toggleMic()` → `setMicMuted()` → `syncPrivacyAndSpeaker()`
-([FaceController.kt:216-244](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/face/FaceController.kt#L216-L244))
+([FaceController.kt:216-244](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/face/FaceController.kt#L216-L244))
 does three purely **local** things: sets `_micMuted`, forces the face to `Idle`,
 sets the speaker mute pip. It **never sends anything to the station.**
 
 The station is the sole owner of listening
-([PerceptionWiring.kt:81-126](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt#L81-L126)).
+([PerceptionWiring.kt:81-126](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt#L81-L126)).
 When it emits `conversation: "listening"`, `renderConvMode()` calls
 `controller.listen()` and drives the face back to `Listening` — **overriding the
 `Idle` mic-off just set, with no check of `_micMuted`**. That's the "switched
 mic off but it goes into listening anyway."
 
 The local perception-service stop on mic-mute
-([DockScreen.kt:574-577](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L574-L577))
+([DockScreen.kt:574-577](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L574-L577))
 is local-only and does **not** stop the server-side always-on STT (it runs off
 the media stream, server-side), so the station keeps transcribing and can
 re-enter listening even with the local mic muted → "mic off, still listening /
@@ -175,8 +175,8 @@ still transcribing."
 
 The "waking up" text is `pipelineStatus` rendered via the `Idle` hint
 `"tap to talk · $pipelineStatus"`
-([DockScreen.kt:1183](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L1183),
-fed by [PerceptionWiring.kt:268-272](../../node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt#L268-L272)).
+([DockScreen.kt:1183](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L1183),
+fed by [PerceptionWiring.kt:268-272](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt#L268-L272)).
 
 **Fix direction.** Mic-off must send a stop/mute signal UP to the station so it
 stops the listening window (and ideally pauses server STT for that dock), and

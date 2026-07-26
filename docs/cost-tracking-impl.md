@@ -14,9 +14,9 @@ by-source/kind/time dashboard; new top-level Cost tab.
 **As-built notes / follow-ups:**
 - Task spend rolls up under the dock via a self-declared `AgentEventDto.source`
   (a task's WS peer id is `task-<instance>`, not the dock; obs ingest honors the
-  explicit `source` — [observability/index.ts](../orbit-station/server/src/modules/observability/index.ts)).
+  explicit `source` — [observability/index.ts](../brain/server/src/modules/observability/index.ts)).
   Capture is a `prompt()` wrapper in `getAgent()`
-  ([task.ts](../orbit-station/server/src/tasks/_harness/task.ts)) so BOTH
+  ([task.ts](../brain/server/src/tasks/_harness/task.ts)) so BOTH
   `this.ask` and author-driven `getAgent().prompt()` are billed.
 - **Prefixed-model-id zero-cost — NOT a live bug (investigated 2026-06-15).**
   ~700 stored steps with `model: "google/gemini-2.5-flash"` show `cost: 0` while
@@ -53,18 +53,18 @@ output / cacheRead / cacheWrite tokens + a parallel `cost` block summing to
 `cost.total`). **Aggregation is ours** — pi has no tracker/accumulator and no
 notion of "spend by dock/task". So: pi = per-call numbers (already flowing); we
 own capture → persistence → aggregation → UI. This mirrors what the Brain view
-already does for a single turn ([Brain.tsx:500](../orbit-station/web/src/modules/Brain.tsx#L500)),
+already does for a single turn ([Brain.tsx:500](../brain/web/src/modules/Brain.tsx#L500)),
 just widened to "everything, grouped".
 
 ## Current state (what already works)
 
 - **Brain (user sessions):** captures `m.usage.cost?.total` per step, ships it on
-  the obs `StepEnd` event ([session.ts:839](../orbit-station/server/src/modules/brain/session.ts#L839)),
+  the obs `StepEnd` event ([session.ts:839](../brain/server/src/modules/brain/session.ts#L839)),
   persisted to `orbit.db` (`obs_turns.detail` holds the full `TurnRecord` JSON,
   with `source` + `started_at` columns indexed —
-  [store.ts](../orbit-station/server/src/modules/observability/store.ts)).
+  [store.ts](../brain/server/src/modules/observability/store.ts)).
 - **Tasks:** run their own pi Agent via `this.ask`/`this.getAgent`
-  ([task.ts:316-337](../orbit-station/server/src/tasks/_harness/task.ts#L316));
+  ([task.ts:316-337](../brain/server/src/tasks/_harness/task.ts#L316));
   usage is on the returned message but **emitted nowhere** → invisible. This is
   the one real capture gap.
 - **Bench:** offline eval harness, has cost; out of scope for the live dashboard.
@@ -74,7 +74,7 @@ just widened to "everything, grouped".
 ### 1. Task cost capture → obs events  *(the only new instrumentation)*
 
 A task process already has everything obs needs: `dock`, `sessionId`,
-`instanceId` ([TaskIdentity](../orbit-station/server/src/tasks/_harness/task.ts#L48))
+`instanceId` ([TaskIdentity](../brain/server/src/tasks/_harness/task.ts#L48))
 and a live WS connection that already publishes on the `tasks` topic via
 `#publish`. We add a sibling that publishes on the **`obs`** topic so task spend
 lands in the same Session→Turn→Step tree the Brain view + aggregation read.
@@ -91,7 +91,7 @@ lands in the same Session→Turn→Step tree the Brain view + aggregation read.
   - Emit via a new `#shipObs(kind, data)` on the task base class that does
     `#send({ t:'publish', topic:'obs', kind:'event', payload: <AgentEventDto> })`.
 - The obs store already ingests WS `obs` events from any peer
-  ([observability/index.ts:45](../orbit-station/server/src/modules/observability/index.ts#L45))
+  ([observability/index.ts:45](../brain/server/src/modules/observability/index.ts#L45))
   with `source = msg.source`. **One subtlety:** the task connects as role `task`;
   confirm `msg.source` for a task peer resolves to the dock (or pass the dock
   explicitly in the event and have ingest honor it). Verify in the hub before
@@ -100,7 +100,7 @@ lands in the same Session→Turn→Step tree the Brain view + aggregation read.
   reuses the obs tables.
 
 **Tests:** extend the task harness tests
-([tasks/process.test.ts](../orbit-station/server/src/modules/brain/tasks/process.test.ts))
+([tasks/process.test.ts](../brain/server/src/modules/brain/tasks/process.test.ts))
 — a task that calls `ask()` against a faux model produces an obs `StepEnd` with a
 non-zero cost; a task that never asks produces none.
 
@@ -129,7 +129,7 @@ assert `costRollup` group sums; an endpoint test for the route shapes.
 ### 3. Console Cost tab
 
 - New `web/src/modules/Cost.tsx`, registered in `VIEWS`
-  ([App.tsx:18](../orbit-station/web/src/App.tsx#L18)) as
+  ([App.tsx:18](../brain/web/src/App.tsx#L18)) as
   `{ id:'cost', label:'Cost', ico:'💰', el:<Cost /> }`.
 - Layout: a window selector (last 24h / 7d / 30d) →
   - headline total ($) + token totals,
@@ -138,7 +138,7 @@ assert `costRollup` group sums; an endpoint test for the route shapes.
   - each row drills to the existing Brain/Observability session views
     (link by sessionId — task sessions open the same trace tree).
 - Reuse `fmtCost` and the cost styling already in
-  [Brain.tsx:196](../orbit-station/web/src/modules/Brain.tsx#L196). A tiny inline
+  [Brain.tsx:196](../brain/web/src/modules/Brain.tsx#L196). A tiny inline
   SVG/bar chart keeps it dependency-free (matches the space-theme house style).
 
 ### 4. (Optional, later) live spend ticker

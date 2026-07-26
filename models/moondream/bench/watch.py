@@ -6,7 +6,7 @@ spec, measuring latency and showing the model's structured/NL answer per frame.
 Why this exists: orbit's dock streams a low-rate VP8 video that is really a
 ~1 Hz slideshow of 320×240 face-analysis frames (node-dock app
 FaceTracker.kt setTargetResolution(320,240) → FaceFrameCapturer → VideoSource).
-A monitoring VLM that runs on the orbit-station side (perception processor →
+A monitoring VLM that runs on the brain side (perception processor →
 Ollama) will see frames at THAT resolution. So this harness captures the laptop
 webcam and downscales to 320×240 before inference — no surprises vs production.
 A 640px variant is included because that's the dock's recognition-still path

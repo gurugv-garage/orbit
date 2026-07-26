@@ -770,8 +770,8 @@ device was ever connected (`adb devices` = empty). Do not read a green Tier 1 as
 | 1 | a mid-reply tag across deltas never leaks a partial | `mood.test.ts` | added, passing |
 | 1 | `[thinks` still released as prose (no dead air) | `mood.test.ts` | pre-existing, still green |
 | 3 | `userVoice` does not cancel the pending sleepy transition | `FaceControllerTest.kt` | added, passing, **mutation-verified** |
-| — | full station suite | `npm test -w server` (from `orbit-station/`) | 0 fail |
-| — | full android suite | `./gradlew test` (from `node-dock/app/`) | pass |
+| — | full station suite | `npm test -w server` (from `brain/`) | 0 fail |
+| — | full android suite | `./gradlew test` (from `bot-desk-d1/app/`) | pass |
 
 **Fix 2 has NO Tier 1 coverage and cannot have any meaningful coverage.** It is a
 drawing change; asserting on `drawPath` geometry would test the implementation,

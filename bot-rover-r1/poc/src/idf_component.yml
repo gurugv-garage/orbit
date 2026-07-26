@@ -1,0 +1,5 @@
+# ESP-IDF Component Manager manifest — fetched into managed_components/
+# (gitignored) on first build.
+dependencies:
+  espressif/esp32-camera: "^2.0.0"
+  espressif/esp_websocket_client: "^1.2.0"

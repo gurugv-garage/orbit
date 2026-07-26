@@ -10,13 +10,13 @@ Usage:
 If no current-ego is given, uses the blank template (inputs/template-ego.md) — the "first
 run" / build-from-nothing case.
 
-Reads GEMINI_API_KEY from orbit-station/.env. No running station needed.
+Reads GEMINI_API_KEY from brain/.env. No running station needed.
 """
 import sys, os, json, urllib.request, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "../../../../.."))
-ENV = os.path.join(ROOT, "orbit-station/.env")
+ENV = os.path.join(ROOT, "brain/.env")
 PROMPT = os.path.join(HERE, "introspect-prompt.md")
 MODEL = os.environ.get("EGO_MODEL", "gemini-2.5-flash")
 

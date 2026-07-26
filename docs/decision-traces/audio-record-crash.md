@@ -47,8 +47,8 @@ The bug is a lifecycle ordering issue between mic capture and the WebRTC native 
 
 - **The fix invariant:** the `AudioRecord` capture thread must be **stopped and joined BEFORE** the `PeerConnection` / `AudioDeviceModule` (the native object `nativeDataIsRecorded` writes into) is disposed/freed. Right now the thread is still running and pushing a buffer after that native object is gone.
 - **Where to hunt:** the media/WebRTC stream **teardown + restart** path, and how it interleaves with **listening start/stop**. On the `always-on-stt` branch the mic/WebRTC capture is started/stopped (or kept alive across session boundaries) differently — likely surfaces:
-  - `node-dock/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt` (modified on branch — perception/listening wiring)
-  - `node-dock/app/app/src/main/kotlin/dev/orbit/dock/agent/RemoteBrain.kt` (modified on branch — drives re-listen)
+  - `bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt` (modified on branch — perception/listening wiring)
+  - `bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/agent/RemoteBrain.kt` (modified on branch — drives re-listen)
   - whatever owns the WebRTC `PeerConnection` / `AudioDeviceModule` / media stream lifecycle (the SFU client that streams A/V to the station `media` module).
 - **Likely fix shapes:** ensure `audioRecord.stop()` + thread join completes before `peerConnection.dispose()` / ADM release; guard `nativeDataIsRecorded` against a disposed native handle; or don't dispose the audio device module on a re-listen if capture is meant to stay alive.
 

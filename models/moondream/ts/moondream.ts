@@ -1,6 +1,6 @@
 /**
  * Moondream-via-Ollama client + structure extraction — the TS port of the
- * Python benchmark (bench/vlm), living in orbit-station so it shares the exact
+ * Python benchmark (bench/vlm), living in brain so it shares the exact
  * path the production perception processor will use: capture a frame at the
  * dock's 320×240, JPEG it, POST to a local Ollama, parse a useful structure out.
  *

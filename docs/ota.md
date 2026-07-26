@@ -1,8 +1,8 @@
 # orbit — Self-Update (OTA) design
 
-> How the two field devices — the **node-dock app** (Android) and the
-> **node-dock body** (ESP32) — update their own code without a cable. Both
-> ride machinery orbit-station already has: one persistent WebSocket per peer,
+> How the two field devices — the **bot-desk-d1 app** (Android) and the
+> **bot-desk-d1 body** (ESP32) — update their own code without a cable. Both
+> ride machinery brain already has: one persistent WebSocket per peer,
 > topic subscribe + directed push, and a versioned `hello` handshake.
 >
 > Decisions baked in (see decision log at the bottom):
@@ -20,7 +20,7 @@
   - [0.1 Bootstrap (cabled, once) vs. steady state (network, forever)](#01-bootstrap-cabled-once-vs-steady-state-network-forever)
   - [0.2 Where the build runs — the "build box" coupling, stated plainly](#02-where-the-build-runs--the-build-box-coupling-stated-plainly)
 - [1. Wire protocol additions](#1-wire-protocol-additions)
-- [2. orbit-station :: `ota` module](#2-orbit-station--ota-module)
+- [2. brain :: `ota` module](#2-brain--ota-module)
   - [2.1 Artifact store](#21-artifact-store)
   - [2.2 REST surface (identical regardless of how bytes got there)](#22-rest-surface-identical-regardless-of-how-bytes-got-there)
   - [2.3 Build hook (the on-demand build, decoupled)](#23-build-hook-the-on-demand-build-decoupled)
@@ -31,17 +31,17 @@
   - [3.2 Station-owned build metadata (`meta.json`)](#32-station-owned-build-metadata-metajson)
   - [3.3 Negotiation: the symmetric trigger](#33-negotiation-the-symmetric-trigger)
   - [3.4 Bumping checklist (per release)](#34-bumping-checklist-per-release)
-- [4. node-dock body (ESP32) — `esp_https_ota` + A/B rollback](#4-node-dock-body-esp32--esp_https_ota--ab-rollback)
+- [4. bot-desk-d1 body (ESP32) — `esp_https_ota` + A/B rollback](#4-bot-desk-d1-body-esp32--esp_https_ota--ab-rollback)
   - [4.1 Partition table (one-time firmware change)](#41-partition-table-one-time-firmware-change)
   - [4.2 Trigger — one new branch in `station_link.c`](#42-trigger--one-new-branch-in-station_linkc)
   - [4.3 Rollback = the safety net](#43-rollback--the-safety-net)
   - [4.4 Build in `hello` + heartbeat](#44-build-in-hello--heartbeat)
-- [5. node-dock app (Android) — silent device-owner install](#5-node-dock-app-android--silent-device-owner-install)
+- [5. bot-desk-d1 app (Android) — silent device-owner install](#5-bot-desk-d1-app-android--silent-device-owner-install)
   - [5.1 Silent install via device-owner](#51-silent-install-via-device-owner)
   - [5.2 Update flow (Kotlin, in `:app`)](#52-update-flow-kotlin-in-app)
   - [5.3 Scheduling](#53-scheduling)
 - [6. Security (don't skip — these pull executable code over the wire)](#6-security-dont-skip--these-pull-executable-code-over-the-wire)
-- [7. Console — trigger + watch from the orbit-station UI](#7-console--trigger--watch-from-the-orbit-station-ui)
+- [7. Console — trigger + watch from the brain UI](#7-console--trigger--watch-from-the-brain-ui)
   - [7.1 What the operator sees — one card per target (body, app)](#71-what-the-operator-sees--one-card-per-target-body-app)
   - [7.2 What the operator can trigger (buttons → REST)](#72-what-the-operator-can-trigger-buttons--rest)
   - [7.3 How the console stays live (no polling)](#73-how-the-console-stays-live-no-polling)
@@ -54,7 +54,7 @@
 
 ## 0. Why this rides the station, not a new channel
 
-orbit-station is already the single bridge both devices hold a socket to
+brain is already the single bridge both devices hold a socket to
 (`/ws`, see `server/src/core/protocol.ts`). It already:
 
 - knows each peer's `dock`, `role`, and version-bearing `hello`,
@@ -70,7 +70,7 @@ No new endpoint, no new transport, no second connection for a device to babysit.
                         │  artifacts + version + sha256
                         ▼
         ┌────────────────────────────────────────────┐
-        │  orbit-station :: ota module                │
+        │  brain :: ota module                │
         │  • artifact store (bin / apk + metadata)    │
         │  • REST: metadata + raw artifact download   │
         │  • announce: publish ota/available on change│
@@ -79,7 +79,7 @@ No new endpoint, no new transport, no second connection for a device to babysit.
    event ota/   │  (existing /ws)            │  event ota/
    available    ▼                            ▼  available
         ┌───────────────┐            ┌────────────────┐
-        │ node-dock app │            │ node-dock body │
+        │ bot-desk-d1 app │            │ bot-desk-d1 body │
         │ (Android)     │            │ (ESP32 / IDF)  │
         │ PackageInst.  │            │ esp_https_ota  │
         │ silent (DO)   │            │ + A/B rollback │
@@ -187,14 +187,14 @@ a peer connects or beats.
 
 ---
 
-## 2. orbit-station :: `ota` module
+## 2. brain :: `ota` module
 
 New module under `server/src/modules/ota/`, same shape as `config`
 (`name`, `topic`, `description`, `init(bus)`, REST routes under `/api/ota`).
 
 ### 2.1 Artifact store
 
-A small on-disk store (a dir, e.g. `orbit-station/var/ota/`, gitignored):
+A small on-disk store (a dir, e.g. `brain/var/ota/`, gitignored):
 
 ```
 var/ota/
@@ -228,11 +228,11 @@ expects (plain 200 with full body is fine for IDF).
 
 `POST /api/ota/:target/build` invokes a **hook script**, not inline logic:
 
-- `var/ota/build-body.sh`  → runs `pio run` in `node-dock/body-firmware/dock_body_v0`,
+- `var/ota/build-body.sh`  → runs `pio run` in `bot-desk-d1/body-firmware/dock_body_v0`,
   copies `.pio/build/seeed_xiao_esp32s3/firmware.bin` into `var/ota/body/`,
   writes `meta.json` (version from the build, sha256, size).
 - `var/ota/build-app.sh`   → runs `./gradlew :app:assembleRelease` in
-  `node-dock/app`, copies the signed APK into `var/ota/app/`, writes `meta.json`.
+  `bot-desk-d1/app`, copies the signed APK into `var/ota/app/`, writes `meta.json`.
 
 Why a hook and not inline: the station's **serve + announce** surface is the
 contract; *how the bytes appear* is swappable. On your dev laptop the hook
@@ -315,14 +315,14 @@ the station the single place that describes a release.
 
 ### 3.1 Where `build` comes from (per target)
 
-- **App**: `versionCode` in [app/build.gradle.kts](../node-dock/app/app/build.gradle.kts).
+- **App**: `versionCode` in [app/build.gradle.kts](../bot-desk-d1/app/app/build.gradle.kts).
   Monotonic integer, **+1 every release that ships an APK**. The build hook
   (`build-app.sh`) reads it straight out of the built APK (`aapt dump badging`)
   into `meta.json` — so the recorded build can't disagree with the binary.
   (`versionName` still exists — Android requires it and shows it in Settings —
   but it's *not* sent on the OTA wire; the hook records it as station metadata.)
 - **Body**: `BL_FW_BUILD` in
-  [include/version.h](../node-dock/body-firmware/dock_body_v0/include/version.h).
+  [include/version.h](../bot-desk-d1/body-firmware/dock_body_v0/include/version.h).
   `#define`, **+1 per firmware release**. `hello` + every heartbeat carry it;
   `build-body.sh` reads it into `meta.json`. (`BL_FW_VERSION` also lives there,
   but only because the pre-OTA BodyLink *profile* advertises an `fw_version`
@@ -383,10 +383,10 @@ install. No accidental downgrade, no re-push loop.
 ### 3.4 Bumping checklist (per release)
 
 - **App**: `versionCode +1` (required) in
-  [app/build.gradle.kts](../node-dock/app/app/build.gradle.kts). Optionally bump
+  [app/build.gradle.kts](../bot-desk-d1/app/app/build.gradle.kts). Optionally bump
   `versionName` for the label.
 - **Body**: `BL_FW_BUILD +1` (required) in
-  [include/version.h](../node-dock/body-firmware/dock_body_v0/include/version.h).
+  [include/version.h](../bot-desk-d1/body-firmware/dock_body_v0/include/version.h).
 - **Release notes** are entered in the **console** at Build-&-Announce time
   (§7) — not in source. The station records them in `meta.json`.
 - Forgetting the integer bump = the station won't offer the build (gate sees
@@ -394,7 +394,7 @@ install. No accidental downgrade, no re-push loop.
 
 ---
 
-## 4. node-dock body (ESP32) — `esp_https_ota` + A/B rollback
+## 4. bot-desk-d1 body (ESP32) — `esp_https_ota` + A/B rollback
 
 This half is low-risk: ESP-IDF ships the OTA machinery and the *rollback* that
 makes flashing a glued-in, headless body safe.
@@ -473,7 +473,7 @@ pre-OTA BodyLink profile's `fw_version`, not the OTA path.)
 
 ---
 
-## 5. node-dock app (Android) — silent device-owner install
+## 5. bot-desk-d1 app (Android) — silent device-owner install
 
 No Play Store (sideloaded, GrapheneOS/Lineage target). The app self-hosts its
 APK and installs it itself.
@@ -534,10 +534,10 @@ An always-on appliance should not restart mid-interaction. Config knob
 
 ---
 
-## 7. Console — trigger + watch from the orbit-station UI
+## 7. Console — trigger + watch from the brain UI
 
 OTA gets its own tab in the web console (`web/src/modules/Ota.tsx`), registered
-in [App.tsx](../orbit-station/web/src/App.tsx) next to Config/BodyLink. It uses
+in [App.tsx](../brain/web/src/App.tsx) next to Config/BodyLink. It uses
 the **exact pattern every other module uses**: `api.get`/`api.post` for REST,
 `useStationEvents('ota', …)` for the live stream. No new frontend machinery.
 
@@ -658,7 +658,7 @@ fallbacks; OTA is the convenience, the cable is the guarantee.
   persistent socket with subscribe + directed push + a versioned handshake.
   Reusing it means no new transport, no second connection to babysit. The topic
   `ota` mirrors `config`.
-- **App: silent device-owner install** (not tap-confirm, not F-Droid). node-dock
+- **App: silent device-owner install** (not tap-confirm, not F-Droid). bot-desk-d1
   is an unattended appliance on GrapheneOS/Lineage; the plan already assumes
   controlled provisioning. Tap-confirm is the no-provisioning fallback, not the
   target. F-Droid was rejected: another app in the loop, and it breaks "the dock
