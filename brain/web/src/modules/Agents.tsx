@@ -90,7 +90,7 @@ function TalkPanel({ bot, sessionId, listenerOnly, onTurn }: { bot: string; sess
     setText('');
     // /debug/say FORCES a turn (taps the latch, bypasses the addressed gate) —
     // /debug/hear only feeds the addressed decision, so an idle bot ignores it.
-    api.post(`/brain/${encodeURIComponent(bot)}/debug/say`, { text: t })
+    api.post(`/brain/${encodeURIComponent(bot)}/debug/say`, { text: t, source: 'webagent-console' })
       .then(() => { onTurn(); pollReply(); })
       .catch(() => { setLog((l) => [...l, { who: 'sys', text: '(failed to reach the agent)', ts: Date.now() }]); setSending(false); });
   }, [text, bot, onTurn, pollReply]);

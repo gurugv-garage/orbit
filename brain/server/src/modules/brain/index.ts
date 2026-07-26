@@ -285,7 +285,7 @@ export function brainModule(w: BrainWiring): StationModule {
   // onAddressedFinal (the single point every final transcript lands).
   const wakeCfg = new Map<string, WakeConfig>();
   // Set in init(): simulate a tapped addressed utterance (debug self-test seam).
-  let injectAddressed: (bot: string, text: string) => void = () => {};
+  let injectAddressed: (bot: string, text: string, source?: string) => void = () => {};
   // Set in init(): feed a HEARD final into onAddressedFinal with NO tap — the
   // mid-turn seam (WI-0, docs/findings/2026-07-13-busy-queue-black-hole.md
   // Addendum 3). debug/say's tap would INTERRUPT a busy turn, so the busy-queue
@@ -1056,13 +1056,15 @@ export function brainModule(w: BrainWiring): StationModule {
       };
       // Debug self-test: tap (open the window) then feed a final utterance → a turn
       // always fires. Drives the REAL addressed→turn→adopt path with NO live mic.
-      injectAddressed = (bot, text) => {
+      injectAddressed = (bot, text, source) => {
         session(bot).tap();
-        // utteranceId 'debug:<ts>' — injected utterances have NO audio/perception
-        // row, and an unmarked one reads as a mystery on the timeline ("who said
-        // this?" — user, 2026-07-23). The id says it was the debug API.
+        // utteranceId prefix names WHERE the injected utterance came from —
+        // injected utterances have NO audio/perception row, and an unmarked one
+        // reads as a mystery on the timeline ("who said this?" — user,
+        // 2026-07-23). 'agent-console:' = typed in the console's Agents Talk
+        // panel; 'debug:' = the raw debug REST API.
         onAddressedFinal({ botId: bot, text, startedAt: Date.now(), endedAt: Date.now(),
-          utteranceId: `debug:${Date.now()}` });
+          utteranceId: `${source ?? 'debug'}:${Date.now()}` });
       };
       // No tap: exactly what a live mic final looks like to the brain.
       injectHeard = (t) => { onAddressedFinal({ utteranceId: `debug:${Date.now()}`, ...t }); };
@@ -1531,10 +1533,13 @@ export function brainModule(w: BrainWiring): StationModule {
       m = subPath.match(/^\/([^/]+)\/debug\/say$/);
       if (m && req.method === 'POST') {
         const bot = decodeURIComponent(m[1]!);
-        const body = JSON.parse((await readBody(req)) || '{}') as { text?: string };
+        const body = JSON.parse((await readBody(req)) || '{}') as { text?: string; source?: string };
         const text = typeof body.text === 'string' ? body.text.trim() : '';
         if (!text) { json(res, 400, { error: 'body.text (the utterance) is required' }); return true; }
-        injectAddressed(bot, text);
+        // `source` names the injector for the timeline badge (e.g.
+        // 'webagent-console' = the console's Agents Talk panel); default 'debug'.
+        const src = typeof body.source === 'string' && /^[a-z-]{1,24}$/.test(body.source) ? body.source : undefined;
+        injectAddressed(bot, text, src);
         json(res, 200, { ok: true, injected: text });
         return true;
       }

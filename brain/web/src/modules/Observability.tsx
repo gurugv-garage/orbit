@@ -629,6 +629,13 @@ export function Observability() {
   );
 }
 
+/** An INJECTED (no-audio) trigger id is '<source>:<13-digit-ts>' — 'debug:…',
+ *  'webagent-console:…', etc. A real STT utterance id has a different shape, so
+ *  this distinguishes "driven turn, no clip" from "spoken turn, has a clip". */
+function isInjectedId(uid: string): boolean {
+  return /^[a-z-]+:\d{13}$/.test(uid);
+}
+
 /** Interleave DAY-HEADER markers into a newest-first session list so an
  *  ever-growing history reads in dated sections ("Today", "Yesterday", or the
  *  date). Groups carry `last` (ms); a header is emitted whenever the day changes. */
@@ -808,12 +815,24 @@ function TurnRow({ turn, open, onToggle, feedback, bot }: { turn: TurnVM; open: 
             {turn.trigger.window?.rule === 'started-in-window' ? '·grace' : ''}
           </span>
         )}
-        {(turn.trigger?.utteranceId?.startsWith('debug:') || turn.trigger?.via === 'phone:turn-request') && (
-          <span className="pill sm" title="programmatic trigger (debug REST API / phone debug broadcast) — no real audio behind this turn"
-            style={{ borderColor: 'rgba(255,120,200,0.6)' }}>
-            💉 {turn.trigger?.utteranceId?.startsWith('debug:') ? 'debug-api' : 'phone-debug'}
-          </span>
-        )}
+        {(() => {
+          // Injected (no real audio) triggers carry an utteranceId prefixed by
+          // their INJECTOR: 'debug:' = debug REST API, 'webagent-console:' = the
+          // Agents Talk panel, etc. Show the exact source so a driven turn is
+          // never mistaken for a spoken one.
+          const uid = turn.trigger?.utteranceId;
+          const injected = uid?.match(/^([a-z-]+):\d{13}$/)?.[1];
+          const label = injected === 'debug' ? 'debug-api'
+            : injected ? injected                       // e.g. 'webagent-console'
+            : turn.trigger?.via === 'phone:turn-request' ? 'phone-debug' : null;
+          if (!label) return null;
+          return (
+            <span className="pill sm" title="programmatic trigger — no real audio behind this turn"
+              style={{ borderColor: 'rgba(255,120,200,0.6)' }}>
+              💉 {label}
+            </span>
+          );
+        })()}
         {turn.trigger?.text && <span className="obs-turn-prompt" title={turn.trigger.text}>“{turn.trigger.text}”</span>}
         <span className={`obs-turn-dur${dur(turn) > 4000 ? ' slow' : ''}`}>{fmtMs(dur(turn))}</span>
         <span className="muted sm">{turn.steps.length} step{turn.steps.length !== 1 ? 's' : ''}</span>
@@ -958,7 +977,9 @@ function TurnTimeline({ turn }: { turn: TurnVM }) {
           answered in place, next to the text it produced. */}
       {(() => {
         const uid = turn.trigger?.utteranceId;
-        const m = uid && !uid.startsWith('debug:') ? uid.match(/:(\d{13})$/) : null;
+        // an injected turn (any '<source>:<ts>' id) has no audio clip — only a
+        // real STT utterance does. Exclude all injector-prefixed ids, not just 'debug:'.
+        const m = uid && !isInjectedId(uid) ? uid.match(/:(\d{13})$/) : null;
         const clipUrl = m && turn.source
           ? `/api/perception/utterance-audio/${encodeURIComponent(turn.source)}/${m[1]}` : null;
         const stt = turn.stt;
@@ -1287,7 +1308,7 @@ function admitSummary(w: NonNullable<TriggerVM['window']>): string {
  *  the standalone "admitted" row would be a duplicate second line. */
 function hasHeardRow(turn: TurnVM): boolean {
   const uid = turn.trigger?.utteranceId;
-  const hasClip = !!uid && !uid.startsWith('debug:') && /:(\d{13})$/.test(uid) && !!turn.source;
+  const hasClip = !!uid && !isInjectedId(uid) && /:(\d{13})$/.test(uid) && !!turn.source;
   return hasClip || !!turn.stt;
 }
 
