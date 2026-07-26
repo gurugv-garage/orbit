@@ -28,6 +28,44 @@ interface SessionSummary { sessionId: string; source?: string }
 
 const IST = 'Asia/Kolkata';
 
+// ── URL-hash filter persistence (survives refresh; #observability?view=…&…) ──
+type ObsView = 'all' | 'conversation' | 'tasks' | 'perception';
+interface ObsFilters { view: ObsView; session: string; source: string; tool: string; errors: boolean; slow: boolean; search: string; percKind: string }
+function readObsHashFilters(): ObsFilters {
+  const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  const v = q.get('view');
+  const view: ObsView = v === 'conversation' || v === 'tasks' || v === 'perception' ? v : 'all';
+  return {
+    view,
+    // `session` also carries the Timeline deep-link (?session=<sid>); one param, both uses.
+    session: q.get('session') ?? '',
+    source: q.get('bot') ?? '',
+    tool: q.get('tool') ?? '',
+    errors: q.get('errors') === '1',
+    slow: q.get('slow') === '1',
+    search: q.get('q') ?? '',
+    percKind: q.get('pkind') ?? '',
+  };
+}
+function writeObsHashFilters(f: ObsFilters): void {
+  const view = location.hash.replace('#', '').split('?')[0] || 'observability';
+  const q = new URLSearchParams();
+  if (f.view !== 'all') q.set('view', f.view);
+  if (f.session) q.set('session', f.session);
+  if (f.source) q.set('bot', f.source);
+  if (f.tool) q.set('tool', f.tool);
+  if (f.errors) q.set('errors', '1');
+  if (f.slow) q.set('slow', '1');
+  if (f.search) q.set('q', f.search);
+  if (f.percKind) q.set('pkind', f.percKind);
+  // preserve a Timeline deep-link's `turn` param if present (we don't own it).
+  const cur = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  const turn = cur.get('turn');
+  if (turn) q.set('turn', turn);
+  const qs = q.toString();
+  history.replaceState(null, '', qs ? `#${view}?${qs}` : `#${view}`);
+}
+
 /** Copy-on-click chip for an id/value living inside a clickable header button.
  *  Stops propagation so copying doesn't also toggle the row, and flashes ✓ on
  *  success. Renders a <span> (not a nested <button>) so it's valid inside a
@@ -226,12 +264,14 @@ export function Observability() {
   // source-turn ids whose nested REPLAY rows are shown (collapsed by default)
   const [openReplays, setOpenReplays] = useState<Set<string>>(new Set());
 
-  // filters
-  const [fSession, setFSession] = useState('');
+  // filters — initialized from the URL hash query so they SURVIVE A REFRESH
+  // (#observability?view=perception&search=foo&…). Written back on change below.
+  const hf = readObsHashFilters();
+  const [fSession, setFSession] = useState(hf.session);
   // Which layer to show: conversation turns, background perception calls, or both.
-  const [fView, setFView] = useState<'all' | 'conversation' | 'tasks' | 'perception'>('all');
+  const [fView, setFView] = useState<'all' | 'conversation' | 'tasks' | 'perception'>(hf.view);
   // Background-call type filter (summary / vision / speech / …) — '' = all types.
-  const [fPercKind, setFPercKind] = useState('');
+  const [fPercKind, setFPercKind] = useState(hf.percKind);
   // deep link from the Timeline: #observability?session=<sid>&turn=<tid>
   useEffect(() => {
     const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
@@ -256,11 +296,19 @@ export function Observability() {
       return () => clearInterval(iv);
     }
   }, []);
-  const [fSource, setFSource] = useState('');
-  const [fTool, setFTool] = useState('');
-  const [fErrors, setFErrors] = useState(false);
-  const [fSlow, setFSlow] = useState(false);
-  const [fSearch, setFSearch] = useState('');
+  const [fSource, setFSource] = useState(hf.source);
+  const [fTool, setFTool] = useState(hf.tool);
+  const [fErrors, setFErrors] = useState(hf.errors);
+  const [fSlow, setFSlow] = useState(hf.slow);
+  const [fSearch, setFSearch] = useState(hf.search);
+
+  // Persist filters to the URL hash on any change (replaceState → survives a
+  // refresh, doesn't pile up browser history). session/turn deep-link params
+  // from the Timeline are preserved by writeObsHashFilters when unset here.
+  useEffect(() => {
+    writeObsHashFilters({ view: fView, session: fSession, source: fSource, tool: fTool,
+      errors: fErrors, slow: fSlow, search: fSearch, percKind: fPercKind });
+  }, [fView, fSession, fSource, fTool, fErrors, fSlow, fSearch, fPercKind]);
 
   // Download a session's transcript as pi-harness-compatible v3 JSONL (openable
   // with `pi --session <file>`). Streams the file from the brain module and
@@ -617,8 +665,12 @@ export function Observability() {
                     <UsageChip u={sumUsage(g.turns)} title="task total" />
                     <span className="muted sm">· {clock(g.started)}–{clock(g.last)}</span>
                   </button>
+                  {/* A task RUN is a background LLM call, not a conversation —
+                      render it like perception (model/tokens/cost/OUTPUT text)
+                      so a quiet monitor shows its actual reply ("nothing
+                      unusual") instead of a meaningless "WaitForToken/SILENT". */}
                   {!collapsed && g.turns.map((t) => (
-                    <TurnRow key={t.id} turn={t} open={expanded.has(t.id)} onToggle={() => toggleTurn(t.id)} feedback={fbByTurn.get(turnKey(t.sessionId, t.id))} />
+                    <PerceptionRow key={t.id} call={t} open={expanded.has(t.id)} onToggle={() => toggleTurn(t.id)} />
                   ))}
                 </div>
               );
