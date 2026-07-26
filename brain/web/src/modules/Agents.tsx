@@ -18,7 +18,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/station';
-import { useStationEvents } from '../lib/useStation';
 import { Brain } from './Brain';
 
 interface LiveAgent { bot: string; sessionId: string | null; turnActive: boolean; lastTurnEndedAt: number; state: string; inflightToolCalls: number; agentEnabled?: boolean; converses?: boolean; posture?: 'conversational' | 'listener-only' | 'no-agent' }
@@ -45,6 +44,7 @@ function TalkPanel({ bot, sessionId, listenerOnly, onTurn }: { bot: string; sess
   const [mode, setMode] = useState('idle');
   const [sending, setSending] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const lastAssistantRef = useRef('');
 
   // live conversation mode (idle/listening/thinking/speaking) for this bot.
   useEffect(() => {
@@ -56,18 +56,31 @@ function TalkPanel({ bot, sessionId, listenerOnly, onTurn }: { bot: string; sess
   }, [bot]);
 
   // reset transcript when switching agents.
-  useEffect(() => { setLog([]); }, [bot]);
-
-  // the agent's spoken reply arrives as `speak` frames on the `agent` topic,
-  // directed to this bot — collect them into the transcript.
-  useStationEvents('agent', useCallback((e) => {
-    const p = e.payload as { bot?: string; text?: string } | null;
-    if (e.kind !== 'speak' || !p?.text) return;
-    if (p.bot && p.bot !== bot) return;
-    setLog((l) => [...l, { who: 'agent', text: p.text!, ts: Date.now() }]);
-  }, [bot]));
+  useEffect(() => { setLog([]); lastAssistantRef.current = ''; }, [bot]);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [log]);
+
+  // The agent's `speak` frames are directed to the VOICE component, not the
+  // browser — so the console can't hear them. Instead we read the session
+  // TRANSCRIPT (/history) after a turn and surface the newest assistant text.
+  const pollReply = useCallback((tries = 0) => {
+    api.get<Array<{ role: string; content: Array<{ type: string; text?: string }> }>>(`/brain/${encodeURIComponent(bot)}/history`)
+      .then((h) => {
+        const msgs = Array.isArray(h) ? h : [];
+        // last assistant message's spoken text (skip thinking blocks).
+        const lastAsst = [...msgs].reverse().find((m) => m.role === 'assistant');
+        const said = (lastAsst?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join(' ').trim();
+        if (said && said !== lastAssistantRef.current) {
+          lastAssistantRef.current = said;
+          setLog((l) => [...l, { who: 'agent', text: said, ts: Date.now() }]);
+          setSending(false);
+          return;
+        }
+        if (tries < 20) setTimeout(() => pollReply(tries + 1), 700); // up to ~14s
+        else setSending(false);
+      })
+      .catch(() => setSending(false));
+  }, [bot]);
 
   const send = useCallback(() => {
     const t = text.trim();
@@ -75,11 +88,12 @@ function TalkPanel({ bot, sessionId, listenerOnly, onTurn }: { bot: string; sess
     setSending(true);
     setLog((l) => [...l, { who: 'you', text: t, ts: Date.now() }]);
     setText('');
-    api.post(`/brain/${encodeURIComponent(bot)}/debug/hear`, { text: t })
-      .then(() => onTurn())
-      .catch(() => setLog((l) => [...l, { who: 'sys', text: '(failed to reach the agent)', ts: Date.now() }]))
-      .finally(() => setSending(false));
-  }, [text, bot, onTurn]);
+    // /debug/say FORCES a turn (taps the latch, bypasses the addressed gate) —
+    // /debug/hear only feeds the addressed decision, so an idle bot ignores it.
+    api.post(`/brain/${encodeURIComponent(bot)}/debug/say`, { text: t })
+      .then(() => { onTurn(); pollReply(); })
+      .catch(() => { setLog((l) => [...l, { who: 'sys', text: '(failed to reach the agent)', ts: Date.now() }]); setSending(false); });
+  }, [text, bot, onTurn, pollReply]);
 
   return (
     <div className="card" style={{ marginTop: 18 }}>
@@ -196,6 +210,13 @@ export function Agents() {
         </div>
       )}
 
+      {/* TALK — FIRST thing under the roster: driving the agent is the point.
+          Drives the selected agent's real session via /debug/say (forces a turn,
+          bypasses the addressed gate). Works for listener-only bots too. */}
+      {sel && sel.posture !== 'no-agent' && (
+        <TalkPanel bot={sel.bot} sessionId={sel.sessionId} listenerOnly={sel.posture === 'listener-only'} onTurn={loadAgents} />
+      )}
+
       {profile && sel && sel.posture !== 'no-agent' && (
         <>
           {/* PROFILE — the agent's config/persona/skills/composition */}
@@ -265,12 +286,6 @@ export function Agents() {
               </table>
             )}
           </div>
-
-          {/* TALK — drive THIS agent's real session directly (POST /debug/hear).
-              No test phone, no displacement: the utterance enters s-<id> and the
-              agent answers exactly as if it were spoken to it. Works even for a
-              listener-only Bot (injection bypasses the missing voice surface). */}
-          <TalkPanel bot={sel.bot} sessionId={sel.sessionId} listenerOnly={sel.posture === 'listener-only'} onTurn={loadAgents} />
 
           {/* advanced: the full test-phone console (model overrides, tool
               inspector) for when you need to drive as a DIFFERENT bot. */}
