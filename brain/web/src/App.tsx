@@ -39,7 +39,7 @@ import { Overview } from './modules/Overview';
 import { Bots } from './modules/Bots';
 import { Observability } from './modules/Observability';
 import { Timeline } from './modules/Timeline';
-import { Brain } from './modules/Brain';
+import { Agents } from './modules/Agents';
 import { Tasks } from './modules/Tasks';
 import { Conductor } from './modules/Conductor';
 import { Skills } from './modules/Skills';
@@ -54,7 +54,6 @@ import { Capture } from './modules/Capture';
 import { Cost } from './modules/Cost';
 import { Data } from './modules/Data';
 import { Feedback } from './modules/Feedback';
-import { Sense } from './modules/Sense';
 
 interface ViewDef { id: string; label: string; ico: string; el: React.ReactNode; }
 
@@ -65,14 +64,13 @@ const VIEWS: ViewDef[] = [
   { id: 'timeline', label: 'Timeline', ico: '🧵', el: <Timeline /> },
   { id: 'cost', label: 'Cost', ico: '💰', el: <Cost /> },
   { id: 'data', label: 'Data', ico: '💾', el: <Data /> },
-  { id: 'brain', label: 'Brain', ico: '🗣', el: <Brain /> },
+  { id: 'agents', label: 'Agents', ico: '🗣', el: <Agents /> },
   { id: 'conductor', label: 'Conductor', ico: '🎼', el: <Conductor /> },
   { id: 'tasks', label: 'Tasks', ico: '⏱', el: <Tasks /> },
   { id: 'skills', label: 'Skills', ico: '🧩', el: <Skills /> },
   { id: 'config', label: 'Config', ico: '⚙', el: <Config /> },
   { id: 'bodylink', label: 'Body', ico: '🦾', el: <BodyLink /> },
   { id: 'perception', label: 'Perception', ico: '🧠', el: <Perception /> },
-  { id: 'sense', label: 'Sense', ico: '👁', el: <Sense /> },
   { id: 'ego', label: 'Ego', ico: '🪞', el: <Ego /> },
   { id: 'capture', label: 'Capture', ico: '⏺', el: <Capture /> },
   { id: 'memory', label: 'Memory', ico: '🗃', el: <Memory /> },
@@ -85,7 +83,10 @@ function currentHash(): string {
   // tolerate a `?query` suffix on the hash (views may persist filters there,
   // e.g. #cost?window=7d&group=usecase) — route on the bare view id only.
   const h = location.hash.replace('#', '').split('?')[0] ?? '';
-  return VIEWS.some((v) => v.id === h) ? h : 'overview';
+  // renamed/removed views → their new home (old bookmarks/links keep working).
+  const alias: Record<string, string> = { brain: 'agents', sense: 'perception' };
+  const resolved = alias[h] ?? h;
+  return VIEWS.some((v) => v.id === resolved) ? resolved : 'overview';
 }
 
 export function App() {
