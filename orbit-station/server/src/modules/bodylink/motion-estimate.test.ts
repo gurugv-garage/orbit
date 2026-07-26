@@ -11,7 +11,7 @@ import { MotionExecutor } from './motion.js';
 import type { MoveStep } from '../brain/schemas.js';
 
 const fakeBus = { publish: () => {}, on: () => {} } as never;
-const fakeDir = { resolveCap: () => undefined } as never;
+const fakeDir = { resolveFunction: () => undefined } as never;
 const mk = () => new MotionExecutor(fakeBus, fakeDir);
 
 test('fast big-travel steps are stretched past their authored duration (comfort floor)', () => {

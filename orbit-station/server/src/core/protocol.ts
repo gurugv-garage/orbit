@@ -76,10 +76,10 @@ export interface HelloFrame {
    */
   kind?: string;
   /**
-   * Capability tags this component serves — e.g. phone: ["voice","face",
-   * "camera"], body: ["servo"]. Station modules route by capability
-   * (directory `resolveCap`), so differently-shaped bots need no station
-   * changes.
+   * DESCRIPTIVE capability tags — display metadata only (terminology.md).
+   * Routing matches component-definition DECLARATIONS (directory
+   * `resolveFunction`); caps are only a fallback for definition-less
+   * test/sim peers.
    */
   caps?: string[];
   /** Optional human label for the console. */

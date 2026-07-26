@@ -128,6 +128,14 @@ async function main() {
       const peer = hub.roster().find((p) => p.id === streamId);
       return !peer || peer.role === 'browser' || !!peer.bot;
     },
+    // resolveComponent: the source component's address (v2 source tag) —
+    // stamped on every perception record so records are attributable to the
+    // component that sensed them (the bot is the binding-time derivation).
+    (streamId) => {
+      const peer = hub.roster().find((p) => p.id === streamId);
+      if (!peer || peer.role === 'browser') return undefined;
+      return { id: peer.id, name: peer.component, kind: peer.kind };
+    },
   );
   // record_video: capture a bot's live SFU stream to a WebM clip (under data/recordings/).
   const recordingsDir = fileURLToPath(new URL('../data/recordings', import.meta.url));

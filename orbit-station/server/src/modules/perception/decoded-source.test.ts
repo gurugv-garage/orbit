@@ -16,13 +16,13 @@ import type { MediaKind } from '../media/tap.js';
 import { FrameGrabber } from './face/frame-grabber.js';
 
 function fakeProcessor(id: string, kinds: MediaKind[]) {
-  const seen = { starts: [] as string[], ends: [] as string[], pcm: 0, jpeg: 0 };
+  const seen = { starts: [] as string[], ends: [] as string[], pcm: 0, jpeg: 0, ctx: undefined as StreamContext | undefined };
   const p: StreamProcessor = {
     id,
     sources: '*',
     mediaKinds: kinds,
     channels: [],
-    onStreamStart(ctx: StreamContext) { seen.starts.push(ctx.streamId); },
+    onStreamStart(ctx: StreamContext) { seen.starts.push(ctx.streamId); seen.ctx = ctx; },
     onStreamEnd(streamId: string) { seen.ends.push(streamId); },
     onPcm() { seen.pcm++; },
     onJpeg() { seen.jpeg++; },
@@ -32,7 +32,10 @@ function fakeProcessor(id: string, kinds: MediaKind[]) {
 
 test('decoded source: attach starts processors, buffers fan out, detach ends', () => {
   const bus = new Bus();
-  const hub = new PerceptionProcessingHub(bus, (id) => `bot-of-${id}`);
+  const hub = new PerceptionProcessingHub(
+    bus, (id) => `bot-of-${id}`, undefined,
+    (id) => ({ id, name: 'sense', kind: 'rover-esp32-sense' }),
+  );
   const audio = fakeProcessor('audio-proc', ['audio']);
   const video = fakeProcessor('video-proc', ['video']);
   hub.register(audio.p);
@@ -41,6 +44,11 @@ test('decoded source: attach starts processors, buffers fan out, detach ends', (
   hub.attachDecodedSource('sense-abc', ['audio', 'video']);
   assert.deepEqual(audio.seen.starts, ['sense-abc']);
   assert.deepEqual(video.seen.starts, ['sense-abc']);
+  assert.deepEqual(
+    audio.seen.ctx?.component,
+    { id: 'sense-abc', name: 'sense', kind: 'rover-esp32-sense' },
+    'ctx carries the source component address (v2 source tag)',
+  );
 
   hub.pushPcm('sense-abc', new Int16Array(1600));
   hub.pushPcm('sense-abc', new Int16Array(1600));

@@ -227,7 +227,7 @@ export class MotionExecutor {
 
   /** Is a servo-bearing component of this bot online? */
   isOnline(bot: string): boolean {
-    return this.#directory.resolveCap(bot, SERVO_CAP) != null;
+    return this.#directory.resolveFunction(bot, SERVO_CAP) != null;
   }
 
   /**
@@ -538,7 +538,7 @@ export class MotionExecutor {
 
   /** Publish one set_target (directed to the servo component) + record targets + mover. */
   #send(bot: string, partsUs: Record<string, number>, durationMs: number, source = 'station', meta: BodyCmdMeta = {}): void {
-    const target = this.#directory.resolveCap(bot, SERVO_CAP);
+    const target = this.#directory.resolveFunction(bot, SERVO_CAP);
     if (!target?.component) { this.#logReject(bot, source, 'dropped-offline', meta); return; } // offline — body holds pose
     const m = this.#bot(bot);
     const base = this.#poseDeg(bot); // where the body is BEFORE this step (the pose it applies ON)
@@ -578,7 +578,7 @@ export class MotionExecutor {
       const active = now - m.lastMotionAt < ACTIVE_WINDOW_MS;
       const interval = active ? ACTIVE_HEARTBEAT_MS : IDLE_HEARTBEAT_MS;
       if (now - m.lastHeartbeatAt < interval) continue;
-      const target = this.#directory.resolveCap(bot, SERVO_CAP);
+      const target = this.#directory.resolveFunction(bot, SERVO_CAP);
       if (!target?.component) continue; // offline: nothing to send; reconnect re-converges
       this.#publishSetTarget(bot, target.component, m.targets, DEFAULT_STEP_DURATION_MS);
     }

@@ -6,11 +6,13 @@
  * which peer currently fills each slot (from the live roster), and resolves
  * addresses for the rest of the station:
  *
- *   resolve(bot, component)  → the online peer filling a slot
- *   resolveCap(bot, cap)     → the online peer serving a capability
+ *   resolve(bot, component)      → the online peer filling a slot
+ *   resolveFunction(bot, fn)     → the online peer serving a function, matched
+ *                                  by its component DEFINITION's declarations
  *
- * Modules route by capability ("send speak to whoever serves 'voice'"), so a
- * differently-shaped bot needs no station changes.
+ * Modules route by function ("send speak to whoever declares the 'speak'
+ * command surface"), so a differently-shaped bot needs no station changes.
+ * The `caps` array is descriptive-only (display), per terminology.md.
  *
  * Manifests are auto-learned (first hello of an unknown slot adds it) and
  * console-editable; they persist to .data/bots.json along with the last-known
@@ -22,7 +24,22 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import type { RosterEntry } from '../../core/websocket-gateway.js';
 import type { BotComponent, BotInfo } from '../../core/protocol.js';
+import { componentDefFor } from '../../core/definitions.js';
 import { dataPath } from '../../core/data-dir.js';
+
+/**
+ * Function word → the declaration that serves it. Inputs route by a declared
+ * STREAM; outputs route by a declared COMMAND surface. The words are the
+ * station's routing vocabulary (they match the legacy cap words, so the
+ * caps fallback for definition-less sim/test peers uses the same word).
+ */
+const FUNCTION_ROUTES: Record<string, { stream?: string; consumes?: string }> = {
+  camera: { stream: 'camera' },
+  mic: { stream: 'mic' },
+  voice: { consumes: 'speak' },
+  face: { consumes: 'turn-status' },
+  servo: { consumes: 'motion' },
+};
 
 interface PersistedBot {
   manifest: string[];
@@ -86,11 +103,32 @@ export class Directory {
     );
   }
 
-  /** The online peer in `bot` serving capability `cap`, if any. */
-  resolveCap(bot: string, cap: string): RosterEntry | undefined {
-    return this.#getRoster().find(
-      (p) => p.role !== 'browser' && p.bot === bot && (p.caps ?? []).includes(cap),
-    );
+  /**
+   * Routing by DECLARATION (single-brain refactor, terminology.md): the online
+   * peer in `bot` serving a FUNCTION — matched against what the peer's
+   * component DEFINITION declares (input streams it emits / command surfaces
+   * it consumes), never against the descriptive `caps` array.
+   *
+   * Fallback: a peer with no matching definition (test harness, web-test
+   * phone, body sims — no/unknown `kind`) is matched by its reported caps
+   * under the same function word, so dev harnesses keep working. Real
+   * hardware always routes by declaration.
+   */
+  resolveFunction(bot: string, fn: string): RosterEntry | undefined {
+    const route = FUNCTION_ROUTES[fn];
+    const peers = this.#getRoster().filter((p) => p.role !== 'browser' && p.bot === bot);
+    if (route) {
+      const declared = peers.find((p) => {
+        const def = componentDefFor(p.kind);
+        if (!def) return false;
+        if (route.stream) return def.streams.some((s) => s.name === route.stream);
+        if (route.consumes) return def.consumes.includes(route.consumes);
+        return false;
+      });
+      if (declared) return declared;
+    }
+    // caps fallback (definition-less peers only reach here for this function).
+    return peers.find((p) => (p.caps ?? []).includes(fn));
   }
 
   /** Record a sighting of a component (on peer-joined): learns unknown slots

@@ -58,7 +58,7 @@ test('a task pulls a REAL decoded camera frame (committed VP8 file â†’ grabber â
   // REAL capability registry: bot has 'camera' resolving to our STREAM id, and the
   // real FaceTools.frame(streamId) reads the grabber's latest decoded JPEG.
   const directory = {
-    resolveCap: (bot: string, cap: string) =>
+    resolveFunction: (bot: string, cap: string) =>
       bot === BOT && cap === 'camera' ? { id: STREAM } : undefined,
   } as never;
   const getFaces = () => ({ frame: (id: string) => face.currentFrame(id)?.toString('base64') } as never);

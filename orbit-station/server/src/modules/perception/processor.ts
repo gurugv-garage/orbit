@@ -43,6 +43,10 @@ export interface StreamContext {
   streamId: string;
   /** the resolved bot name. */
   botId: string;
+  /** the source COMPONENT's address at stream start (v2 source tag —
+   *  terminology.md): slot name + definition kind, for stamping records.
+   *  Undefined when the peer isn't on the roster (browser test streams). */
+  component?: { id: string; name?: string; kind?: string };
   /** emit a typed result → hub → perception topic → bot + console. */
   emit(result: Omit<PerceptionResult, 'ts' | 'streamId' | 'botId'> & { ts?: number }): void;
   /** publish a fact onto a channel for OTHER processors to consume (chaining). */

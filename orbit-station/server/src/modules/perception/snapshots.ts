@@ -65,10 +65,25 @@ export interface SnapshotSource {
 // as of time T" comes from MotionExecutor.recentlyMoved / .pose at read time, not carry-forward.
 export const STATE_KINDS: ReadonlyArray<SnapshotSource['kind']> = ['identity'];
 
+/** The source COMPONENT's address — the v2 mandatory source tag
+ *  (terminology.md): records are attributable to the component that sensed
+ *  them; the bot is the binding-time derivation (stamped in botId). */
+export interface ComponentAddr {
+  /** device/peer id (stable hardware id). */
+  id: string;
+  /** slot name within the bot at write time (the component address part). */
+  name?: string;
+  /** component-definition kind (e.g. dock-android-app, rover-esp32-sense). */
+  kind?: string;
+}
+
 export interface SnapshotRecord {
   ts: string;                  // = interval.from, IST
   tz: 'IST';
   botId: string;
+  /** source component address (absent for station-produced records: summaries,
+   *  bodymotion — their producer is the Brain, not a sensing component). */
+  component?: ComponentAddr;
   source: SnapshotSource;
   model: { name: string; endpoint: string };
   interval: { from: string; to: string; durationMs: number };
@@ -78,11 +93,13 @@ export interface SnapshotRecord {
 export function makeSnapshot(args: {
   botId: string; source: SnapshotSource; model: { name: string; endpoint: string };
   from: Date; to: Date; payload: { text: string } & Record<string, unknown>;
+  component?: ComponentAddr;
 }): SnapshotRecord {
   return {
     ts: isoIst(args.from),
     tz: 'IST',
     botId: args.botId,
+    ...(args.component ? { component: args.component } : {}),
     source: args.source,
     model: args.model,
     interval: {

@@ -75,7 +75,7 @@ export class RpcBroker {
     args: unknown;
     timeoutMs?: number;
   }): Promise<RpcResult> {
-    const target = this.#directory.resolveCap(opts.bot, opts.cap);
+    const target = this.#directory.resolveFunction(opts.bot, opts.cap);
     const component = target?.component;
     if (!component) {
       return Promise.resolve({

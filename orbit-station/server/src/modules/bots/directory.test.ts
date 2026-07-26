@@ -129,3 +129,38 @@ test('pruneEphemeral drops persisted test/web cruft, keeps real + live-real bots
   assert.ok(!names.includes('web-test'), 'web cruft dropped');
   assert.ok(!names.includes('smoke-task'), 'test cruft dropped');
 });
+
+test('resolveFunction routes by component-definition DECLARATIONS, not caps', () => {
+  const roster: RosterEntry[] = [
+    // real phone: known kind, EMPTY caps — declaration must still route to it.
+    peer({ bot: 'den', component: 'phone', kind: 'dock-android-app', caps: [] }),
+    // real body: known kind, caps deliberately wrong — declaration wins.
+    peer({ bot: 'den', component: 'body', kind: 'dock-body-fw-c3', caps: ['camera'] }),
+  ];
+  const dir = new Directory(() => roster, tmpFile());
+  assert.equal(dir.resolveFunction('den', 'voice')?.component, 'phone', 'speak surface → phone');
+  assert.equal(dir.resolveFunction('den', 'face')?.component, 'phone', 'turn-status surface → phone');
+  assert.equal(dir.resolveFunction('den', 'servo')?.component, 'body', 'motion surface → body');
+  // 'camera': phone DECLARES the camera stream; body only *claims* the cap.
+  assert.equal(dir.resolveFunction('den', 'camera')?.component, 'phone', 'declared stream beats claimed cap');
+});
+
+test('resolveFunction: caps fallback keeps definition-less sim/test peers routable', () => {
+  const roster: RosterEntry[] = [
+    peer({ bot: 'smoke', component: 'phone', caps: ['voice', 'face', 'camera'] }), // no kind
+    peer({ bot: 'smoke', component: 'body', caps: ['servo'] }),
+  ];
+  const dir = new Directory(() => roster, tmpFile());
+  assert.equal(dir.resolveFunction('smoke', 'voice')?.component, 'phone');
+  assert.equal(dir.resolveFunction('smoke', 'servo')?.component, 'body');
+});
+
+test('resolveFunction resolves the rover via its legacy kind alias', () => {
+  const roster: RosterEntry[] = [
+    peer({ bot: 'rover-den', component: 'sense', kind: 'sense-node-poc', caps: [] }),
+  ];
+  const dir = new Directory(() => roster, tmpFile());
+  assert.equal(dir.resolveFunction('rover-den', 'camera')?.component, 'sense');
+  assert.equal(dir.resolveFunction('rover-den', 'mic')?.component, 'sense');
+  assert.equal(dir.resolveFunction('rover-den', 'voice'), undefined, 'rover has no speak surface');
+});

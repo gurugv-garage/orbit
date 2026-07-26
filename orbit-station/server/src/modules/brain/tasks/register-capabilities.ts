@@ -13,7 +13,7 @@
  *
  * Shipped: frame / recognize (need 'camera'), move (needs 'servo'). Add a new
  * capability = one `register(...)` call. `hasBotCap` is
- * `directory.resolveCap(bot, cap) != null`, so a bot not serving that component
+ * `directory.resolveFunction(bot, cap) != null`, so a bot not serving that component
  * never sees or runs the capability.
  */
 import type { Directory } from '../../bots/directory.js';
@@ -45,7 +45,7 @@ export interface CapabilityDeps {
 
 /** The bot's live camera streamId (the SFU producer serving 'camera'), or undefined. */
 function streamFor(d: CapabilityDeps, bot: string): string | undefined {
-  return d.directory.resolveCap(bot, 'camera')?.id;
+  return d.directory.resolveFunction(bot, 'camera')?.id;
 }
 
 /** Pull the latest decoded frame of the bot's live stream as a base64 JPEG. */
@@ -56,7 +56,7 @@ function currentFrame(d: CapabilityDeps, bot: string): string | undefined {
 
 /** Build the registry with the station's task capabilities wired to live APIs. */
 export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
-  const hasBotCap = (bot: string, cap: string) => d.directory.resolveCap(bot, cap) != null;
+  const hasBotCap = (bot: string, cap: string) => d.directory.resolveFunction(bot, cap) != null;
   const reg = new CapabilityRegistry(hasBotCap);
 
   reg.register({

@@ -54,6 +54,8 @@ export class PerceptionProcessingHub implements MediaTap {
    *  must NOT start processors — their snapshots would be filed under a raw ws
    *  id and split the bot's timeline. Browser/label streams aren't gated. */
   #botReady: (streamId: string) => boolean;
+  /** the source component's address for a peer id (v2 source tag), if known. */
+  #resolveComponent: (streamId: string) => { id: string; name?: string; kind?: string } | undefined;
   #procs: Registered[] = [];
   /** active producer streamIds → their media kinds seen (for late registration). */
   #active = new Map<string, Set<MediaKind>>();
@@ -65,10 +67,12 @@ export class PerceptionProcessingHub implements MediaTap {
     bus: Bus,
     resolveBot: (streamId: string) => string,
     botReady?: (streamId: string) => boolean,
+    resolveComponent?: (streamId: string) => { id: string; name?: string; kind?: string } | undefined,
   ) {
     this.#bus = bus;
     this.#resolveBot = resolveBot;
     this.#botReady = botReady ?? (() => true);
+    this.#resolveComponent = resolveComponent ?? (() => undefined);
     // WS facts → channel items, fanned to interested processors.
     this.#bus.on(CLIENT_TOPIC, (m) => this.#onClientFact(m));
   }
@@ -233,6 +237,7 @@ export class PerceptionProcessingHub implements MediaTap {
     const ctx: StreamContext = {
       streamId,
       botId,
+      component: this.#resolveComponent(streamId),
       emit: (r) => this.#publishResult(makeResult({ ...r, streamId, botId })),
       publish: (channel, payload) => {
         // a processor's output is itself a fact other processors can consume.

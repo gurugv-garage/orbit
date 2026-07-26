@@ -119,7 +119,7 @@ export function captureModule(w: CaptureWiring): StationModule {
       if (req.method === 'POST' && subPath === '/start') {
         const { bot } = await readBody<{ bot?: string }>();
         if (!bot) { json(res, 400, { error: 'bot required' }); return true; }
-        const cam = w.directory.resolveCap(bot, 'camera');
+        const cam = w.directory.resolveFunction(bot, 'camera');
         if (!cam) { json(res, 409, { error: `bot "${bot}" has no online camera peer` }); return true; }
         const id = `cap-${Date.now()}-${randomUUID().slice(0, 6)}`;
         await mkdir(sessionDir(id), { recursive: true });

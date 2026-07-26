@@ -333,7 +333,7 @@ export function brainModule(w: BrainWiring): StationModule {
     // speech is the bot's one channel that reaches people who aren't watching it,
     // so the words carry the visual grounding (2026-07-06 direction: rely on speech
     // + keyframes; screen/motion are garnish nobody is usually looking at).
-    const streamId = w.directory.resolveCap(bot, 'camera')?.id;
+    const streamId = w.directory.resolveFunction(bot, 'camera')?.id;
     const frame = streamId ? getFaceTools()?.frame(streamId) : undefined;
     session(bot).enqueueAutonomousTurn({
       turnId: `${opts.idPrefix ?? 'self'}-${randomUUID()}`,
@@ -526,7 +526,7 @@ export function brainModule(w: BrainWiring): StationModule {
         // intent (§3.0) is "a connected app always has a session for startTask to nest
         // under": complete it here — presence (an online voice peer) + a conducted start
         // is a legitimate reopen. The bot must still be genuinely present.
-        if (!w.directory.resolveCap(bot, 'voice')) return null;
+        if (!w.directory.resolveFunction(bot, 'voice')) return null;
         session(bot).ensurePresenceSession();
         parent = store.openSession(bot)?.sessionId;
         if (!parent) return null; // still nothing (shouldn't happen); reconcile retries
@@ -1421,7 +1421,7 @@ export function brainModule(w: BrainWiring): StationModule {
           json(res, 400, { error: `this turn is itself a replay — replay the original instead (${srcVia ?? 'see its via tag'})` });
           return true;
         }
-        if (!w.directory.resolveCap(bot, 'voice')) {
+        if (!w.directory.resolveFunction(bot, 'voice')) {
           json(res, 409, { error: 'bot voice offline — connect the phone (or run the fake phone: SMOKE_HOLD=1 npm run smoke)' });
           return true;
         }
@@ -1791,7 +1791,7 @@ async function buildBotProfile(bot: string, w: BrainWiring, store: SessionStore)
   // live composition (voice/face/camera/servo presence)
   const info = w.directory.botInfo(bot);
   const fileAccess = cfg('brainFileAccess') === true;
-  const bodyLine = w.directory.resolveCap(bot, 'servo') != null
+  const bodyLine = w.directory.resolveFunction(bot, 'servo') != null
     ? 'Body: CONNECTED. Parts you can move — neck (head tilt), foot (base swivel); use the move tool.'
     : 'Body: NOT connected (movement requests will be ignored).';
 

@@ -281,6 +281,7 @@ export function visionSnapshotProcessor(
     // latencyMs = whole window (sampling + inference); inferMs = sidecar compute only.
     store.add(makeSnapshot({
       botId: s.ctx.botId,
+      component: s.ctx.component,
       source: { id: s.ctx.streamId, kind: 'vision', device: 'bot-webrtc', host: 'station' },
       model: { name: MODEL_NAME, endpoint: `${TEMPORAL_URL}/temporal` },
       from, to,
@@ -342,6 +343,7 @@ export function visionSnapshotProcessor(
     // reusedFromB64 names which is the original; reusedDist is the embedding match distance.
     store.add(makeSnapshot({
       botId: s.ctx.botId,
+      component: s.ctx.component,
       source: { id: s.ctx.streamId, kind: 'vision', device: 'bot-webrtc', host: 'station' },
       model: { name: MODEL_NAME, endpoint: `${TEMPORAL_URL}/temporal` },
       from: now, to: now,
@@ -383,6 +385,7 @@ export function visionSnapshotProcessor(
     if (!g || !FRAME_ACCOUNTING || g.count < 2) return;
     store.add(makeSnapshot({
       botId: s.ctx.botId,
+      component: s.ctx.component,
       source: { id: s.ctx.streamId, kind: 'vision', device: 'bot-webrtc', host: 'station' },
       model: { name: MODEL_NAME, endpoint: `${TEMPORAL_URL}/temporal` },
       from: new Date(g.from), to: new Date(g.to),

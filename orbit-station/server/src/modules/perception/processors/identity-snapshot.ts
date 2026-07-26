@@ -133,6 +133,7 @@ export function identitySnapshotProcessor(
             s.lastEmotion.set(who, d.text);
             store.add(makeSnapshot({
               botId: s.ctx.botId,
+              component: s.ctx.component,
               source: { id: s.ctx.streamId, kind: 'emotion', device: 'bot-webrtc', host: 'station' },
               model: { name: 'face-api-expression', endpoint: 'in-process' },
               from, to,
@@ -156,6 +157,7 @@ export function identitySnapshotProcessor(
       const confidence = present.reduce((m, f) => Math.max(m, f.confidence ?? 0), 0);
       store.add(makeSnapshot({
         botId: s.ctx.botId,
+        component: s.ctx.component,
         source: { id: s.ctx.streamId, kind: 'identity', device: 'bot-webrtc', host: 'station' },
         model: { name: 'face-api', endpoint: 'in-process' },
         from, to,

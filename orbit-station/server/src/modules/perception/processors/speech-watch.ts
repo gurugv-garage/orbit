@@ -691,6 +691,7 @@ export function speechWatchProcessor(
         const clip = saveUtteranceWav(ctx.botId, pcm, startedAt.getTime());
         const rec = makeSnapshot({
           botId: ctx.botId,
+          component: ctx.component,
           source: { id: ctx.streamId, kind: 'speech', device: 'bot-webrtc', host: 'station' },
           model: { name: tr.model, endpoint: SIDECAR_URL },
           from: startedAt, to: endedAt,
@@ -900,6 +901,7 @@ export function speechWatchProcessor(
               const addr = segs.find((s) => s.addressedToRobot && s.source === 'speech');
               store.add(makeSnapshot({
                 botId: ctx.botId,
+                component: ctx.component,
                 source: { id: ctx.streamId, kind: 'enriched', device: 'bot-webrtc', host: 'station' },
                 model: { name: 'audio-enricher', endpoint: 'gemini' },
                 from: new Date(startedAtMs), to: new Date(windowEndMs), // the REAL clip window

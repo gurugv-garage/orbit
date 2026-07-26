@@ -1095,8 +1095,8 @@ export class BotBrainSession {
     this.#sanitizeHistory(agent);
     // The body half of the grounding is the STATION's to report (it owns the
     // body link since the cutover); the phone's context covers face + senses.
-    const camOnline = this.#d.directory.resolveCap(this.bot, 'camera') != null;
-    const bodyLine = (this.#d.directory.resolveCap(this.bot, 'servo') != null
+    const camOnline = this.#d.directory.resolveFunction(this.bot, 'camera') != null;
+    const bodyLine = (this.#d.directory.resolveFunction(this.bot, 'servo') != null
       ? `Body: CONNECTED — currently ${this.#d.motion.pose(this.bot) ?? 'at rest'}. `
         + 'Parts you can move — neck (head tilt), foot (base swivel); use the move tool '
         + '(relative:true for "turn more/again").'
@@ -1256,7 +1256,7 @@ export class BotBrainSession {
     // photo (sent only when its SFU stream is down — quality + no-stream
     // fallback), else a frame grabbed from the bot's LIVE STREAM — the video
     // is already flowing, so a vision turn costs no per-turn upload.
-    const streamId = this.#d.directory.resolveCap(this.bot, 'camera')?.id;
+    const streamId = this.#d.directory.resolveFunction(this.bot, 'camera')?.id;
     this.#turnCtx = {
       turnId: req.turnId,
       imageBase64: req.imageBase64, // face tools may use the frame even on gated turns
@@ -1921,7 +1921,7 @@ export class BotBrainSession {
   }
 
   #sendToVoice(kind: string, payload: unknown): void {
-    const target = this.#d.directory.resolveCap(this.bot, 'voice');
+    const target = this.#d.directory.resolveFunction(this.bot, 'voice');
     if (!target?.component) return; // offline: the turn is dying via onBotOffline
     this.#d.bus.publish({
       topic: 'agent', kind, payload, source: 'station',

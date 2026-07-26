@@ -86,7 +86,7 @@ export function bodylinkModule(deps: {
    *  the side that can count, and it tests the link that actually flaps —
    *  NOT body↔AP. (The passive rssi/heap/reconnects ride the heartbeat.) */
   async function probePackets(bot: string, count = 20, gapMs = 50, drainMs = 1_500): Promise<HealthReport> {
-    const target = deps.directory.resolveCap(bot, 'servo');
+    const target = deps.directory.resolveFunction(bot, 'servo');
     if (!target?.component) throw new Error('no online body for this bot');
     const addr = { bot, component: target.component };
     const firstSeq = pingSeq;
@@ -171,10 +171,10 @@ export function bodylinkModule(deps: {
     // Fold the body peer's latest heartbeat health (rssi/heap/reconnects) into
     // the digest so consoles show link quality LIVE — no button needed. The
     // health-check button is only for the extra active loss/RTT measurement.
-    const health = deps.directory.resolveCap(bot, 'servo')?.health;
+    const health = deps.directory.resolveFunction(bot, 'servo')?.health;
     const payload = { bot, online, state: d.state, targets: deps.motion.targets(bot), health, ts: now };
     bus.publish({ topic: 'bodylink', kind: 'digest', payload, source: 'station', toRole: 'browser' });
-    const phone = deps.directory.resolveCap(bot, 'face');
+    const phone = deps.directory.resolveFunction(bot, 'face');
     if (phone?.component) {
       bus.publish({
         topic: 'bodylink', kind: 'digest', payload, source: 'station',
