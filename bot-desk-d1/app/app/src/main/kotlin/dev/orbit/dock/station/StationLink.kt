@@ -191,7 +191,7 @@ class StationLink(
         val knownDock = dock?.takeIf { it.isNotBlank() }
         s.send(json.encodeToString(JsonObject.serializer(), buildJsonObject {
             put("t", "hello"); put("role", "device"); put("id", appId)
-            if (knownDock != null) { put("dock", knownDock); put("component", "phone") }
+            if (knownDock != null) { put("bot", knownDock); put("component", "phone") }
             put("kind", "dock-android-app")
             put("caps", buildJsonArray { add("voice"); add("face"); add("camera") })
             put("label", if (knownDock != null) "$knownDock phone" else "unclaimed phone")
@@ -253,7 +253,9 @@ class StationLink(
         // us our dock. Adopt it on the live link so a claim takes effect without a
         // reconnect; null dock ⇒ still UNCLAIMED. Not topic-wrapped — handle first.
         if (frame["t"]?.jsonPrimitive?.content == "welcome") {
-            val learnedDock = frame["dock"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            // wire cutover: the station sends `bot` (and `dock` for older clients) —
+            // prefer the new key, fall back so an old station still binds us.
+            val learnedDock = (frame["bot"] ?: frame["dock"])?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             val learnedComp = frame["component"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             if (learnedDock != null && learnedDock != dock) {
                 Timber.i("StationLink: learned dock '$learnedDock' (component=$learnedComp) from welcome")

@@ -2,7 +2,7 @@
  * orbit-station over a dedicated binary WebSocket (/sense).
  *
  * Wire format (station: server/src/modules/sense/index.ts):
- *   → text   {"t":"hello","id":"sense-<mac>","kind":"sense-node-poc",...}
+ *   → text   {"t":"hello","id":"sense-<mac>","kind":"rover-esp32-sense",...}
  *   → binary [0x01][jpeg]                       one camera frame (~5 fps)
  *   → binary [0x02][pcm s16le mono @ 16 kHz]    one 128 ms mic chunk
  *
@@ -120,7 +120,7 @@ static esp_err_t mic_init(void) {
 static void send_hello(void) {
     char hello[192];
     snprintf(hello, sizeof(hello),
-             "{\"t\":\"hello\",\"id\":\"%s\",\"kind\":\"sense-node-poc\","
+             "{\"t\":\"hello\",\"id\":\"%s\",\"kind\":\"rover-esp32-sense\","
              "\"label\":\"xiao-s3-sense\","
              "\"audio\":{\"rate\":%d,\"ch\":1,\"fmt\":\"s16le\"}}",
              s_node_id, AUDIO_RATE_HZ);

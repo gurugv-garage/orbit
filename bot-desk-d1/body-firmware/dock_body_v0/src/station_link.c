@@ -206,7 +206,7 @@ static void send_hello(void) {
     // (cached in NVS or a dev override). Unclaimed → omit; the station resolves
     // it from its binding and tells us via welcome. (docs/modules/runtime-dock-binding.md)
     if (s_dock[0] != '\0') {
-        cJSON_AddStringToObject(f, "dock", s_dock);
+        cJSON_AddStringToObject(f, "bot", s_dock);   /* wire cutover: bot, not dock */
         cJSON_AddStringToObject(f, "component", "body");
     }
     cJSON_AddStringToObject(f, "kind", BL_BODY_FW_KIND);
@@ -377,7 +377,9 @@ static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data
                     // from the station's binding, or pushed when a console claim
                     // binds us). Adopt + persist it. A claim arrives as a SECOND
                     // welcome on the live socket — adopt it even after profile sent.
-                    const cJSON *d = cJSON_GetObjectItemCaseSensitive(f, "dock");
+                    /* wire cutover: prefer `bot`; fall back to `dock` for an old station. */
+                    const cJSON *d = cJSON_GetObjectItemCaseSensitive(f, "bot");
+                    if (!cJSON_IsString(d)) d = cJSON_GetObjectItemCaseSensitive(f, "dock");
                     if (cJSON_IsString(d) && d->valuestring[0] != '\0') {
                         dock_adopt(d->valuestring);     // claim → persist + reboot
                     } else {

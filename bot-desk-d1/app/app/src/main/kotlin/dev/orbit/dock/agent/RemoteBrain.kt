@@ -281,7 +281,7 @@ class RemoteBrain(
             put("versionName", BuildConfig.VERSION_NAME)
             put("versionCode", BuildConfig.VERSION_CODE)
             put("gitSha", BuildConfig.GIT_SHA)
-            put("dock", BuildConfig.DOCK_NAME)
+            put("bot", BuildConfig.DOCK_NAME)
         })
         TurnLog.current.value?.let { t ->
             put("lastTurn", buildJsonObject {
