@@ -16,11 +16,12 @@
  *   GET /api/brain/:bot/sessions   — session history (summaries + turn counts)
  *   POST /api/brain/:bot/resume | /session/end — session lifecycle
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/station';
+import { useStationEvents } from '../lib/useStation';
 import { Brain } from './Brain';
 
-interface LiveAgent { bot: string; sessionId: string | null; turnActive: boolean; lastTurnEndedAt: number; state: string; inflightToolCalls: number }
+interface LiveAgent { bot: string; sessionId: string | null; turnActive: boolean; lastTurnEndedAt: number; state: string; inflightToolCalls: number; agentEnabled?: boolean; converses?: boolean; posture?: 'conversational' | 'listener-only' | 'no-agent' }
 interface Profile {
   bot: string;
   config: Record<string, unknown>;
@@ -33,6 +34,86 @@ interface Profile {
   listening?: boolean;
 }
 interface SessionRow { sessionId: string; openedAt: number; lastTurnEndedAt?: number; turns: number; summary?: string }
+
+/** Talk to an agent's REAL session. Posts the utterance to /debug/hear (the
+ *  same path a spoken utterance takes — it enters the open session and the
+ *  agent answers), then renders the reply from the agent's live `speak` frames
+ *  on the `agent` topic. No test phone, no displacement. */
+function TalkPanel({ bot, sessionId, listenerOnly, onTurn }: { bot: string; sessionId: string | null; listenerOnly?: boolean; onTurn: () => void }) {
+  const [text, setText] = useState('');
+  const [log, setLog] = useState<Array<{ who: 'you' | 'agent' | 'sys'; text: string; ts: number }>>([]);
+  const [mode, setMode] = useState('idle');
+  const [sending, setSending] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  // live conversation mode (idle/listening/thinking/speaking) for this bot.
+  useEffect(() => {
+    let alive = true;
+    const poll = () => api.get<{ mode?: string }>(`/brain/${encodeURIComponent(bot)}/conversation`)
+      .then((c) => { if (alive) setMode(c.mode ?? 'idle'); }).catch(() => {});
+    poll(); const t = setInterval(poll, 1500);
+    return () => { alive = false; clearInterval(t); };
+  }, [bot]);
+
+  // reset transcript when switching agents.
+  useEffect(() => { setLog([]); }, [bot]);
+
+  // the agent's spoken reply arrives as `speak` frames on the `agent` topic,
+  // directed to this bot — collect them into the transcript.
+  useStationEvents('agent', useCallback((e) => {
+    const p = e.payload as { bot?: string; text?: string } | null;
+    if (e.kind !== 'speak' || !p?.text) return;
+    if (p.bot && p.bot !== bot) return;
+    setLog((l) => [...l, { who: 'agent', text: p.text!, ts: Date.now() }]);
+  }, [bot]));
+
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [log]);
+
+  const send = useCallback(() => {
+    const t = text.trim();
+    if (!t) return;
+    setSending(true);
+    setLog((l) => [...l, { who: 'you', text: t, ts: Date.now() }]);
+    setText('');
+    api.post(`/brain/${encodeURIComponent(bot)}/debug/hear`, { text: t })
+      .then(() => onTurn())
+      .catch(() => setLog((l) => [...l, { who: 'sys', text: '(failed to reach the agent)', ts: Date.now() }]))
+      .finally(() => setSending(false));
+  }, [text, bot, onTurn]);
+
+  return (
+    <div className="card" style={{ marginTop: 18 }}>
+      <h3 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        Talk to {bot}
+        <span className={`pill sm ${mode === 'idle' ? '' : 'good'}`}>{mode}</span>
+        <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
+          {sessionId ? <>drives session <span className="mono">{sessionId}</span> — the real agent, as if spoken to</> : 'no open session — the first message opens one'}
+          {listenerOnly && <span title="this Bot has no voice surface, so it never wakes on its mic — but a message here injects a turn directly"> · 👂 listener-only: won't wake on mic, but responds to messages here</span>}
+        </span>
+      </h3>
+      <div style={{ maxHeight: 320, overflowY: 'auto', margin: '8px 0', display: 'grid', gap: 6 }}>
+        {log.length === 0 && <div className="muted" style={{ fontSize: 12 }}>Say something below — it enters {bot}'s session and the agent replies here.</div>}
+        {log.map((m, i) => (
+          <div key={i} style={{ display: 'flex', gap: 8, fontSize: 13 }}>
+            <span className="mono" style={{ minWidth: 44, opacity: 0.6, color: m.who === 'you' ? '#7aa2ff' : m.who === 'agent' ? '#8fd6a0' : '#c88' }}>{m.who}</span>
+            <span style={{ opacity: m.who === 'sys' ? 0.6 : 1, fontStyle: m.who === 'sys' ? 'italic' : 'normal' }}>{m.text}</span>
+          </div>
+        ))}
+        <div ref={endRef} />
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+          placeholder={`Message ${bot}…`}
+          style={{ flex: 1, padding: '8px 12px', borderRadius: 8, background: 'var(--panel)', border: '1px solid var(--line)', color: 'var(--fg)', fontSize: 14 }}
+        />
+        <button className="pill acc" disabled={sending || !text.trim()} onClick={send} style={{ padding: '8px 18px' }}>{sending ? '…' : 'send message to agent'}</button>
+      </div>
+    </div>
+  );
+}
 
 export function Agents() {
   const [agents, setAgents] = useState<LiveAgent[]>([]);
@@ -83,19 +164,39 @@ export function Agents() {
           <button key={a.bot} onClick={() => setSelected(a.bot)}
             className="card" style={{ textAlign: 'left', cursor: 'pointer', border: a.bot === selected ? '1px solid var(--accent)' : undefined }}>
             <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span className={`dot ${a.sessionId ? 'on' : 'off'}`} />{a.bot}
+              <span className={`dot ${a.posture === 'no-agent' ? 'off' : a.sessionId ? 'on' : 'warn'}`} />{a.bot}
             </h3>
             <div className="muted" style={{ fontSize: 12 }}>
-              {a.sessionId
-                ? <>session <span className="mono">{a.sessionId}</span> · {a.state}{a.turnActive ? ' · in a turn' : ''}</>
-                : <>no session — <span style={{ opacity: 0.7 }}>agent not running</span></>}
+              {a.posture === 'no-agent'
+                ? <>no agent <span style={{ opacity: 0.7 }}>(agent layer off)</span></>
+                : <>
+                    {a.posture === 'listener-only'
+                      ? <span title="has an agent for tasks/injected turns, but no voice surface — never wakes on its mic">👂 listener-only</span>
+                      : <span title="answers spoken input">💬 conversational</span>}
+                    {' · '}
+                    {a.sessionId
+                      ? <>session <span className="mono">{a.sessionId}</span> · {a.state}{a.turnActive ? ' · in a turn' : ''}</>
+                      : <span style={{ opacity: 0.7 }}>idle · no open session</span>}
+                  </>}
             </div>
           </button>
         ))}
         {agents.length === 0 && <div className="muted">No agents. Claim a Bot in the <a href="#bots">Bots</a> tab.</div>}
       </div>
 
-      {profile && sel && (
+      {/* No-agent Bot (agent layer off): no profile — senses still feed perception. */}
+      {sel && sel.posture === 'no-agent' && (
+        <div className="card" style={{ marginTop: 18 }}>
+          <h3>{selected} · no agent</h3>
+          <p className="muted" style={{ fontSize: 13, lineHeight: 1.6, margin: '4px 0 0' }}>
+            This Bot's <b>agent layer is off</b>. Its senses (camera/mic) still flow through perception
+            (see <a href="#perception">Perception</a>), but nothing runs a conversation for it. Turn the
+            agent on by configuring its <span className="mono">brain*</span> keys in <a href="#config">Config</a>.
+          </p>
+        </div>
+      )}
+
+      {profile && sel && sel.posture !== 'no-agent' && (
         <>
           {/* PROFILE — the agent's config/persona/skills/composition */}
           <div className="card" style={{ marginTop: 18 }}>
@@ -165,11 +266,17 @@ export function Agents() {
             )}
           </div>
 
-          {/* DRIVE — the old test console, embedded: talk to this agent */}
+          {/* TALK — drive THIS agent's real session directly (POST /debug/hear).
+              No test phone, no displacement: the utterance enters s-<id> and the
+              agent answers exactly as if it were spoken to it. Works even for a
+              listener-only Bot (injection bypasses the missing voice surface). */}
+          <TalkPanel bot={sel.bot} sessionId={sel.sessionId} listenerOnly={sel.posture === 'listener-only'} onTurn={loadAgents} />
+
+          {/* advanced: the full test-phone console (model overrides, tool
+              inspector) for when you need to drive as a DIFFERENT bot. */}
           <div className="card" style={{ marginTop: 18 }}>
-            <h3 style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => setShowDriver((v) => !v)}>
-              {showDriver ? '▾' : '▸'} Drive a turn
-              <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>connect a test phone + send a turn to this agent (the old Brain console)</span>
+            <h3 style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', fontSize: 13 }} onClick={() => setShowDriver((v) => !v)}>
+              {showDriver ? '▾' : '▸'} <span className="muted" style={{ fontWeight: 400 }}>advanced: test-phone console (drive as another bot, model overrides, tool trace)</span>
             </h3>
             {showDriver && <div style={{ marginTop: 10 }}><Brain /></div>}
           </div>

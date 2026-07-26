@@ -1341,6 +1341,18 @@ export function brainModule(w: BrainWiring): StationModule {
           turnActive: s.turnActive, lastTurnEndedAt: s.lastTurnEndedAt,
           state: s.state(), // 2c: attention state (idle/listening/speaking/thinking)
           inflightToolCalls: rpc.inflight(s.bot),
+          // The Bot's agent posture (v2 pipeline layers). Two distinct facts:
+          //  • agentEnabled — the agent layer exists at all (agentFor ≠ null;
+          //    BRAIN_AGENT_<BOT>=off removes it).
+          //  • converses — it actually answers spoken input (needs a voice
+          //    surface; a listener-only Bot like the rover has an agent for
+          //    tasks/injected turns but never wakes on its mic).
+          agentEnabled: agentFor(s.bot) != null,
+          converses: agentFor(s.bot) != null && w.directory.resolveFunction(s.bot, 'voice') != null,
+          // one-word posture for the console: 'conversational' | 'listener-only' | 'no-agent'.
+          posture: agentFor(s.bot) == null ? 'no-agent'
+            : w.directory.resolveFunction(s.bot, 'voice') != null ? 'conversational'
+            : 'listener-only',
         }));
         json(res, 200, lanes);
         return true;
