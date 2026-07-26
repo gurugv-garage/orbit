@@ -22,7 +22,7 @@ stream (compressed as it ages) + a generic fact store. There is **ONE summarizer
 | **raw perception** | vision/speech/identity/emotion/bodymotion records, durable on disk | `.data/perception/records/<dock>/<day>.jsonl` |
 | **rolling-summary** | the ~60s reconciled "what's going on right now", overwritten (live grounding cache) | `last-summary.json`; `source.id:'rolling-summary'` |
 | **span-summary** | hourly trim-time reconciled digest of an aged-out span (perception compressing its tail) | `span-summaries.jsonl`; `source.id:'span-summary'` |
-| **memory store** | generic fact primitive — store/recall/forget facts (semantic + subject/type/confidence), brain TOOLS | sqlite `MemoryStore` (`orbit-station/.data/orbit.db`) |
+| **memory store** | generic fact primitive — store/recall/forget facts (semantic + subject/type/confidence), brain TOOLS | sqlite `MemoryStore` (`brain/.data/orbit.db`) |
 
 **The ego reads the RECONCILED stream** (`reconciledPerceptionSince`): span-summaries (older) +
 rolling summary (recent) + an on-demand summary of the un-compressed tail — **never raw sensor

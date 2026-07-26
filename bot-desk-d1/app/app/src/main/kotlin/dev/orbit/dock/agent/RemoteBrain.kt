@@ -30,7 +30,7 @@ import timber.log.Timber
  * (docs/decision-traces/server-brain-impl.md §4). Replaces [DockAgent] behind the same public
  * surface (`respond`, `stop`, `state`, `events`, `setSpeaking`,
  * `setToolCalling`, `shutdown`, `isConfigured`) so the UI wiring is untouched —
- * but the LLM loop itself runs in orbit-station: this class only ships the
+ * but the LLM loop itself runs in brain: this class only ships the
  * trigger up and renders the brain's frames as dock UX.
  *
  *   up   (`agent` topic, critical send-or-fail): turn-request, tool-result,

@@ -5,13 +5,13 @@ DIFFERENT egos and compare what each decides to do. If behaviour differs by ego,
 is a driver, not a diary.
 
 Runs every ego × every scenario, prints a grid, writes outputs/grid.md.
-Reads GEMINI_API_KEY (paid preferred) from orbit-station/.env. No station needed.
+Reads GEMINI_API_KEY (paid preferred) from brain/.env. No station needed.
 """
 import os, glob, json, urllib.request, re, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "../../../../.."))
-ENV = os.path.join(ROOT, "orbit-station/.env")
+ENV = os.path.join(ROOT, "brain/.env")
 PROMPT = open(os.path.join(HERE, "use-prompt.md")).read()
 MODEL = os.environ.get("EGO_MODEL", "gemini-2.5-flash")
 

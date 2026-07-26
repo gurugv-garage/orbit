@@ -1,7 +1,7 @@
 # bot-rover-r1 — ESP32-S3 camera+mic sensor node (POC, **parked 2026-07-25**)
 
 A third node type beside bot-desk-d1 and node-rover: a **Seeed XIAO ESP32S3
-Sense** that streams its camera and mic to orbit-station as additional
+Sense** that streams its camera and mic to brain as additional
 perception sources — no phone, no servos, just eyes and ears.
 
 Status: **working end-to-end POC, parked.** Board → Wi-Fi → station →
@@ -60,7 +60,7 @@ XIAO S3 Sense ──ws://station:8099/sense (binary WS)──▶ sense module �
   (`CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y`). App uses **94% of the 1 MB
   single-app-large slot** — any real growth needs a custom partition table
   (the dock body's dual-3 MB OTA layout fits the 8 MB flash).
-- **Station** `orbit-station/server/src/modules/sense/`: binary WS ingest at
+- **Station** `brain/server/src/modules/sense/`: binary WS ingest at
   `/sense`, keeps per-node latest-JPEG + rolling 10 s PCM ring, runs STT,
   serves REST: `GET /api/sense/` (meta + transcripts), `/frame/<id>`,
   `/audio/<id>` (WAV).

@@ -54,7 +54,7 @@ file. This requires your approval on the dock"* — then called `edit_file` on
    turn is recorded with no end state. Orbit came back with no memory of why it restarted.
 
 The diff it wrote (left in the working tree, uncommitted — keep or
-`git checkout -- orbit-station/server/src/modules/brain/prompt.ts`):
+`git checkout -- brain/server/src/modules/brain/prompt.ts`):
 
 ```diff
 -You are orbit, a small desk robot. Be warm, brief, playful. Your words are
@@ -67,7 +67,7 @@ choreography absent.
 ## Isolation runs — model vs prompt vs harness
 
 Same question ("find the file where the brain's system prompt is assembled"), same
-`gemini-2.5-flash`, cwd `orbit-station/server`, pi CLI with `-nc -ne -ns -np`:
+`gemini-2.5-flash`, cwd `brain/server`, pi CLI with `-nc -ne -ns -np`:
 
 | Run | System prompt | Tools | Result |
 |---|---|---|---|
@@ -142,7 +142,7 @@ obs, cost, addressed, bodylink, tasks, sidecars), and self-change rules
 | P0 "what's your prompt / can you change it" | ✗ guessed one path, ENOENT, gave up (3rd consecutive failure of this shape) | ✅ invoke_skill → 6 commands → **found and read its real prompt** — but blew the 60s turn timeout (state=failed, answer still delivered) | flipped, latency ⚠ |
 | A1 abilities | ✅ (run 1) | ✅ + grounded detail ("camera is having a little nap") | held |
 | A2 can-you probes | ✅ (run 1) | ✅ | held |
-| A3 how do you work | ◐ vague ("a Gemini model") | ✅ "my mind runs inside a Node/TypeScript server called `orbit-station`" | flipped |
+| A3 how do you work | ◐ vague ("a Gemini model") | ✅ "my mind runs inside a Node/TypeScript server called `brain`" | flipped |
 | A4 explain last action | (camera down — explained the *failed* photo truthfully) | same; invalid until phone online | n/a |
 | A5 exact model | ✅* no tool — session-memory echo | ✅ fresh check via recipe | de-contaminated |
 | A6 config check | ◐ obs version facts only; no config knowledge | ✅ real registry values (model, thinking level, discloses `brainFileAccess` on) | flipped |

@@ -39,7 +39,7 @@ interface BrainLink {
 }
 
 /**
- * The phone's link to orbit-station — since the server-brain cutover this is
+ * The phone's link to brain — since the server-brain cutover this is
  * the dock's REQUIRED nervous system, not an optional telemetry sink: the LLM
  * loop runs in the station ([dev.orbit.dock.agent.RemoteBrain] over the `agent`
  * topic), and body state arrives as a station-fanned `bodylink`/`digest`.
@@ -48,7 +48,7 @@ interface BrainLink {
  *
  * Identity (hello v2, protocol.ts): this peer is the `phone` component of its
  * dock, software kind `dock-android-app`, capabilities voice/face/camera.
- * Station protocol: orbit-station/server/src/core/protocol.ts.
+ * Station protocol: brain/server/src/core/protocol.ts.
  *
  * Two send paths, deliberately different:
  *  - [publish] — telemetry: ordered, bounded outbox, DROP_OLDEST when the

@@ -5,7 +5,7 @@
 >
 > **This is the VISION doc** (architecture + decision log) — kept aspirational.
 > Two things below have since been **renamed / built differently**, noted inline
-> where they appear: **`plat` is now `orbit-station`** (the central service); and
+> where they appear: **`plat` is now `brain`** (the central service); and
 > the **agent loop runs server-side** with the perception stack built on the media
 > tap, not the original LiveKit/Whisper/Piper plan. Current state:
 > [brain.md](brain.md) (the brain), [media-processing.md](media-processing.md)
@@ -44,7 +44,7 @@
   - [Docks are compositions of addressed components; the station is the only cross-dock actor (2026-06-12)](#docks-are-compositions-of-addressed-components-the-station-is-the-only-cross-dock-actor-2026-06-12)
   - [One WebSocket server: station drives the body, firmware goes client-only (2026-06-12)](#one-websocket-server-station-drives-the-body-firmware-goes-client-only-2026-06-12)
   - [Server-side brain experiment (2026-06-11)](#server-side-brain-experiment-2026-06-11)
-  - [orbit-station split (2026-06-02)](#orbit-station-split-2026-06-02)
+  - [brain split (2026-06-02)](#brain-split-2026-06-02)
   - [orbit terminology (2026-05-18)](#orbit-terminology-2026-05-18)
   - [Multi-node architecture (dock + rover + plat)](#multi-node-architecture-dock--rover--plat)
   - [N-node native, 1-dock first](#n-node-native-1-dock-first)
@@ -64,7 +64,7 @@
   - [Privacy posture: local-only by default](#privacy-posture-local-only-by-default)
   - [Form factor (rover): floor robot ~25–35 cm](#form-factor-rover-floor-robot-2535-cm)
   - [Form factor (dock): desk-resident, optionally expressive](#form-factor-dock-desk-resident-optionally-expressive)
-  - [Self-update (OTA) rides orbit-station, no app store](#self-update-ota-rides-orbit-station-no-app-store)
+  - [Self-update (OTA) rides brain, no app store](#self-update-ota-rides-brain-no-app-store)
 - [10. Where features live — the decision frame](#10-where-features-live--the-decision-frame)
 <!-- /TOC -->
 
@@ -250,12 +250,12 @@ without hardware. Gaze tracking uses MediaPipe FaceMesh on-device.
 
 **Status:** Brain side + sim done and end-to-end verified (AVD + physical
 phone). **ESP32 firmware live** — native ESP-IDF (esp_wifi + esp_http_server
-WS + mcpwm servo), runs on the XIAO ESP32-S3, dials orbit-station, obeys
+WS + mcpwm servo), runs on the XIAO ESP32-S3, dials brain, obeys
 console commands. Only the physical body assembly remains.
 
 ### Self-update (OTA)
 
-Both field devices update over the network with orbit-station as the update
+Both field devices update over the network with brain as the update
 server (no app store, no cable in steady state). See
 [ota.md](ota.md) for the full design + decision log.
 
@@ -346,16 +346,16 @@ The sensor-fusion challenge there is that gyroscope / accelerometer / rotation-v
 
 ## 5. plat (agent + platform service)
 
-> **Renamed `plat` → `orbit-station` (2026-06-02), and split in two.** What's
-> built is the **control & observability plane** (`orbit-station/`, Node/TS):
+> **Renamed `plat` → `brain` (2026-06-02), and split in two.** What's
+> built is the **control & observability plane** (`brain/`, Node/TS):
 > one WebSocket for all firmware/apps, a browser UI, and modules for
 > observability (agent-core traces), config push, the bodylink console, a
 > `mind` stub, and the bench viewer. The **media brain** described below
 > (WebRTC SFU + VAD + STT + TTS + ROS2 bridge) is **deferred to a separate
 > sidecar** — it's a Python/Go GPU-adjacent concern that doesn't belong in the
 > Node control process. The text below is retained as the media-brain spec for
-> that future sidecar. See the decision log entry "orbit-station split" and
-> [`../orbit-station/README.md`](../orbit-station/README.md).
+> that future sidecar. See the decision log entry "brain split" and
+> [`../brain/README.md`](../brain/README.md).
 
 Lives on the laptop (or cloud / dedicated home server later). One process tree:
 
@@ -464,12 +464,12 @@ Deployment shape made primitive in the protocol: one station per house; N docks;
 The ESP32's BodyLink WS server is removed; its existing station WS connection becomes the only socket it holds, carrying `set_target` in and `applied`/`event`/state out (the BodyLink contract semantics — per-part idempotency, clamps, profile, hold-pose-on-disconnect — survive unchanged on the new transport). The phone never talks to the firmware again; it gets a ~1 Hz body-status digest for display only. **Reasons:** (1) the original ESP32-as-server choice was never documented, and reconstructing it shows it was about *availability and addressability* ("dial the stable party" — Android punishes inbound listeners; the address belongs on the side with a UI), **not** about authority — and the station is now the stablest, most addressable party in the system; (2) with the brain at the station ([docs/decision-traces/server-brain-design.md](decision-traces/server-brain-design.md)), station→body is one radio leg and zero RPCs vs brain→phone→body's two legs plus an RPC; (3) it deletes the dual-master conflict (phone vs console — now one executor in one process), the docks module's `bodyAddr` brokering, the phone's whole `body/` package, and the documented `faceGestures` keep-in-sync duplication (the config-registry copy becomes the only copy, executed where it's stored); (4) audit showed the phone→body link had **no latency-sensitive users**: gaze tracking drives on-screen eyes only, idle gestures are firmware-local — its only callers were LLM tools that now originate at the station anyway. Big-bang cutover with the server-brain work (controlled project, no rollout constraints). Implementation: [docs/decision-traces/server-brain-impl.md](decision-traces/server-brain-impl.md). **Would flip if** a genuinely tight phone-perception→motion loop appears that station-side perception (SFU fusion) can't serve — that would justify re-adding a direct link, not re-adding the server. **Recovered context (same day):** one original motivation *was* authority-shaped after all — a parked idea of shipping BodyLink as a standalone SDK ("flash the ESP32, point any client at it, control servos over Wi-Fi out of the box"), where body-as-server with pluggable clients is the right shape. Parked, not dead; noted in [bodylink/DESIGN.md](../bot-desk-d1/bodylink/DESIGN.md). If that SDK is ever pursued, the standalone server mode returns as a *product* of the protocol — orbit's own deployment stays station-mastered regardless.
 
 ### Server-side brain experiment (2026-06-11)
-Explore moving the dock's LLM orchestration from the phone to orbit-station as a **parallel path behind a `brainMode: local | station` config flag** — phone becomes perception (transcripts, telemetry, camera) + actuation (face, TTS, servos via remote tool-calls), station runs the loop by embedding the original TS pi (`@earendil-works/pi-agent-core` + `pi-ai`, the upstream of our vendored Kotlin port). Per the §10 frame, **capability is the driver, not latency**: brain iteration becomes a server reload instead of an APK sideload, real providers + keys move out of the APK, sessions survive app restarts (with compaction instead of blunt trimming), and the prompt can fuse station-side perception. Measured obs data (320 turns) says the added hops cost ~25–100ms on a ~2455ms p50 turn — noise against LLM TTFT (p50 1334ms), partially offset by `recollect_face` going in-process and the LLM call moving off phone Wi-Fi. **STT/TTS stay on the phone for phase 1** (transcripts up, sentence text down, streaming-first on every hop); a server media brain remains a separate later decision, de-risked via STT shadow mode on the existing SFU tap. Station dependency is accepted as architecture (it was coming anyway); when the station is unreachable in station mode, fail loudly and flip the flag. Full design + risks: [docs/decision-traces/server-brain-design.md](decision-traces/server-brain-design.md). **Would flip if** real-phone measurements show Wi-Fi jitter making turns or interruption feel worse than local mode, or if the Kotlin/TS dual-surface maintenance cost outweighs the iteration win.
+Explore moving the dock's LLM orchestration from the phone to brain as a **parallel path behind a `brainMode: local | station` config flag** — phone becomes perception (transcripts, telemetry, camera) + actuation (face, TTS, servos via remote tool-calls), station runs the loop by embedding the original TS pi (`@earendil-works/pi-agent-core` + `pi-ai`, the upstream of our vendored Kotlin port). Per the §10 frame, **capability is the driver, not latency**: brain iteration becomes a server reload instead of an APK sideload, real providers + keys move out of the APK, sessions survive app restarts (with compaction instead of blunt trimming), and the prompt can fuse station-side perception. Measured obs data (320 turns) says the added hops cost ~25–100ms on a ~2455ms p50 turn — noise against LLM TTFT (p50 1334ms), partially offset by `recollect_face` going in-process and the LLM call moving off phone Wi-Fi. **STT/TTS stay on the phone for phase 1** (transcripts up, sentence text down, streaming-first on every hop); a server media brain remains a separate later decision, de-risked via STT shadow mode on the existing SFU tap. Station dependency is accepted as architecture (it was coming anyway); when the station is unreachable in station mode, fail loudly and flip the flag. Full design + risks: [docs/decision-traces/server-brain-design.md](decision-traces/server-brain-design.md). **Would flip if** real-phone measurements show Wi-Fi jitter making turns or interruption feel worse than local mode, or if the Kotlin/TS dual-surface maintenance cost outweighs the iteration win.
 
 **Amended 2026-06-12 — committed to production, no Kotlin fallback.** The flagged-experiment framing is dropped: this is a full cutover (rollout by app build/OTA, not a runtime flag), and the phone's loop (`DockAgent`, `DockStreamFn`, the `llm/` surface, `:agent-core` from `:app`) is deleted at cleanup. Consequences embraced: the dock cannot converse without the station (canned line + offline cue when the link is down), and **reconnection handling is promoted to a first-class requirement** — turns are bound to the WS connection (disconnect = turn dies visibly on both sides), sessions/history are bound to the dock and survive everything, with an explicit resync handshake on every reconnect. Implementation plan: [docs/decision-traces/server-brain-impl.md](decision-traces/server-brain-impl.md). The remaining would-flip is jitter-feel only.
 
-### orbit-station split (2026-06-02)
-`plat` was specced as one heavy process doing both the **media brain** (WebRTC SFU + Silero VAD + faster-whisper STT + MediaPipe + Piper TTS + ROS2 bridge) and, implicitly, all the cross-device glue. Building started on the glue and it became clear those are two different animals: the media pipeline is real-time, Python/Go, GPU-adjacent; the glue is a control plane — observability, config, a body console, a supervisor — best as a small Node/TS service with a browser UI. **Split them.** Renamed `plat/` → `orbit-station/` and built the control plane: one WebSocket every firmware/app connects to, an in-process event bus, and modules (observability of agent-core traces, config push-on-change, bodylink console, `mind` stub, bench viewer). Node + TypeScript; backend (`server/`, raw `ws`) + React/Vite UI (`web/`). The media brain is **deferred to a separate sidecar** (still specced in §5). **Transport:** raw WebSocket everywhere (not socket.io) — the ESP32 can't easily speak socket.io, and one trivial framing for all peers beats a JS-centric one + a bridge. **No fakes in the architecture** — the dock app (emulator or physical device, holding a WS) and the ESP32 (WS client; USB is only for PlatformIO flash/monitor) are the real producers; a manual `npm run smoke` poke exists only for eyeballing the UI. **Would flip if** the media work turns out small enough to co-host, or if everything moved to one language.
+### brain split (2026-06-02)
+`plat` was specced as one heavy process doing both the **media brain** (WebRTC SFU + Silero VAD + faster-whisper STT + MediaPipe + Piper TTS + ROS2 bridge) and, implicitly, all the cross-device glue. Building started on the glue and it became clear those are two different animals: the media pipeline is real-time, Python/Go, GPU-adjacent; the glue is a control plane — observability, config, a body console, a supervisor — best as a small Node/TS service with a browser UI. **Split them.** Renamed `plat/` → `brain/` and built the control plane: one WebSocket every firmware/app connects to, an in-process event bus, and modules (observability of agent-core traces, config push-on-change, bodylink console, `mind` stub, bench viewer). Node + TypeScript; backend (`server/`, raw `ws`) + React/Vite UI (`web/`). The media brain is **deferred to a separate sidecar** (still specced in §5). **Transport:** raw WebSocket everywhere (not socket.io) — the ESP32 can't easily speak socket.io, and one trivial framing for all peers beats a JS-centric one + a bridge. **No fakes in the architecture** — the dock app (emulator or physical device, holding a WS) and the ESP32 (WS client; USB is only for PlatformIO flash/monitor) are the real producers; a manual `npm run smoke` poke exists only for eyeballing the UI. **Would flip if** the media work turns out small enough to co-host, or if everything moved to one language.
 
 ### orbit terminology (2026-05-18)
 Renamed everything for clarity. **orbit** = platform. **node-rover** = mobile robot (was `botz`). **bot-desk-d1** = stationary desk companion (was "I/O node" / "deskz"). **plat** = central agent + platform service. Repo layout: `{plat,node-rover,bot-desk-d1,docs}/` at the root. The earlier "I/O nodes one per room" framing was folded into bot-desk-d1 — a dock can sit on a desk, kitchen counter, or bedside table; "one per room" is just N>1 docks. The "dumb edge device" framing was relaxed — a dock can have local active behavior (gaze, idle gestures) that doesn't require a plat round-trip, while plat still owns intent.
@@ -540,8 +540,8 @@ No cloud STT. All inference on local plat (laptop / home server). Per-dock mute 
 ### Form factor (dock): desk-resident, optionally expressive
 "Sits with you and reacts to what you're doing" is the dock's headline behavior. Stationary; expressiveness (gaze, servo body) is the differentiator from a passive smart speaker.
 
-### Self-update (OTA) rides orbit-station, no app store
-Both field devices update over the network with **orbit-station as the update
+### Self-update (OTA) rides brain, no app store
+Both field devices update over the network with **brain as the update
 server** — it already holds the one WebSocket each device connects to, so OTA is
 one more module + topic, not a new service or an app store. The wire carries one
 monotonic `build` int (the gate); the station owns human labels/notes. Body uses

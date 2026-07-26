@@ -6,7 +6,7 @@
 > deliberately — one flow at a time, each with a clear do→expect→pass — and judge
 > from the **ground-truth event log**, not by eyeballing the camera.
 >
-> Tooling (all in `orbit-station/`):
+> Tooling (all in `brain/`):
 > - The task emits `[ff-event]` transition lines (acquire/lose/search/relock/yield/
 >   resume) + an `[ff-tick]` metric line per tick, under env `FF_MEASURE=1`.
 > - `node scripts/ff-validate.mjs <task.log> [--mode salient|named] [--name X]` reads

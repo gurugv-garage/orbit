@@ -5,7 +5,7 @@ turn-taking, tool interleave, waiting/thinking states) with LiveKit Agents as a
 hardened, Apache-2.0 base we plug our own STT/LLM/TTS/body into?
 
 **TL;DR (after three source passes + a Pipecat head-to-head):** Adopt **LiveKit
-Agents**, hosted **in-process in orbit-station via agents-js** (the JS port is
+Agents**, hosted **in-process in brain via agents-js** (the JS port is
 SOLID at Python parity — the "agents-js trails" worry was wrong), with the station
 brain plugged in as an `llmNode`. The orchestration core is genuinely decoupled
 from LiveKit's WebRTC server (custom audio I/O + node overrides are first-class),
@@ -54,7 +54,7 @@ Both LiveKit repos were cloned and **read at source level** — the orchestratio
 core (`voice/agent_session.py`, `voice/agent_activity.py`,
 `voice/audio_recognition.py`), the plugin ABCs, the turn-detector plugin, and
 the JS port — with exact `file:line` cites. Orbit's side was mapped from its
-**real source** (`orbit-station/server/src/modules/brain/*`,
+**real source** (`brain/server/src/modules/brain/*`,
 `perception/processors/*`, `bot-desk-d1/app/.../perception|agent|tts/*`), also
 cited. What was **NOT** done: neither framework was installed, run, or
 benchmarked; the "`rtc.AudioFrame` can be constructed from raw PCM without
@@ -74,7 +74,7 @@ Each: claim — confidence (why) — **verdict** — cite.
    commits a turn which *kills* the paused speech. Pause ≠ stop, arbitrated
    explicitly. — **high** (read the arbiter both directions) — **steal**
    (design), **watch** (adopt) — LK `voice/agent_activity.py:4117-4191` vs orbit
-   `orbit-station/server/src/modules/brain/index.ts:745-748` (our "non-stop final
+   `brain/server/src/modules/brain/index.ts:745-748` (our "non-stop final
    still resumes" is the *symptom* their arbiter prevents;
    [docs/rca/2026-07-21-barge-stop-continues.md](../rca/2026-07-21-barge-stop-continues.md)).
 
@@ -387,7 +387,7 @@ built-in version of our #1 want. With the constraints the user relaxed (willing 
 move audio station-side, accept the model license, adopt whichever runtime works),
 the call then sharpens to a topology — and **agents-js in-process wins**:
 
-- **Topology: LiveKit agents-js hosted in orbit-station, brain as `llmNode`.** The
+- **Topology: LiveKit agents-js hosted in brain, brain as `llmNode`.** The
   JS port is SOLID in-process, so this keeps everything in the Node process, no
   IPC, no second runtime. LiveKit owns the STT→turn→barge→TTS FSM (the one owned
   state machine we lack today); the brain plugs in as an `llmNode`; body/motion

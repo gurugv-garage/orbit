@@ -19,7 +19,7 @@ import org.webrtc.VideoSource
 import timber.log.Timber
 
 /**
- * Streams the dock's live A/V (AEC'd mic + camera) to orbit-station's WebRTC SFU.
+ * Streams the dock's live A/V (AEC'd mic + camera) to brain's WebRTC SFU.
  *
  * Builds a sendonly [PeerConnection] on [WebRtcAudio]'s shared factory (so the
  * audio track carries the echo-cancelled `VOICE_COMMUNICATION` mic), adds a video

@@ -2,7 +2,7 @@
 
 Self-contained home for the ML models orbit runs on-device (vision, and later
 STT/others): the runnable implementation, the benchmark/evaluation code, and the
-findings that justified each choice. Kept separate from `orbit-station` so model
+findings that justified each choice. Kept separate from `brain` so model
 work (Python, MLX, model weights) doesn't entangle the Node control plane; the
 station talks to these via a small local HTTP **sidecar**.
 
@@ -18,8 +18,8 @@ tested (vision, temporal, STT, identity), organized by scenario. Start here.**
 
 ## How orbit uses these
 
-The dock streams ~1 Hz 320×240 video to orbit-station's media SFU. A perception
-processor (`orbit-station/.../perception/processors/`) grabs a keyframe and POSTs
+The dock streams ~1 Hz 320×240 video to brain's media SFU. A perception
+processor (`brain/.../perception/processors/`) grabs a keyframe and POSTs
 it to a model **sidecar** here (`POST /infer`), then emits the result as a
 `PerceptionResult`. The sidecar is the seam: prod runs the light Ollama backend;
 swapping to a heavier MLX model is a sidecar flag, invisible to the station.

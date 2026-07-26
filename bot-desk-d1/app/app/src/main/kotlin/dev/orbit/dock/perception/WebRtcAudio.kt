@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  *
  * **Streaming-ready by design:** the shared [PeerConnectionFactory] native init
  * and the single [JavaAudioDeviceModule] live here, owned once. When we later
- * send audio/video to orbit-station, the PeerConnection + audio track attach to
+ * send audio/video to brain, the PeerConnection + audio track attach to
  * *this* same factory/ADM — the clean, AEC'd capture is exactly what we'd want
  * to publish, so nothing here has to be torn up. We deliberately do NOT create a
  * PeerConnection or any network surface now.

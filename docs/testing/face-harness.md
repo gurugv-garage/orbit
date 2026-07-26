@@ -129,7 +129,7 @@ like the phone is broken.
 
 ```bash
 # bump versionCode in bot-desk-d1/app/app/build.gradle.kts FIRST (it's the OTA gate)
-orbit-station/scripts/ota-app-deploy.sh 47 dock-redmi
+brain/scripts/ota-app-deploy.sh 47 dock-redmi
 ```
 
 It handles all three silent-failure modes below (stage race, zero peers, stale

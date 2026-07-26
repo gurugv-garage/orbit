@@ -12,11 +12,17 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 
-# ── Flash: the XIAO S3 has 8 MB; the 1.5 MB "large" single-app table is
-# plenty for this Wi-Fi-less POC.
+# ── Flash: XIAO S3 has 8 MB. Dual-slot OTA partitions (partitions.csv:
+# ota_0/ota_1 3 MB each + otadata) + rollback — same layout as dock_body_v0
+# (docs/ota.md §4). A freshly-OTA'd image boots pending-verify and is marked
+# valid only after the station link is up (station_ota_mark_valid).
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# station serves artifacts over plain http on the trusted LAN
+CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP=y
 
 # ── Wi-Fi tuning (mirrors dock_body_v0 — the AP-compat set that works here)
 CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y

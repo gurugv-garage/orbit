@@ -3,7 +3,7 @@
 #
 # Since the server-brain cutover the firmware has no WS server: the station's
 # motion executor is the single master, and this script just talks to its REST
-# surface (orbit-station/server/src/modules/bodylink/). The same path the
+# surface (brain/server/src/modules/bodylink/). The same path the
 # brain's move/gesture tools and the console sliders use.
 #
 #   POST /api/bodylink/command   { dock, parts:{<part>:{pulse_width_us,duration_ms}} }

@@ -68,6 +68,16 @@ class OtaUpdater(
     private val _available = MutableStateFlow<Available?>(null)
     val available: StateFlow<Available?> = _available.asStateFlow()
 
+    /** last time the in-flight apply reported ANY progress — staleness gate. */
+    @Volatile private var lastProgressAt = 0L
+    private fun applyLooksStale(): Boolean {
+        val p = _available.value?.progress ?: return false
+        // a FAILED apply must never block the next offer (the retry bug that
+        // wedged build 57→58: progress stayed "failed:…" until app restart);
+        // an in-flight one is stale after 10 min without a progress update.
+        return p.startsWith("failed") || System.currentTimeMillis() - lastProgressAt > 10 * 60_000
+    }
+
     /**
      * Handle an `ota/available` offer payload { target:"app", build, version, url, sha256,
      * size }. No-op unless `target=="app"`, strictly newer, and not already installing. Records
@@ -83,13 +93,30 @@ class OtaUpdater(
         if (build <= currentVersionCode) {
             Timber.i("OTA: offer build $build <= current $currentVersionCode — skipping"); return
         }
-        // Record (or refresh) the pending offer for the UI; don't clobber an in-flight apply.
-        if (_available.value?.progress == null) {
+        // Record (or refresh) the pending offer for the UI. A HEALTHY in-flight
+        // apply is never clobbered — but a failed or stalled one is (see
+        // applyLooksStale): otherwise one bad download wedges OTA until an app
+        // restart, dropping every later offer on the floor.
+        if (_available.value?.progress == null || applyLooksStale()) {
             _available.value = Available(build, version ?: "0.1.$build", url, sha256)
             Timber.i("OTA: build $build available — auto-applying")
             // Auto-apply the moment we're offered a newer build (idempotent; skips if an apply
             // is already running). The banner still shows so the restart isn't a surprise.
             startPendingUpdate()
+        } else {
+            Timber.i("OTA: offer $build ignored — apply in flight (${_available.value?.progress})")
+        }
+    }
+
+    /** Belt-and-braces PULL: poke the station every minute (and the station
+     *  pushes on its side too). OTA must not depend on catching one directed
+     *  offer — a missed frame or a wedged apply self-heals within a minute. */
+    fun startPeriodicChecks(intervalMs: Long = 60_000) {
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(intervalMs)
+                runCatching { requestCheck() }
+            }
         }
     }
 
@@ -211,6 +238,7 @@ class OtaUpdater(
     }
 
     private fun progress(phase: String, pct: Int?) {
+        lastProgressAt = System.currentTimeMillis()
         // mirror to the UI's pending-offer state so the affordance shows live apply progress.
         _available.value = _available.value?.copy(progress = if (pct != null) "$phase ${pct}%" else phase)
         publish("progress", buildJsonObject {

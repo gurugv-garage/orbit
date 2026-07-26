@@ -36,7 +36,7 @@ The full pipeline is **three kinds of process** (plus the dock app on a phone):
 | 1 | **vision sidecar** (Python/MLX) | `:8080` | Qwen2.5-VL temporal — `/temporal` | 👁 vision snapshots |
 | 2 | **STT sidecar** (Python/MLX) | `:8078` | Parakeet-TDT (default) / Whisper — `/transcribe` | 🎙 speech snapshots |
 | 2b | **addressed sidecar** (Python/MLX) — OPTIONAL, observe-only | `:8081` | Qwen3-0.6B + linear head — `/addressed` | `payload.addressedP` on speech records (shadow tap, not a gate — docs/findings/should-respond-gate) |
-| 3 | **orbit-station** (Node/TS) | `:8099` | WS hub + SFU + all modules (brain, perception, memory, gate) + browser UI | everything |
+| 3 | **brain** (Node/TS) | `:8099` | WS hub + SFU + all modules (brain, perception, memory, gate) + browser UI | everything |
 | 4 | **dock app** (Android) | — | the phone: camera/mic → WebRTC, face UI, TTS | a real dock (else use the `web-test` console peer) |
 
 In-process inside the station (no separate process): **face-api** (TF.js identity/emotion
@@ -109,14 +109,14 @@ curl -s localhost:8080/health
 ### 2b. The station
 
 ```bash
-cd /Users/guru/garage/orbit/orbit-station
+cd /Users/guru/garage/orbit/brain
 npm install            # first time
 npm run dev            # :8099, backend serves UI; both rebuild on change
 # or production-style (faster, no hot-reload — better for a test session):
 npm run build && npm start
 ```
 
-Needs `orbit-station/.env` with `GEMINI_API_KEY` (vision fusion + memory embeddings);
+Needs `brain/.env` with `GEMINI_API_KEY` (vision fusion + memory embeddings);
 the perception snapshot pipeline runs without it but summaries/semantic-recall degrade
 (grounding falls back to the raw stream, memory recall to recency). **Verify:**
 
@@ -186,7 +186,7 @@ Two trade-offs to keep in mind when choosing the engine:
 **Enabling diarization (who-said-what) — the background online upgrade.** Neither local
 engine diarizes. To get speaker-labelled, context-aware transcripts in the **stored
 recall record**, set `PERCEPTION_BG_STT_MODEL=gemini-2.5-flash-lite` in
-`orbit-station/.env` (needs `GEMINI_API_KEY`). Then **per VAD-gated utterance**, the
+`brain/.env` (needs `GEMINI_API_KEY`). Then **per VAD-gated utterance**, the
 station async re-transcribes the same PCM with Gemini and patches the snapshot in place
 (`bgModel: true`, `speaker: N`) — best-effort, never blocking the live addressed-turn
 path, which stays on the local engine.
@@ -210,7 +210,7 @@ hard-audio benchmark (Gemini flash-lite won, ~$3/mo speech-only):
 ## 3. Test the pipeline — automated
 
 ```bash
-cd /Users/guru/garage/orbit/orbit-station/server
+cd /Users/guru/garage/orbit/brain/server
 npm test                                    # full suite (278 tests, all green)
 
 # focused:

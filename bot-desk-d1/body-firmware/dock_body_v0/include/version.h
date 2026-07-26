@@ -14,5 +14,5 @@
 
 #pragma once
 
-#define BL_FW_VERSION "0.4.6"
-#define BL_FW_BUILD   17
+#define BL_FW_VERSION "0.5.0"
+#define BL_FW_BUILD   18

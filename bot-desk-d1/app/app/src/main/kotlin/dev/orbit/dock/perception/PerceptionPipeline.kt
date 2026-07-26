@@ -23,7 +23,7 @@ import timber.log.Timber
  *   • [PorcupineWakeWord] is DISABLED (no PORCUPINE_ACCESS_KEY) and its keyword is "jarvis",
  *     not "orbit" — it never wakes the dock.
  *   • [SileroVad] is known BROKEN (LSTM state diverges; prob frozen ~0.0005).
- *   • Waking the dock on a phrase now happens SERVER-SIDE: orbit-station's conductor governs a
+ *   • Waking the dock on a phrase now happens SERVER-SIDE: brain's conductor governs a
  *     `wakeUp` behaviour (hardcoded in the brain) that matches the wake phrase on the STT
  *     transcript and opens listening (docs/decision-traces/conductor-v1-design.md). Listening
  *     is otherwise tap/palm-only.
@@ -34,7 +34,7 @@ import timber.log.Timber
  *
  * **A1 — the always-on-mic shift (docs/perception-to-brain.md).** The on-device
  * Android SpeechRecognizer is GONE. STT now runs SERVER-SIDE: the dock publishes
- * its AEC'd mic over WebRTC ([MediaStreamer]) and orbit-station's `stt-watch`
+ * its AEC'd mic over WebRTC ([MediaStreamer]) and brain's `stt-watch`
  * processor does VAD-endpointed transcription. The mic is therefore captured
  * CONTINUOUSLY here — the WebRTC ADM is never released mid-session (it used to be,
  * to hand the mic to SpeechRecognizer; that time-share is what made the streamed

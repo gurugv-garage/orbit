@@ -8,7 +8,7 @@
 > (marked UNVERIFIED — single-source, credible venues, treat as leads not facts).
 > The synthesis below is hand-written from the surviving evidence.
 >
-> Consumer: [idle-moods](../../orbit-station/server/src/tasks/packaged/idle-moods/) +
+> Consumer: [idle-moods](../../brain/server/src/tasks/packaged/idle-moods/) +
 > the conductor's moods tunings; the perception→brain self-thought lane.
 
 ## Verified findings (3-vote adversarial, votes shown)

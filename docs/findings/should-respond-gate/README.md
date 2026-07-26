@@ -26,7 +26,7 @@ say it via next-token generation.
   `labels_afternoon.py`.)
 - `labels_full.py` / `labels_afternoon.py` — the hand labels + rubric + per-row notes.
 - `build_corpus.py` — reconstructs (utterance → context) pairs from
-  `orbit-station/server/.data/{perception,brain}` on disk.
+  `brain/server/.data/{perception,brain}` on disk.
 - `extract_features.py` — frozen-base hidden-state features (the embeddings).
 - `probe.py` — trains + cross-validates the linear classifier head.
 - `temporal_test.py` — train-morning / test-afternoon generalization check.

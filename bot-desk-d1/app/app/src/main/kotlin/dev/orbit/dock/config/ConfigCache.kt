@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * The dock's local view of orbit-station config. Config keys are FLAT/global
+ * The dock's local view of brain config. Config keys are FLAT/global
  * (no scope) — the same key can be shared by several components. Three layers,
  * highest wins:
  *

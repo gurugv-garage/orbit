@@ -1,6 +1,6 @@
-# Remote deployment — moving orbit-station off the laptop (India)
+# Remote deployment — moving brain off the laptop (India)
 
-> The plan for running orbit-station + its perception sidecars on an **always-on
+> The plan for running brain + its perception sidecars on an **always-on
 > remote VM** instead of the dev laptop, so the dock has **no laptop dependency**.
 > Covers what breaks, the latency impact (laptop-LAN → remote VM), the cost model
 > with **India-accessible** hosting, the migration steps, and the **decisions you
@@ -60,7 +60,7 @@
 
 ## 1. Goal and the core finding
 
-**Goal:** orbit-station (the brain + control plane) and everything it needs runs on
+**Goal:** brain (the brain + control plane) and everything it needs runs on
 a remote, always-on machine. The laptop can be closed; the dock keeps working 24/7.
 
 **Core finding — it's deployable, and the latency is fine *if you host in
@@ -99,7 +99,7 @@ and it points at the same in-country VM the cost analysis favors.
 | **Brain LLM / OpenRouter / Slack / WhatsApp** | external (cloud) | — | already over the internet ✅ |
 
 Cite map: sidecar engine + ports `models/perception-sidecar/sidecar.py`,
-`orbit-station/server/src/modules/perception/{index.ts,sidecars.ts}`; ICE
+`brain/server/src/modules/perception/{index.ts,sidecars.ts}`; ICE
 `modules/media/sfu.ts`; tasks WS `modules/brain/index.ts`; OTA host
 `modules/ota/index.ts`.
 
@@ -310,7 +310,7 @@ high-quality on-demand frame for the brain's vision**, gated on change. The curr
 flat-2.5 Mbps setting is a deliberate LAN-only choice to be reverted here.
 
 Cite: `bot-desk-d1/app/.../perception/MediaStreamer.kt` (VP8 encoding params),
-`orbit-station/server/src/modules/perception/face/frame-grabber.ts` (`-q:v`),
+`brain/server/src/modules/perception/face/frame-grabber.ts` (`-q:v`),
 `.../perception/FaceTracker.kt` `encodeJpegBase64` (the on-demand JPEG path).
 5. **Env-var rewiring** (all already supported):
    `STATION_WS`, `PERCEPTION_SIDECAR_URL`/`TEMPORAL_SIDECAR_URL` (if any sidecar
@@ -421,11 +421,11 @@ curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt-get install -y nodejs git ffmpeg python3-pip
 # faster-whisper sidecar deps (the only sidecar that runs locally)
 pip3 install faster-whisper
-git clone <repo> /opt/orbit && cd /opt/orbit/orbit-station
+git clone <repo> /opt/orbit && cd /opt/orbit/brain
 npm install && npm run build
 ```
 
-`.env` in `orbit-station/` (gitignored — never commit). Minimum:
+`.env` in `brain/` (gitignored — never commit). Minimum:
 
 ```
 PORT=8099
@@ -445,13 +445,13 @@ Tasks already spawn as **child/tmux OS processes** that reconnect over the WS
 Two units: the **station** and the **STT sidecar**.
 
 ```ini
-# /etc/systemd/system/orbit-station.service
+# /etc/systemd/system/brain.service
 [Unit]
-Description=orbit-station
+Description=brain
 After=network-online.target orbit-stt.service
 Wants=network-online.target
 [Service]
-WorkingDirectory=/opt/orbit/orbit-station
+WorkingDirectory=/opt/orbit/brain
 ExecStart=/usr/bin/npm run start
 Restart=always
 RestartSec=3
@@ -484,8 +484,8 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-sudo systemctl enable --now orbit-stt orbit-station
-journalctl -u orbit-station -f          # logs
+sudo systemctl enable --now orbit-stt brain
+journalctl -u brain -f          # logs
 ```
 
 `Restart=always` = crash recovery; `enable` = start on boot; `KillMode=control-group`
@@ -617,7 +617,7 @@ whatever API the platform exposes.
 - **CLI** — `pip install e2e-cli`; `e2e_cli alias add` (API key + auth token). Thin:
   node create/list/get/delete only — **no power/firewall/snapshot** (use the API for those).
 - **Token handling** — put it in a gitignored file as `E2E_API_TOKEN=…` (e.g.
-  `orbit-station/.env`); never commit it, never paste it in chat/logs.
+  `brain/.env`); never commit it, never paste it in chat/logs.
 
 ### 11.4 Lifecycle ops (intent → how)
 
@@ -669,7 +669,7 @@ cd ~/code && git clone git@github.com:gurugv-garage/orbit.git
 
 - **Read-only** deploy key (default) — the box pulls, never pushes. Don't enable write.
 - **Scoped to orbit** only (least privilege).
-- **Update flow:** `cd ~/code/orbit && git pull && (cd orbit-station && npm install && npm run build) && sudo systemctl restart orbit-station`.
+- **Update flow:** `cd ~/code/orbit && git pull && (cd brain && npm install && npm run build) && sudo systemctl restart brain`.
 
 ### 12.3 Secrets never travel with the code
 
@@ -694,7 +694,7 @@ scp'd `main.ts` unless these are pushed first. Revisit:
 |---|---|---|---|
 | `server/src/main.ts` (parent-exit fix) | scp'd | commit `2cc2549` (local, **unpushed**) | `git push`, then `git pull` on VM |
 | `models/perception-sidecar/sidecar_fw.py` (Linux STT) | scp'd | commit `b04e6cf` (local, **unpushed**) | same |
-| systemd units `orbit-station.service`, `orbit-stt.service` | on VM `/etc/systemd/system/` | **not in repo** | capture into repo (see below) |
+| systemd units `brain.service`, `orbit-stt.service` | on VM `/etc/systemd/system/` | **not in repo** | capture into repo (see below) |
 | `.venv-fw/` (faster-whisper venv) | on VM only | n/a (built on box) | rebuild via §10.3 on restore |
 | faster-whisper `small.en` model | `~/.cache/huggingface` (464MB) | HF download | re-downloads if cache lost |
 
@@ -703,7 +703,7 @@ commit the two systemd unit files into the repo (e.g. `deploy/systemd/`) so they
 version-controlled, not just live on the box. Until then, this section IS their record.
 
 Running services (both `enabled` on boot, `Restart=always`):
-- `orbit-station.service` → `npm run start` (port 8099)
+- `brain.service` → `npm run start` (port 8099)
 - `orbit-stt.service` → `.venv-fw/bin/python sidecar_fw.py --port 8078 --model small.en --device cpu --compute-type int8`
 
 ## 14. Stopping to save cost — snapshot, don't power-off ⚠️

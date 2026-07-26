@@ -29,7 +29,7 @@ data class RecognizeOutcome(
  * The dock's LOCAL effectors — face UI, TTS, subtitle — plus the perception
  * reads that ground each turn. Since the server-brain cutover this is the
  * phone-surface only: the LLM loop, body motion, gestures, and the face-memory
- * tools all run in orbit-station ([RemoteBrain] just renders its frames here).
+ * tools all run in brain ([RemoteBrain] just renders its frames here).
  *
  * Threading: called from RemoteBrain's IO coroutines and the StationLink
  * reader. Side effects fan out to UI state flows + the Android TextToSpeech

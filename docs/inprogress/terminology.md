@@ -42,7 +42,7 @@ properties and requirements (the class); an *instance* fills them in.
 
 | Term | What it is | One-liner |
 |---|---|---|
-| **Brain** | The one entity — single mind, distributed body. There is exactly **one** (named e.g. `orbit`); multi-entity is explicitly out. | The being. (Today: `orbit-station`.) |
+| **Brain** | The one entity — single mind, distributed body. There is exactly **one** (named e.g. `orbit`); multi-entity is explicitly out. | The being. (Today: `brain`.) |
 | **BotComponent definition** | A kind of component: the streams it emits/consumes, capabilities, config schema, firmware kind (**the OTA target**). | The component class. (Today: `kind` strings like `dock-body-fw-c3`.) |
 | **BotComponent** | A concrete physical endpoint: id, **name** (address), **place** tag, filled config. Many instances per definition. | The device. (Today: a dock's `component`/slot.) |
 | **Stream definition** | Declares one stream: name, payload kind, direction (input for now), cadence. **Every BotComponent definition declares all the streams its components have**; derived streams are declared by their producer — the Brain's stream-health layer (perception) or, optionally, a Bot. | The data class. |
@@ -387,11 +387,13 @@ The v1 doc (git history of this file) did two exhaustive code sweeps; the
 - **The four-coupled-surfaces insight** (wire / REST+WS-kinds / on-disk data /
   env-config move in lockstep) and the impact-scale table — still the shape
   of any cutover, just with different target names.
-- **Out-of-scope calls**: Kotlin package `dev.orbit.dock.*`, service name
-  `orbit-station`, committed bench results — still untouched. (v1 also kept
-  the `node-*` folder names; that call is **overturned** — see the repo
-  layout decision above: `bot-desk-d1`, `bot-rover-r1`, `node-rover`
-  retired.)
+- **Out-of-scope calls**: Kotlin package `dev.orbit.dock.*` and committed
+  bench results — still untouched. (Two v1 calls were **overturned** during
+  execution: the `node-*` folder names became `bot-desk-d1` / `bot-rover-r1`
+  with `node-rover` retired, and the service folder `orbit-station/` was
+  renamed to **`brain/`** — the code home now matches the domain word. Code
+  identifiers like `StationLink` / `station_ota.c` / the `station` topic lag
+  on purpose; renamed opportunistically.)
 
 **Dies with v1:**
 
@@ -412,7 +414,7 @@ The v1 doc (git history of this file) did two exhaustive code sweeps; the
 
 | Today | v2 term |
 |---|---|
-| `orbit-station` (incl. modules/brain) | the Brain |
+| `brain` (incl. modules/brain) | the Brain |
 | a `dock` (e.g. `dock-guru-ph`) | a Bot — instance of *desk-companion* |
 | a `component`/slot (`phone`, `body`) | BotComponent |
 | `kind` string (`dock-android-app`, `dock-body-fw-c3`, `sense-node-fw`) | BotComponent definition |

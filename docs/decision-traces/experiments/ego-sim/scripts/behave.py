@@ -119,8 +119,8 @@ def do(cmd):
             print(f"  (facts failed: {e})")
     elif op == "reset":
         import shutil
-        for p in [f"orbit-station/server/.data/ego/{DOCK}",
-                  f"orbit-station/server/.data/perception/records/{DOCK}"]:
+        for p in [f"brain/server/.data/ego/{DOCK}",
+                  f"brain/server/.data/perception/records/{DOCK}"]:
             ap = os.path.join(os.path.dirname(__file__), "../../../../../", p)
             shutil.rmtree(os.path.normpath(ap), ignore_errors=True)
         print(f"  ♻️  reset {DOCK}: ego + perception wiped (fresh self)")

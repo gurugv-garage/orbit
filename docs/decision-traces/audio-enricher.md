@@ -6,13 +6,13 @@
 > coherent, in-context transcription with diarization, and which also carries the acoustic
 > read (kind/salience/summary/addressed) on the same record. This replaces the old path
 > entirely (enricher-only; parakeet is now live-only). As built:
-> [`audio-enricher.ts`](../../orbit-station/server/src/modules/perception/processors/audio-enricher.ts)
+> [`audio-enricher.ts`](../../brain/server/src/modules/perception/processors/audio-enricher.ts)
 > (`enrichAudio` + `coalesceSegments`), the dual-path batch trigger in
-> [`vad-endpoint.ts`](../../orbit-station/server/src/modules/perception/processors/vad-endpoint.ts),
+> [`vad-endpoint.ts`](../../brain/server/src/modules/perception/processors/vad-endpoint.ts),
 > the wiring + memory-arm dedup in
-> [`speech-watch.ts`](../../orbit-station/server/src/modules/perception/processors/speech-watch.ts)
-> and [`perception/index.ts`](../../orbit-station/server/src/modules/perception/index.ts),
-> the capture A/B backend in [`capture/online-stt.ts`](../../orbit-station/server/src/modules/capture/online-stt.ts),
+> [`speech-watch.ts`](../../brain/server/src/modules/perception/processors/speech-watch.ts)
+> and [`perception/index.ts`](../../brain/server/src/modules/perception/index.ts),
+> the capture A/B backend in [`capture/online-stt.ts`](../../brain/server/src/modules/capture/online-stt.ts),
 > and the Studio UI (enriched lane + confidence pills + debug line + full-JSON expander).
 
 <!-- TOC -->
@@ -51,7 +51,7 @@ path for the addressed-latch / wake / console caption); the enricher owns durabl
 > paths** so a short utterance closes fast while ambient sound is buffered long. The window is
 > always cut **at an endpoint boundary** (a word is never split); the remainder carries to the
 > next batch (no miss, no overlap). As built in
-> [`vad-endpoint.ts`](../../orbit-station/server/src/modules/perception/processors/vad-endpoint.ts).
+> [`vad-endpoint.ts`](../../brain/server/src/modules/perception/processors/vad-endpoint.ts).
 
 Two paths fire the enricher, and each stamps the record with **`armedBy` — the CAUSE, not the
 content** (an acoustic-triggered clip may still contain speech, and that's fine):

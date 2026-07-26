@@ -53,9 +53,9 @@ points to a state/timing race, not a static condition.
 
 - **Interim (live partial) transcript** — server-side, IS gated by listening.
   `setListeningResolver((dock) => session(dock).isListening())`
-  ([brain/index.ts:336](../../orbit-station/server/src/modules/brain/index.ts#L336));
+  ([brain/index.ts:336](../../brain/server/src/modules/brain/index.ts#L336));
   the perception module won't fire interims unless the resolver returns true
-  ([perception/index.ts:307,431-433](../../orbit-station/server/src/modules/perception/index.ts#L431)).
+  ([perception/index.ts:307,431-433](../../brain/server/src/modules/perception/index.ts#L431)).
   On the phone, an interim is cleared when `convMode` leaves listening/followup
   ([RemoteBrain.kt:399](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/agent/RemoteBrain.kt#L399)).
 

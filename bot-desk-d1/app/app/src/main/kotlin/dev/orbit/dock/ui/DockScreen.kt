@@ -344,7 +344,12 @@ fun DockScreen() {
             context = ctx,
             currentVersionCode = BuildConfig.VERSION_CODE,
             publish = { kind, payload -> stationLink.publish("ota", kind, payload) },
-        ).also { otaUpdaterRef.value = it }
+        ).also {
+            otaUpdaterRef.value = it
+            // pull-model belt-and-braces: poke the station every minute so OTA
+            // never depends on catching one push offer (see OtaUpdater).
+            it.startPeriodicChecks()
+        }
     }
     // Surface confirm-dialog / failure results from PackageInstaller.
     DisposableEffect(otaUpdater) {

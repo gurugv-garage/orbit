@@ -27,7 +27,7 @@ android {
         targetSdk = 35
         // versionName is DERIVED from versionCode so build N is always v0.1.N —
         // no hand-sync, no drift. Bump versionCode alone (it's the OTA gate).
-        versionCode = 57
+        versionCode = 59
         versionName = "0.1.$versionCode"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -42,7 +42,7 @@ android {
             "PORCUPINE_ACCESS_KEY",
             "\"${localProps.getProperty("PORCUPINE_ACCESS_KEY", "")}\"",
         )
-        // orbit-station — the dock's BRAIN since the server cutover (the LLM
+        // brain — the dock's BRAIN since the server cutover (the LLM
         // loop, body motion, and face memory all run there). Empty → no brain;
         // the face/perception UX still runs.
         // Example: ws://10.0.2.2:8099/ws (AVD → host) or ws://<laptop-lan>:8099/ws.
@@ -79,7 +79,7 @@ android {
     // refuses the update, and silent device-owner install needs a real identity
     // (not the throwaway debug key). The keystore lives OUTSIDE the repo; its
     // path + passwords come from local.properties (gitignored) — generate it
-    // with orbit-station/scripts/gen-keystore.sh. If unconfigured, release falls
+    // with brain/scripts/gen-keystore.sh. If unconfigured, release falls
     // back to debug signing so a fresh checkout still builds (just not OTA-able).
     val signProps = Properties().apply {
         val f = rootProject.file("local.properties")

@@ -51,7 +51,7 @@ poisons every takeaway.
   Latency/quality numbers quoted from pibot are its own README/source claims, not
   measured by me.
 - **orbit**: I read the **actual code** — most importantly
-  [stt-watch.ts](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts)
+  [stt-watch.ts](../../brain/server/src/modules/perception/processors/stt-watch.ts)
   in full — plus [perception-pipeline.md](../perception-pipeline.md),
   [perception-to-brain.md](../perception-to-brain.md), and
   [server-brain-impl.md](../decision-traces/server-brain-impl.md). An earlier draft
@@ -89,7 +89,7 @@ act without re-reading the supporting analysis. Verdict legend:
 ### The two that are actually actionable
 
 - **#3 preroll-on-interrupt** ([barge-in.ts:71,90-98](https://github.com/badlogic/pibot/blob/main/src/client/barge-in.ts#L90)):
-  Orbit's *STT* path already keeps a 200 ms onset preroll ([stt-watch.ts:200-212](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L200)),
+  Orbit's *STT* path already keeps a 200 ms onset preroll ([stt-watch.ts:200-212](../../brain/server/src/modules/perception/processors/stt-watch.ts#L200)),
   but that's a different thing — pibot's preroll is on the **barge-in/interrupt**
   path, preserving the leading syllables of an interruption ("stop— no, I meant…").
   **Action**: check whether orbit's barge-in / voice-interrupt path drops the first
@@ -143,7 +143,7 @@ Orbit gets the same effect for free in hardware: A1.2 routes TTS through
 and cancels in silicon — lower latency, no CPU, no tuning constants. The orbit
 echo-*gate* (drop mic while speaking) is even DEFAULT-OFF now precisely because the
 hardware AEC makes it redundant and it would block voice barge-in
-([stt-watch.ts:30-33,480-489](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L30)).
+([stt-watch.ts:30-33,480-489](../../brain/server/src/modules/perception/processors/stt-watch.ts#L30)).
 So: **don't port the echo math.** The one transferable idea is the *preroll on
 interrupt* (#3) and the "skip AEC analysis when the robot is silent" gate
 ([barge-in.ts:65](https://github.com/badlogic/pibot/blob/main/src/client/barge-in.ts#L65)).
@@ -161,19 +161,19 @@ gets its reliability from **conservative gates around the recognizer**, not the 
 4. **VAD reset per utterance** ([main.cpp:233](https://github.com/badlogic/pibot/blob/main/native/parakeet-cpp-stt/src/main.cpp#L233)).
 
 Cross-checked against the **actual** orbit
-[stt-watch.ts](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts):
-- **Preroll prepend — orbit ALREADY HAS IT** ([L200-212](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L200)):
+[stt-watch.ts](../../brain/server/src/modules/perception/processors/stt-watch.ts):
+- **Preroll prepend — orbit ALREADY HAS IT** ([L200-212](../../brain/server/src/modules/perception/processors/stt-watch.ts#L200)):
   `PREROLL_MS=200`, prepended at onset (`this.#utter = [...this.#preroll, frame]`).
   (pibot's 1800 ms is far larger, but pibot's is also its whole speech-detection
   preroll, not just an onset guard — different role.)
-- **Min-utterance drop — HAS IT** (`MIN_UTTERANCE_MS=180`, [L219](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L219)).
+- **Min-utterance drop — HAS IT** (`MIN_UTTERANCE_MS=180`, [L219](../../brain/server/src/modules/perception/processors/stt-watch.ts#L219)).
 - **Energy pre-gate (#5) — MOOT**: orbit doesn't use a neural VAD; its VAD *is* an
-  RMS threshold (`SILENCE_RMS=0.02`, [L40,L193](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L40)).
+  RMS threshold (`SILENCE_RMS=0.02`, [L40,L193](../../brain/server/src/modules/perception/processors/stt-watch.ts#L40)).
   pibot's pre-gate exists to avoid *running Silero* on silence — orbit has no Silero
   to protect, so there's nothing to port.
 - **Confidence gating (#6) — orbit is well AHEAD**: it reads Whisper's OWN
   `avg_logprob` / `no_speech_prob` / `compression_ratio`
-  ([L257-347](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L257)),
+  ([L257-347](../../brain/server/src/modules/perception/processors/stt-watch.ts#L257)),
   tiers transcripts `good`/`shaky`/`garbage` aligned to Whisper's documented silence
   rule (logprob AND no_speech together), detects repetition-loop hallucinations, and
   keeps a phrase backstop ("Thank you"/"you"/beep artifacts) so the dock never replies
@@ -276,7 +276,7 @@ Independent facts (not measured by me):
 
 **Verdict**: model swap is conditional on staying English/European. The more valuable,
 engine-agnostic takeaway is his **interim-every-250 ms streaming** — orbit's
-[stt-watch.ts](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts)
+[stt-watch.ts](../../brain/server/src/modules/perception/processors/stt-watch.ts)
 transcribes ONCE at the endpoint, so it has no partial hypotheses to act on mid-utterance.
 Streaming interims would sharpen barge-in/stop-word latency regardless of Whisper vs Parakeet.
 

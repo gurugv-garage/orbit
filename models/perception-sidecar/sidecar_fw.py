@@ -3,7 +3,7 @@
 sidecar_fw — the LINUX speech-to-text sidecar (faster-whisper / CTranslate2).
 
 Drop-in replacement for the Apple-MLX sidecar.py on a Linux VM: SAME HTTP contract
-(`GET /health`, `POST /transcribe`) so orbit-station needs zero changes — point
+(`GET /health`, `POST /transcribe`) so brain needs zero changes — point
 PERCEPTION_SIDECAR_URL at this (default http://127.0.0.1:8078).
 
 Why faster-whisper: runs on CPU (or CUDA) on Linux, and — unlike Parakeet — it

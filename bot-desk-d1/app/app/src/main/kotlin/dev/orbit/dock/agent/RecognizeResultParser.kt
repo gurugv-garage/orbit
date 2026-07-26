@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * unit-tested ([RecognizeResultParserTest]) — a malformed or partial frame must
  * degrade to "unknown", never crash the screen's frame handler.
  *
- * Wire shape (orbit-station perception module):
+ * Wire shape (brain perception module):
  *   { reqId, name|null, tentative|null, confidence, noFace,
  *     people: [{name|null, tentative|null, confidence, side}] }
  *

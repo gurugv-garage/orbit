@@ -1,4 +1,4 @@
-# ops — orbit-station remote-VM deployment scripts
+# ops — brain remote-VM deployment scripts
 
 Re-runnable scripts for the off-laptop deploy (E2E Chennai today). The full design,
 cost, and decisions live in [../docs/operations/remote-deployment.md](../docs/operations/remote-deployment.md);
@@ -28,7 +28,7 @@ Per remote-deployment.md §10 + §12 — the scripts can't do these for you:
 2. Add the VM's SSH **pubkey as a GitHub deploy key** (so the box can `git clone`).
 3. Firewall: open `22` + `8099/tcp` + `40000-40100/udp` to your IP/dock.
 
-`provision.sh` copies your **laptop's** `orbit-station/.env` to the VM (secrets never
+`provision.sh` copies your **laptop's** `brain/.env` to the VM (secrets never
 travel via git). It also `scp`s two not-yet-pushed files (`main.ts`, `sidecar_fw.py`) —
 see remote-deployment.md §13; once those commits are pushed, that step is a no-op.
 

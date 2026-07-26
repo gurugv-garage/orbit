@@ -9,7 +9,7 @@
 > Status: **built and running** (the snapshot pipeline + console). The pyramid's
 > tier-2/3 escalation (§9) is still design.
 
-Code: `orbit-station/server/src/modules/perception/`. Console (the playground):
+Code: `brain/server/src/modules/perception/`. Console (the playground):
 `http://localhost:8099/#perception`.
 
 > **Where perception sits (the middle of three layers).** State is built in three
@@ -24,7 +24,7 @@ Code: `orbit-station/server/src/modules/perception/`. Console (the playground):
 
 ### Code map — key files + entry points
 
-All paths under `orbit-station/server/src/modules/perception/`.
+All paths under `brain/server/src/modules/perception/`.
 
 | Piece | File | Entry point |
 |---|---|---|

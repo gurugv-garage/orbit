@@ -2,9 +2,9 @@
 
 How to watch + verify the dock's idle mood bits (bored / curious / attention / sleepy /
 flavor) end-to-end on a real dock. Mirrors [facefollow-live-test.md](facefollow-live-test.md).
-Design: the `moods` conducted thing ([conducted.ts](../../orbit-station/server/src/modules/conductor/conducted.ts))
+Design: the `moods` conducted thing ([conducted.ts](../../brain/server/src/modules/conductor/conducted.ts))
 gates WHEN; the `idle-moods` task's pure picker
-([picker.ts](../../orbit-station/server/src/tasks/packaged/idle-moods/picker.ts)) picks WHICH.
+([picker.ts](../../brain/server/src/tasks/packaged/idle-moods/picker.ts)) picks WHICH.
 
 ## Ground truth surfaces
 

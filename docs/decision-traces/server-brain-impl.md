@@ -226,7 +226,7 @@ registry, perf budget per its §7.
 ## 1. Target architecture
 
 ```
- ┌─ phone (perception + face/voice) ───────────────┐    ┌─ orbit-station (the one server) ─────────────┐
+ ┌─ phone (perception + face/voice) ───────────────┐    ┌─ brain (the one server) ─────────────┐
  │ mic → VAD/wake → Android STT                    │    │ modules/brain/                               │
  │   └ partials+final ── agent: transcript ────────┼───►│  ├ DockBrainSession (per dock)               │
  │ RemoteBrain (thin protocol client)              │    │  │   ├ pi Agent + pi-ai streamFn             │
@@ -314,7 +314,7 @@ afterward); trusted-LAN, no device auth in v1.
 
 Telemetry rides the existing `client` topic; turns ride the new `agent`
 topic (added to the `Topic` union in
-[`protocol.ts`](../orbit-station/server/src/core/protocol.ts)); body command
+[`protocol.ts`](../brain/server/src/core/protocol.ts)); body command
 and state ride the existing `bodylink` topic, promoted from debug-console
 relay to the primary motion path. Station→peer frames are bus-directed
 (`toAddr`/`to`).
@@ -505,7 +505,7 @@ obs module needs no change (it already keys by sessionId + source).
 
 ### 3.1 `modules/brain/` (new)
 
-Registered in [`main.ts`](../orbit-station/server/src/main.ts) after the hub
+Registered in [`main.ts`](../brain/server/src/main.ts) after the hub
 exists. Deps: `@earendil-works/pi-agent-core`, `@earendil-works/pi-ai`.
 
 | File | Responsibility |
@@ -917,7 +917,7 @@ firmware/app; OTA both targets; existing `npm run smoke` green.
 
 ## 12. Change list (by file)
 
-**orbit-station** — new: `modules/brain/{index,session,rpc,tools,sentence,
+**brain** — new: `modules/brain/{index,session,rpc,tools,sentence,
 prompt,safe-compute,store}.ts` + tests; `modules/bodylink/{motion,heartbeat,
 state}.ts` + tests; `modules/docks/directory.ts` (+ presence fan-out) +
 tests; `dev/fake-phone.ts`. Edits: `core/protocol.ts` (+`agent` topic;

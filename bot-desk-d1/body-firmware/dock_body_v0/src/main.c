@@ -1,4 +1,4 @@
-// dock_body_v0 — ESP-IDF firmware for the dock body (orbit-station client).
+// dock_body_v0 — ESP-IDF firmware for the dock body (brain client).
 //
 // Boot order:
 //   1. NVS init (esp_wifi requires it, even when we use WIFI_STORAGE_RAM).
@@ -6,7 +6,7 @@
 //      Wi-Fi negotiation.
 //   3. Motion tick task (100 Hz) — runs regardless of connectivity, so the
 //      body settles transitions and holds pose even fully offline.
-//   4. Wi-Fi STA. On IP acquired, the on_got_ip callback dials orbit-station
+//   4. Wi-Fi STA. On IP acquired, the on_got_ip callback dials brain
 //      (the body's ONLY socket — the phone-facing BodyLink server is gone;
 //      docs/SERVER-BRAIN-IMPL.md §5).
 //   5. app_main idles forever; everything else runs on FreeRTOS tasks.
@@ -17,7 +17,7 @@
 //   bodylink_proto.{h,c}   — BodyLink JSON shapes (cJSON) — the protocol
 //                            lives on; only its server socket was deleted
 //   bodylink_motion.{h,c}  — capability profile, set_target, motion tick
-//   station_link.{h,c}     — orbit-station WS client (commands in, state out)
+//   station_link.{h,c}     — brain WS client (commands in, state out)
 //   station_ota.{h,c}      — OTA self-update over the station link
 //
 // Spec: ../../bodylink/DESIGN.md (shapes) + docs/SERVER-BRAIN-IMPL.md §5 (link)
@@ -47,11 +47,11 @@ static void motion_task(void *arg) {
 
 static void on_got_ip(esp_ip4_addr_t ip) {
     (void)ip;
-    station_link_start();   // the body's one socket: client → orbit-station
+    station_link_start();   // the body's one socket: client → brain
 }
 
 void app_main(void) {
-    ESP_LOGI(TAG, "── dock_body_v0 (orbit-station body) ──");
+    ESP_LOGI(TAG, "── dock_body_v0 (brain body) ──");
 
     // NVS — required by esp_wifi's internal bookkeeping.
     esp_err_t r = nvs_flash_init();
@@ -80,7 +80,7 @@ void app_main(void) {
 #ifndef BL_DISABLE_WIFI
     ESP_ERROR_CHECK(wifi_sta_start(on_got_ip));
     if (wifi_sta_wait_connected(portMAX_DELAY)) {
-        ESP_LOGI(TAG, "✅ Wi-Fi up; dialing orbit-station");
+        ESP_LOGI(TAG, "✅ Wi-Fi up; dialing brain");
     } else {
         ESP_LOGE(TAG, "❌ Wi-Fi failed; body running offline (servos still active)");
     }

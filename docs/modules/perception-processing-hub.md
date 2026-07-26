@@ -1,15 +1,15 @@
 # Perception Processing Hub (`PerceptionProcessingHub`)
 
 > The single **fusion point** for the perception pipeline. It IS the media SFU's
-> one [`MediaTap`](../../orbit-station/server/src/modules/media/tap.ts), AND it
+> one [`MediaTap`](../../brain/server/src/modules/media/tap.ts), AND it
 > subscribes to the bus for WS-origin facts. It fans both — source-filtered — to
 > a runtime registry of `StreamProcessor`s (vision, STT, identity, emotion,
 > bodymotion), and routes each processor's `PerceptionResult` back onto the
 > `perception` topic.
 >
-> Code: [`orbit-station/server/src/modules/perception/perception-processing-hub.ts`](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts).
-> The processor interface it drives: [`perception/processor.ts`](../../orbit-station/server/src/modules/perception/processor.ts).
-> The media seam it implements: [`media/tap.ts`](../../orbit-station/server/src/modules/media/tap.ts)
+> Code: [`brain/server/src/modules/perception/perception-processing-hub.ts`](../../brain/server/src/modules/perception/perception-processing-hub.ts).
+> The processor interface it drives: [`perception/processor.ts`](../../brain/server/src/modules/perception/processor.ts).
+> The media seam it implements: [`media/tap.ts`](../../brain/server/src/modules/media/tap.ts)
 > ([media-processing.md](../media-processing.md)).
 > The pipeline it anchors: [perception-pipeline.md](../perception-pipeline.md).
 
@@ -55,25 +55,25 @@ The hub fuses three sources into the `StreamProcessor` callbacks:
 1. **WebRTC media** — via the `MediaTap` interface. The SFU calls
    `onTrack(streamId, kind, track)` / `onProducerGone(streamId)`; the hub
    subscribes each interested processor's `onRtp` to the live RTP.
-   ([perception-processing-hub.ts:103-143](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L103-L143))
+   ([perception-processing-hub.ts:103-143](../../brain/server/src/modules/perception/perception-processing-hub.ts#L103-L143))
 2. **WS bus facts** — the hub subscribes to the `client` topic; each
    `client.<kind>` message becomes a `ChannelItem` delivered via
    `onChannelItem`. No media — e.g. bodymotion proprioception, on-device VAD.
-   ([perception-processing-hub.ts:36-38](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L36-L38),
-   [perception-processing-hub.ts:147-162](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L147-L162))
+   ([perception-processing-hub.ts:36-38](../../brain/server/src/modules/perception/perception-processing-hub.ts#L36-L38),
+   [perception-processing-hub.ts:147-162](../../brain/server/src/modules/perception/perception-processing-hub.ts#L147-L162))
 3. **Processor outputs** — a processor's `ctx.publish(channel, payload)` makes
    its output a `ChannelItem` other processors consume (a small in-process DAG;
-   no wire). ([perception-processing-hub.ts:176-184](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L176-L184))
+   no wire). ([perception-processing-hub.ts:176-184](../../brain/server/src/modules/perception/perception-processing-hub.ts#L176-L184))
 
 There is a first-class notion of a **lifecycle-only processor** (`mediaKinds: []`)
 that wants `onStreamStart`/`End` and facts but no media at all — e.g. bodymotion,
 or a processor that reads frames from another processor's grabber.
-([perception-processing-hub.ts:113-117](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L113-L117))
+([perception-processing-hub.ts:113-117](../../brain/server/src/modules/perception/perception-processing-hub.ts#L113-L117))
 
 ## Output
 
 Each emitted `PerceptionResult` is published **twice**
-([perception-processing-hub.ts:190-195](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L190-L195)):
+([perception-processing-hub.ts:190-195](../../brain/server/src/modules/perception/perception-processing-hub.ts#L190-L195)):
 
 - **directed to the dock** (`to: dockId`) so its brain re-grounds; and
 - an **undirected copy** for the console panel + the state aggregator.
@@ -85,59 +85,59 @@ Both go on the `perception` topic — so they flow back out through the
 
 | Use case | What the hub does | Code |
 |---|---|---|
-| **Run vision/STT on a live stream** | media processor subscribes to a dock's RTP, emits snapshots | [perception-processing-hub.ts:105-122](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L105-L122) |
-| **Run a fact-only processor** | bodymotion/VAD arrive as `client.*` bus facts → `onChannelItem` | [perception-processing-hub.ts:147-162](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L147-L162) |
-| **Hot-add / hot-remove a processor** | `register()` starts it on already-live streams and returns an unregister thunk — toggle a stream from the Studio without a restart | [perception-processing-hub.ts:78-101](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L78-L101) |
-| **Chain processors** | one processor's output becomes another's input via `ctx.publish` | [perception-processing-hub.ts:176-184](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L176-L184) |
-| **Late subscription** | a processor registered *after* a stream went live still gets its RTP (the hub keeps live tracks per `streamId\|kind`) | [perception-processing-hub.ts:88-94](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L88-L94), [perception-processing-hub.ts:127-134](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L127-L134) |
-| **Gate unclaimed devices** | `#dockReady` skips streams from an unclaimed device so snapshots aren't filed under a raw ws id | [perception-processing-hub.ts:166-170](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L166-L170) |
-| **Stream lifecycle** | `onStreamStart`/`onStreamEnd` fire as producers come and go; per-stream `ctx` cached | [perception-processing-hub.ts:136-143](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L136-L143), [perception-processing-hub.ts:166-188](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L166-L188) |
+| **Run vision/STT on a live stream** | media processor subscribes to a dock's RTP, emits snapshots | [perception-processing-hub.ts:105-122](../../brain/server/src/modules/perception/perception-processing-hub.ts#L105-L122) |
+| **Run a fact-only processor** | bodymotion/VAD arrive as `client.*` bus facts → `onChannelItem` | [perception-processing-hub.ts:147-162](../../brain/server/src/modules/perception/perception-processing-hub.ts#L147-L162) |
+| **Hot-add / hot-remove a processor** | `register()` starts it on already-live streams and returns an unregister thunk — toggle a stream from the Studio without a restart | [perception-processing-hub.ts:78-101](../../brain/server/src/modules/perception/perception-processing-hub.ts#L78-L101) |
+| **Chain processors** | one processor's output becomes another's input via `ctx.publish` | [perception-processing-hub.ts:176-184](../../brain/server/src/modules/perception/perception-processing-hub.ts#L176-L184) |
+| **Late subscription** | a processor registered *after* a stream went live still gets its RTP (the hub keeps live tracks per `streamId\|kind`) | [perception-processing-hub.ts:88-94](../../brain/server/src/modules/perception/perception-processing-hub.ts#L88-L94), [perception-processing-hub.ts:127-134](../../brain/server/src/modules/perception/perception-processing-hub.ts#L127-L134) |
+| **Gate unclaimed devices** | `#dockReady` skips streams from an unclaimed device so snapshots aren't filed under a raw ws id | [perception-processing-hub.ts:166-170](../../brain/server/src/modules/perception/perception-processing-hub.ts#L166-L170) |
+| **Stream lifecycle** | `onStreamStart`/`onStreamEnd` fire as producers come and go; per-stream `ctx` cached | [perception-processing-hub.ts:136-143](../../brain/server/src/modules/perception/perception-processing-hub.ts#L136-L143), [perception-processing-hub.ts:166-188](../../brain/server/src/modules/perception/perception-processing-hub.ts#L166-L188) |
 
 ## Properties
 
 - **Single instance, the SFU's only tap.** `PerceptionProcessingHub implements MediaTap`
-  ([perception-processing-hub.ts:49](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L49)); the
+  ([perception-processing-hub.ts:49](../../brain/server/src/modules/perception/perception-processing-hub.ts#L49)); the
   media module is handed this hub as its tap in `main.ts`, so the SFU stays
   unchanged and unaware that many consumers exist.
 - **Bus-decoupled, callback-injected.** The constructor takes a `Bus`, a
   `resolveDock(streamId)`, and an optional `dockReady(streamId)` — it imports no
   other module, preserving media's portability.
-  ([perception-processing-hub.ts:64-74](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L64-L74))
+  ([perception-processing-hub.ts:64-74](../../brain/server/src/modules/perception/perception-processing-hub.ts#L64-L74))
 - **The unifying key is the producer peer id.** The SFU keys media by it
   (`streamId`); the bus stamps WS facts with it (`source`). One subscription
   correlates both transports for the same dock.
-  ([processor.ts:11-14](../../orbit-station/server/src/modules/perception/processor.ts#L11-L14))
+  ([processor.ts:11-14](../../brain/server/src/modules/perception/processor.ts#L11-L14))
 - **Source-filtered.** Each processor declares `sources` (or `*`), `mediaKinds`,
   and `channels`; the hub delivers only matching media + facts.
-  ([processor.ts:52-78](../../orbit-station/server/src/modules/perception/processor.ts#L52-L78))
+  ([processor.ts:52-78](../../brain/server/src/modules/perception/processor.ts#L52-L78))
 - **Dynamic registry.** Unlike the WS hub (whose registry is driven purely by
   socket connect/disconnect), processors can be added/removed at runtime —
   this is what makes the Perception Studio's per-stream toggles possible.
 - **Windowing is consumer-side.** The hub ships items as they arrive; a
   processor that needs "the last 3 s" keeps its own ring buffer.
-  ([processor.ts:15-18](../../orbit-station/server/src/modules/perception/processor.ts#L15-L18))
+  ([processor.ts:15-18](../../brain/server/src/modules/perception/processor.ts#L15-L18))
 
 ## Guarantees
 
 1. **Crash isolation.** Every processor callback runs inside `#safe()` (try/
    catch) — a processor can never kill the SFU or the bus.
-   ([perception-processing-hub.ts:197-199](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L197-L199))
+   ([perception-processing-hub.ts:197-199](../../brain/server/src/modules/perception/perception-processing-hub.ts#L197-L199))
 2. **Main-loop threading.** Every callback runs on the main event loop, so they
    must be non-blocking; heavy decode/ML belongs in a worker_thread or sidecar.
-   ([processor.ts:19-21](../../orbit-station/server/src/modules/perception/processor.ts#L19-L21))
+   ([processor.ts:19-21](../../brain/server/src/modules/perception/processor.ts#L19-L21))
 3. **Idempotent start.** `#startOn` caches `ctx` per stream — starting a
    processor on a stream twice is a no-op.
-   ([perception-processing-hub.ts:166-167](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L166-L167))
+   ([perception-processing-hub.ts:166-167](../../brain/server/src/modules/perception/perception-processing-hub.ts#L166-L167))
 4. **Self-gating subscriptions.** An RTP subscription checks the processor is
    still registered + active on the stream before delivering, so a removed or
    late processor stays correct.
-   ([perception-processing-hub.ts:130-133](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L130-L133))
+   ([perception-processing-hub.ts:130-133](../../brain/server/src/modules/perception/perception-processing-hub.ts#L130-L133))
 5. **No own-emission feedback.** Bus facts whose `source === 'station'` are
    ignored, so the hub never re-ingests its own published results.
-   ([perception-processing-hub.ts:148](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L148))
+   ([perception-processing-hub.ts:148](../../brain/server/src/modules/perception/perception-processing-hub.ts#L148))
 6. **Unclaimed = inert.** While `#dockReady` is false for a stream, no processor
    starts on it — perception waits until the device is claimed and a fresh
-   track/fact arrives. ([perception-processing-hub.ts:168-170](../../orbit-station/server/src/modules/perception/perception-processing-hub.ts#L168-L170))
+   track/fact arrives. ([perception-processing-hub.ts:168-170](../../brain/server/src/modules/perception/perception-processing-hub.ts#L168-L170))
 
 ## Lifecycle
 

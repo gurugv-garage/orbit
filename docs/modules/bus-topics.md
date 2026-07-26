@@ -1,6 +1,6 @@
 # Bus topics
 
-The station's spine is one **in-memory** `Bus` ([`core/bus.ts`](../../orbit-station/server/src/core/bus.ts)) —
+The station's spine is one **in-memory** `Bus` ([`core/bus.ts`](../../brain/server/src/core/bus.ts)) —
 a generic `Map<topic, Set<handler>>` with `on(topic, fn)` and `publish(msg)`,
 nothing more. It is primarily how the station's **modules talk to each other**:
 one module publishes a `BusMessage` on a **topic**, other modules subscribed to
@@ -119,7 +119,7 @@ delivery differs.
 ## The bridge, mechanically
 
 Two directions, both in the gateway
-([`websocket-gateway.ts`](../../orbit-station/server/src/core/websocket-gateway.ts)):
+([`websocket-gateway.ts`](../../brain/server/src/core/websocket-gateway.ts)):
 
 - **Out:** a single `bus.on('*')` subscription. Every bus message becomes an
   outbound `event` frame, sent only to peers subscribed to that message's topic
@@ -132,7 +132,7 @@ That `*` subscription is the only reason bus traffic reaches a socket at all.
 ## Directed delivery (`to` / `toAddr`)
 
 Most messages broadcast to all topic subscribers. A `BusMessage` may instead be
-**directed** ([`isDirected`](../../orbit-station/server/src/core/bus.ts)):
+**directed** ([`isDirected`](../../brain/server/src/core/bus.ts)):
 
 - **`to`** — a specific peer id.
 - **`toAddr`** — a `(dock, component)` address, resolved against the live roster
@@ -149,7 +149,7 @@ undirected for the Studio + world-state aggregator).
 ## Adding a topic
 
 1. Add it to the `Topic` union in
-   [`core/protocol.ts`](../../orbit-station/server/src/core/protocol.ts) with a
+   [`core/protocol.ts`](../../brain/server/src/core/protocol.ts) with a
    one-line comment (that union is the canonical list).
 2. Subscribe in the owning module's `init(bus)` via `bus.on('<topic>', …)`.
 3. Publish with `bus.publish({ topic, kind, payload, source, to?/toAddr? })`.

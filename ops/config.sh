@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared config + helpers for the orbit-station remote-VM ops scripts.
+# Shared config + helpers for the brain remote-VM ops scripts.
 # Sourced by provision.sh and verify.sh. Override any value via the environment.
 #
 # Secrets (E2E API key/token) live in ops/e2e.keys (gitignored) — only needed if you
@@ -14,7 +14,7 @@ SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
 
 # --- paths on the VM ---------------------------------------------------------
 REPO_DIR="${REPO_DIR:-/root/code/orbit}"
-STATION_DIR="$REPO_DIR/orbit-station"
+STATION_DIR="$REPO_DIR/brain"
 SIDECAR_DIR="$REPO_DIR/models/perception-sidecar"
 VENV_DIR="$SIDECAR_DIR/.venv-fw"
 

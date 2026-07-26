@@ -20,8 +20,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
   - [2.3 Hardening (per `PLAN.md` Section 4 risks)](#23-hardening-per-planmd-section-4-risks)
   - [2.5 Self-update (OTA) — see [ota.md](ota.md)](#25-self-update-ota--see-otamdotamd)
   - [2.4 Fallback path (if Android proves too painful)](#24-fallback-path-if-android-proves-too-painful)
-- [3 · plat → orbit-station (laptop / home server / cloud)](#3--plat--orbit-station-laptop--home-server--cloud)
-  - [3.0 orbit-station control plane](#30-orbit-station-control-plane)
+- [3 · plat → brain (laptop / home server / cloud)](#3--plat--brain-laptop--home-server--cloud)
+  - [3.0 brain control plane](#30-brain-control-plane)
   - [3.1 Audio pipeline — ▸ SUPERSEDED by the built perception/media stack](#31-audio-pipeline---superseded-by-the-built-perceptionmedia-stack)
   - [3.2 Vision pipeline — ▸ SUPERSEDED by the built perception pipeline](#32-vision-pipeline---superseded-by-the-built-perception-pipeline)
   - [3.3 LLM orchestration — ▸ BUILT as the server brain](#33-llm-orchestration---built-as-the-server-brain)
@@ -182,7 +182,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 - [ ] CI: build app against next Android beta to catch API regressions early
 
 ### 2.5 Self-update (OTA) — see [ota.md](ota.md)
-- [x] orbit-station `ota` module: artifact store, REST (serve/build/announce),
+- [x] brain `ota` module: artifact store, REST (serve/build/announce),
   version-compare on connect + heartbeat, tmux-backed builds, release notes
 - [x] Console Updates tab: per-target cards, trigger buttons, live phase bar,
   attachable build session; build numbers on Overview + roster
@@ -204,14 +204,14 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 
 ---
 
-## 3 · plat → orbit-station (laptop / home server / cloud)
+## 3 · plat → brain (laptop / home server / cloud)
 
-> **Renamed `plat` → `orbit-station` + split (2026-06-02).** The **control
-> plane** is built (`orbit-station/`, Node/TS): one WebSocket, browser UI, and
+> **Renamed `plat` → `brain` + split (2026-06-02).** The **control
+> plane** is built (`brain/`, Node/TS): one WebSocket, browser UI, and
 > modules — brain (the dock's server-side LLM loop), observability, config push,
 > bodylink, bench viewer, ota, **media** (WebRTC SFU + processing
 > tap) and **perception** (the on-device understanding pipeline). See
-> `orbit-station/README.md` + `TESTING.md`.
+> `brain/README.md` + `TESTING.md`.
 >
 > **Architecture has moved on from §3.1-3.4 below.** Those checkboxes describe the
 > ORIGINAL `plat` media plan (LiveKit + faster-whisper + Piper + MediaPipe +
@@ -226,7 +226,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 > tested on hardware). §3.1-3.4 are kept as the historical plan; the ▸ notes mark
 > what superseded each.
 
-### 3.0 orbit-station control plane
+### 3.0 brain control plane
 - [x] **Conversation-quality wave (2026-07-13, branch `conv-quality-july-13`)** — the
   busy-queue black hole fixed (settle-point drain, nothing heard is silently lost),
   reflex voice-stop/pause/dismissal ("stop"/"wait"/"shut up" — app build 31 actually
@@ -301,7 +301,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 - [ ] On-demand object detection for "find the X" — *not built (the VLM covers describe)*
 
 ### 3.3 LLM orchestration — ▸ BUILT as the server brain
-> The dock's LLM loop runs in `orbit-station/modules/brain/` (embedded TS pi); see
+> The dock's LLM loop runs in `brain/modules/brain/` (embedded TS pi); see
 > [brain.md](brain.md). Model is config (`brainModel`, default
 > gemini-2.5-flash; any provider). Tools, per-dock sessions, autonomous/`self` turns,
 > grounding, memory, and the proactive gate are all wired
@@ -379,7 +379,7 @@ or **shared**.
   re-enable for phone-side use).
 - [x] **BodyLink ESP32 firmware** — native ESP-IDF on the XIAO ESP32-S3
   (esp_wifi + esp_http_server WS + mcpwm servo + station_link client).
-  Runs on hardware, dials orbit-station, obeys console commands. Hardware
+  Runs on hardware, dials brain, obeys console commands. Hardware
   (BOM, assembly, 3D-print SCAD/STL) at
   [../bot-desk-d1/hardware/](../bot-desk-d1/hardware/); physical body assembly
   still pending.

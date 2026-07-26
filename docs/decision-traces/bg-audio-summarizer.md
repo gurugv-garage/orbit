@@ -2,9 +2,9 @@
 > The reframe of the perception `background-stt` path into a background audio
 > processor — an auditory *scene interpreter*, not a transcriber. §1–§7 are the
 > design record as reasoned out; §7a is the pre-build review. As built:
-> [`background-audio.ts`](../../orbit-station/server/src/modules/perception/processors/background-audio.ts)
+> [`background-audio.ts`](../../brain/server/src/modules/perception/processors/background-audio.ts)
 > (kind/salience/transcript/summary, NO speaker indices),
-> [`audio-trigger.ts`](../../orbit-station/server/src/modules/perception/processors/audio-trigger.ts)
+> [`audio-trigger.ts`](../../brain/server/src/modules/perception/processors/audio-trigger.ts)
 > (pure impulse + sustained-energy triggers), the never-drained ring + `sound`
 > snapshot kind in `stt-watch.ts`/`snapshots.ts`, per-dock cooldown with
 > repeat-stretch + impulse bypass in `perception/index.ts`
@@ -88,7 +88,7 @@ live snapshots, not theory:
 
 **Root cause of the diarization failure is structural, not tunable:** we send
 Gemini **one isolated clip** with no prior audio, no voiceprint, no enrollment
-(see [`background-stt.ts:79-88`](../../orbit-station/server/src/modules/perception/processors/background-stt.ts#L79-L88)).
+(see [`background-stt.ts:79-88`](../../brain/server/src/modules/perception/processors/background-stt.ts#L79-L88)).
 `S1` in one clip has no defined relationship to `S1` in the next, so per-utterance
 integer speaker indices can never be stable. For a mostly single-user desk
 companion, the prompt's main job is to *suppress* false second speakers — we pay
@@ -96,7 +96,7 @@ for machinery whose job is to not fire.
 
 **Frequency today:** one Gemini call **per VAD-endpointed utterance**, with **no
 throttle, dedup, or confidence gate**. The hallucination/backchannel filters
-([`stt-watch.ts:643-644`](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L643-L644))
+([`stt-watch.ts:643-644`](../../brain/server/src/modules/perception/processors/stt-watch.ts#L643-L644))
 gate only whether it becomes a *brain turn* — they do NOT gate the Gemini call.
 Every "yeah"/"uh-huh" was billed and re-transcribed. Cost is low in absolute terms
 (~$3/mo, [recall-reliability](../findings/recall-reliability.md)) only because the
@@ -188,33 +188,33 @@ scores are on short clips), which is an independent reason to build the ring buf
 ## 4. Blast radius (what breaks / adapts / is safe)
 
 Traced against the actual code. Scope note: the offline **capture/take** STT path
-([`capture/online-stt.ts`](../../orbit-station/server/src/modules/capture/online-stt.ts),
+([`capture/online-stt.ts`](../../brain/server/src/modules/capture/online-stt.ts),
 `reprocess.ts`) is a *separate* recording-reprocess feature — **out of scope, do
 not touch.**
 
 ### Producer (rewritten)
-- [`background-stt.ts`](../../orbit-station/server/src/modules/perception/processors/background-stt.ts) —
+- [`background-stt.ts`](../../brain/server/src/modules/perception/processors/background-stt.ts) —
   `BgTranscript{text,speaker?}`, the strict-transcriber `PROMPT`, `echoesContext`,
   `wav()`, and the `if (!text) return null` on empty. **Full rewrite** (prompt,
   schema, null-on-empty behavior all change).
-- [`perception/index.ts`](../../orbit-station/server/src/modules/perception/index.ts) —
+- [`perception/index.ts`](../../brain/server/src/modules/perception/index.ts) —
   `bgStt_` toggle, env seed (`PERCEPTION_BG_STT_MODEL`), `bgStt` wrapper,
   `bgContext`, `/bg-stt` route. **Rename** → `PERCEPTION_BG_AUDIO_MODEL`, widen
   the return type, rename the route.
-- [`stt-watch.ts:534-538,618-631`](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L618-L631) —
+- [`stt-watch.ts:534-538,618-631`](../../brain/server/src/modules/perception/processors/stt-watch.ts#L618-L631) —
   the `backgroundStt?` param type and the patch block that writes
   `sttText/text/speaker/bgModel/diarizeModel`. **Central seam — rewritten.**
 
 ### Consumers
 | Consumer | Reads | Verdict |
 |---|---|---|
-| [`memory/longterm/sources.ts:100-114`](../../orbit-station/server/src/modules/perception/memory/longterm/sources.ts#L100) (`toObservation`) | `text`, `sttText`, `speaker` | **BREAKS — see §4.1** |
-| [`consolidate.ts:73`](../../orbit-station/server/src/modules/perception/memory/longterm/consolidate.ts#L73) | `speaker`, `text`, `raw` | Benefits if `kind`/`affect` surfaced |
-| [`summarizer.ts:163-180`](../../orbit-station/server/src/modules/perception/summarizer.ts#L179) | `payload.text` on `kind==='speech'` | Adapt — wordless renders a blank `SPEECH` line; needs `kind`-aware render |
-| [`grounding.ts`](../../orbit-station/server/src/modules/perception/grounding.ts) | speech rows via stitch | Indirect; follows summarizer |
-| [`PerceptionStudio.tsx:31-44,621-623,1085-1227`](../../orbit-station/web/src/modules/PerceptionStudio.tsx) | `text,sttText,speaker,bgModel,diarizeModel` | Adapt — `bgModel` gates the diarization lane; empty `text` renders blank rows |
-| [`cost-report.ts:104`](../../orbit-station/server/src/modules/perception/cost-report.ts#L104) | `'bg-stt'` label | Rename → `'bg-audio'` |
-| [`snapshots.ts:50-58,104-110`](../../orbit-station/server/src/modules/perception/snapshots.ts#L50) | open `payload:{text}&Record` + `update()` | **SAFE — no schema change; new fields drop in. No migration.** |
+| [`memory/longterm/sources.ts:100-114`](../../brain/server/src/modules/perception/memory/longterm/sources.ts#L100) (`toObservation`) | `text`, `sttText`, `speaker` | **BREAKS — see §4.1** |
+| [`consolidate.ts:73`](../../brain/server/src/modules/perception/memory/longterm/consolidate.ts#L73) | `speaker`, `text`, `raw` | Benefits if `kind`/`affect` surfaced |
+| [`summarizer.ts:163-180`](../../brain/server/src/modules/perception/summarizer.ts#L179) | `payload.text` on `kind==='speech'` | Adapt — wordless renders a blank `SPEECH` line; needs `kind`-aware render |
+| [`grounding.ts`](../../brain/server/src/modules/perception/grounding.ts) | speech rows via stitch | Indirect; follows summarizer |
+| [`PerceptionStudio.tsx:31-44,621-623,1085-1227`](../../brain/web/src/modules/PerceptionStudio.tsx) | `text,sttText,speaker,bgModel,diarizeModel` | Adapt — `bgModel` gates the diarization lane; empty `text` renders blank rows |
+| [`cost-report.ts:104`](../../brain/server/src/modules/perception/cost-report.ts#L104) | `'bg-stt'` label | Rename → `'bg-audio'` |
+| [`snapshots.ts:50-58,104-110`](../../brain/server/src/modules/perception/snapshots.ts#L50) | open `payload:{text}&Record` + `update()` | **SAFE — no schema change; new fields drop in. No migration.** |
 
 Docs to update: [perception-pipeline.md:233-236](../perception-pipeline.md), [operations/perception-runbook.md:156,180-194](../operations/perception-runbook.md), [long-term-memory-curator.md:93](long-term-memory-curator.md).
 
@@ -224,7 +224,7 @@ These are the findings that most change the plan. **The reframe is pointless
 without fixing both**, and neither is obvious:
 
 1. **`toObservation` silently drops every wordless sound.**
-   [`sources.ts:105`](../../orbit-station/server/src/modules/perception/memory/longterm/sources.ts#L105):
+   [`sources.ts:105`](../../brain/server/src/modules/perception/memory/longterm/sources.ts#L105):
    `if (!text || text.replace(/[^a-z0-9]/gi,'').length < 2) return null`. A
    crying/laughter/alarm snapshot has `text:""` but rich `kind`/`affect` → returns
    null → never becomes an Observation → never reaches consolidate. The whole point
@@ -232,12 +232,12 @@ without fixing both**, and neither is obvious:
    affect-bearing wordless records.**
 
 2. **Watermark-vs-null-filter stall / re-scan.**
-   [`pendingStats`](../../orbit-station/server/src/modules/perception/memory/longterm/sources.ts#L85)
+   [`pendingStats`](../../brain/server/src/modules/perception/memory/longterm/sources.ts#L85)
    counts every post-watermark speech snapshot (incl. wordless), but
    `pendingObservations` null-filters them, and the watermark advances only to the
-   last *non-null* observation ([`curator.ts:197`](../../orbit-station/server/src/modules/perception/memory/longterm/curator.ts#L197)).
+   last *non-null* observation ([`curator.ts:197`](../../brain/server/src/modules/perception/memory/longterm/curator.ts#L197)).
    An all-wordless batch → `obs.length===0` → `consolidate` returns early
-   ([`curator.ts:178`](../../orbit-station/server/src/modules/perception/memory/longterm/curator.ts#L178))
+   ([`curator.ts:178`](../../brain/server/src/modules/perception/memory/longterm/curator.ts#L178))
    **without advancing the watermark** → the curator re-scans the same span every
    tick forever. Acute once the new gate produces many wordless snapshots. **The
    watermark must advance over scanned-but-skipped records.**
@@ -245,20 +245,20 @@ without fixing both**, and neither is obvious:
 ### 4.2 The `emotion`-kind collision (turn it into an asset)
 
 An `emotion` snapshot kind + processor **already exists** —
-[`snapshots.ts:33`](../../orbit-station/server/src/modules/perception/snapshots.ts#L33),
-[`identity-snapshot.ts:134`](../../orbit-station/server/src/modules/perception/processors/identity-snapshot.ts#L134) —
+[`snapshots.ts:33`](../../brain/server/src/modules/perception/snapshots.ts#L33),
+[`identity-snapshot.ts:134`](../../brain/server/src/modules/perception/processors/identity-snapshot.ts#L134) —
 producing **visual** affect from face-api (the face you *see*). Acoustic `affect`
 is a **different sensor for the same concept**. Do NOT naively reuse the `emotion`
 kind (it would corrupt the summarizer's tallies at
-[`summarizer.ts:194,211-213`](../../orbit-station/server/src/modules/perception/summarizer.ts#L194)).
+[`summarizer.ts:194,211-213`](../../brain/server/src/modules/perception/summarizer.ts#L194)).
 Instead, **fuse them**: voice-says-distressed AND face-says-sad is corroboration
 neither near-chance signal gives alone. Given §3, this face+voice cross-check is
 probably the *only* path to trustworthy affect — and half of it is already built.
 
 ## 5. Cost model
 
-Cost path: [`background-stt.ts:104`](../../orbit-station/server/src/modules/perception/processors/background-stt.ts#L104)
-→ `reportGeminiCost(dockId, model, 'bg-stt', …)` → [`cost-report.ts`](../../orbit-station/server/src/modules/perception/cost-report.ts)
+Cost path: [`background-stt.ts:104`](../../brain/server/src/modules/perception/processors/background-stt.ts#L104)
+→ `reportGeminiCost(dockId, model, 'bg-stt', …)` → [`cost-report.ts`](../../brain/server/src/modules/perception/cost-report.ts)
 (flash-lite: audio-in **$0.30/1M**, priced 3× text-in; audio dominates).
 
 **The ~$3/mo anchor is NOT valid for the reframe.** Two forces push cost up:
@@ -286,12 +286,12 @@ per-grunt spam) → plausibly *cheaper* than today. Gate poorly → 10s on every
    mistaken for a probability.
 3. **Ring buffer** — continuous never-drained N-second PCM ring (default 10s,
    `PERCEPTION_BG_WINDOW_MS`). Template already exists: `#preroll`
-   ([`stt-watch.ts:168,271-273`](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L168)).
+   ([`stt-watch.ts:168,271-273`](../../brain/server/src/modules/perception/processors/stt-watch.ts#L168)).
 4. **Debounce/cooldown** (`PERCEPTION_BG_COOLDOWN_MS`) with an in-flight guard.
    Template: `#lastInterimMs`/`#interimInFlight`
-   ([`stt-watch.ts:178-179,285-294`](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L178)).
+   ([`stt-watch.ts:178-179,285-294`](../../brain/server/src/modules/perception/processors/stt-watch.ts#L178)).
 5. **Energy-onset trigger** (extend the RMS already at
-   [`stt-watch.ts:251-253`](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L251));
+   [`stt-watch.ts:251-253`](../../brain/server/src/modules/perception/processors/stt-watch.ts#L251));
    **defer spectral novelty** — there is no FFT anywhere in the file; it is net-new
    DSP and not needed for v1.
 6. **Fix the two curator landmines** (§4.1) — mandatory, or wordless events vanish
@@ -306,14 +306,14 @@ evidence-supported.
 8. **Run a ~20-clip flash-lite bench on our OWN room audio** (laugh, cry, shout,
    neutral talk, music, a bang) before trusting affect — the external ~18% is on
    curated data; ours will likely be worse. Fits the
-   [`models/BENCHMARKS.md`](../../orbit-station/models/BENCHMARKS.md) pattern. Test
+   [`models/BENCHMARKS.md`](../../brain/models/BENCHMARKS.md) pattern. Test
    both window lengths (the 10s window is the lever that might lift affect).
 9. **Fuse acoustic affect with the existing visual `emotion` kind** (§4.2) — the
    face+voice cross-check is likely the only route to trustworthy affect.
 
 ### Invariant across both phases
 - **Decision-making stays in the brain.** `onFinal`
-  ([`stt-watch.ts:643-650`](../../orbit-station/server/src/modules/perception/processors/stt-watch.ts#L643))
+  ([`stt-watch.ts:643-650`](../../brain/server/src/modules/perception/processors/stt-watch.ts#L643))
   is already independent of the bg call (fire-and-forget `void backgroundStt(...)`).
   Keep it that way — do not route `affect`/`kind` into `onFinal` to make wordless
   sounds addressable; that crosses the boundary this reframe deliberately preserves.

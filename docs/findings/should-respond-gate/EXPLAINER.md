@@ -38,7 +38,7 @@ Output we want: a yes/no **should_respond** plus a **confidence** (0..1).
 
 Everything came from files the dock already writes — no new capture, no simulation:
 
-- **The utterances**: `orbit-station/server/.data/perception/records/dock-redmi/<date>.jsonl`
+- **The utterances**: `brain/server/.data/perception/records/dock-redmi/<date>.jsonl`
   — every STT transcription the dock made, with text, timestamp, confidence tier,
   and a voice-fingerprint guess of who spoke.
 - **The conversation context**: `.data/brain/dock-redmi/<session>.json` — the

@@ -42,7 +42,7 @@ The **feedback module** is the single bundler. Both triggers funnel into one
 internal `captureFeedback({ dock, sessionId, source, reason, detail, clientContext? })`
 call that gathers context from the other modules and writes the MD file.
 
-## Server side (orbit-station)
+## Server side (brain)
 
 ### 1. New module: `server/src/modules/feedback/`
 
@@ -197,7 +197,7 @@ Extend `debug/DebugTestReceiver.kt` with a `dev.orbit.dock.debug.FEEDBACK` actio
 (`-e reason "…"`) that calls `RemoteBrain.sendFeedback(...)`, so the path is
 drivable over adb without a device tap.
 
-## Web console (orbit-station/web) — the review surface
+## Web console (brain/web) — the review surface
 
 ### 9. New "Feedback" view
 
@@ -220,7 +220,7 @@ Follow the `Observability` / `Memory` view pattern:
 1. **Server unit**: bundler test — given a fake observability session + brain
    transcript, render an MD with all sections + valid frontmatter (mirror
    `brain/skills.test.ts`).
-2. **End-to-end (api)**: `cd orbit-station && npm run dev`, then
+2. **End-to-end (api)**: `cd brain && npm run dev`, then
    `curl -XPOST localhost:8099/api/feedback -d '{"dock":"web-test"}'` after a
    Brain-view session → MD appears under `.data/feedback/`; `GET /api/feedback/`
    lists it.
@@ -236,12 +236,12 @@ Follow the `Observability` / `Memory` view pattern:
 
 | Area | Path |
 |---|---|
-| New module | `orbit-station/server/src/modules/feedback/{index,store,bundler,types}.ts` |
-| Module registration | `orbit-station/server/src/main.ts` |
-| Brain tool | `orbit-station/server/src/modules/brain/{tools,schemas,session}.ts`, `brain/index.ts` (wiring) |
-| Observability source | `orbit-station/server/src/modules/observability/{store,health,types}.ts` |
-| Brain session source | `orbit-station/server/src/modules/brain/store.ts` |
-| Perception source | `orbit-station/server/src/modules/perception/snapshots.ts` |
+| New module | `brain/server/src/modules/feedback/{index,store,bundler,types}.ts` |
+| Module registration | `brain/server/src/main.ts` |
+| Brain tool | `brain/server/src/modules/brain/{tools,schemas,session}.ts`, `brain/index.ts` (wiring) |
+| Observability source | `brain/server/src/modules/observability/{store,health,types}.ts` |
+| Brain session source | `brain/server/src/modules/brain/store.ts` |
+| Perception source | `brain/server/src/modules/perception/snapshots.ts` |
 | App button + transport | `node-dock/app/.../ui/DockScreen.kt`, `.../agent/RemoteBrain.kt`, `.../agent/TurnLog.kt` |
 | App debug trigger | `node-dock/app/.../debug/DebugTestReceiver.kt` |
-| Web view | `orbit-station/web/src/modules/Feedback.tsx`, `web/src/App.tsx` |
+| Web view | `brain/web/src/modules/Feedback.tsx`, `web/src/App.tsx` |

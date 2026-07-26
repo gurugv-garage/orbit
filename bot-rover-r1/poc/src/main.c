@@ -1,5 +1,5 @@
 /* sense-node POC — XIAO ESP32-S3 Sense: camera + PDM mic streamed to
- * orbit-station over a dedicated binary WebSocket (/sense).
+ * brain over a dedicated binary WebSocket (/sense).
  *
  * Wire format (station: server/src/modules/sense/index.ts):
  *   → text   {"t":"hello","id":"sense-<mac>","kind":"rover-esp32-sense",...}
@@ -31,6 +31,8 @@
 
 #include "secrets.h"
 #include "wifi_sta.h"
+#include "station_ota.h"
+#include "version.h"
 
 static const char *TAG = "sense_poc";
 
@@ -121,9 +123,9 @@ static void send_hello(void) {
     char hello[192];
     snprintf(hello, sizeof(hello),
              "{\"t\":\"hello\",\"id\":\"%s\",\"kind\":\"rover-esp32-sense\","
-             "\"label\":\"xiao-s3-sense\","
+             "\"label\":\"xiao-s3-sense\",\"build\":%d,"
              "\"audio\":{\"rate\":%d,\"ch\":1,\"fmt\":\"s16le\"}}",
-             s_node_id, AUDIO_RATE_HZ);
+             s_node_id, RV_FW_BUILD, AUDIO_RATE_HZ);
     esp_websocket_client_send_text(s_ws, hello, strlen(hello),
                                    pdMS_TO_TICKS(SEND_TIMEOUT_MS));
 }
@@ -135,6 +137,8 @@ static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data
             ESP_LOGI(TAG, "station connected (%s)", SENSE_URL);
             send_hello();
             s_ws_up = true;
+            // link is proven — a freshly-OTA'd image is now safe to keep.
+            station_ota_mark_valid();
             break;
         case WEBSOCKET_EVENT_DISCONNECTED:
         case WEBSOCKET_EVENT_CLOSED:
@@ -262,6 +266,18 @@ void app_main(void) {
         s_ws = esp_websocket_client_init(&cfg);
         esp_websocket_register_events(s_ws, WEBSOCKET_EVENT_ANY, on_ws_event, NULL);
         esp_websocket_client_start(s_ws);
+
+        // Self-update: poll the station's OTA surface (docs/ota.md; poll not
+        // push — this link is binary media only). HTTP base derived from
+        // SENSE_URL: ws://host:port/sense → http://host:port
+        static char ota_base[128];
+        const char *rest = strncmp(SENSE_URL, "ws://", 5) == 0 ? SENSE_URL + 5 : NULL;
+        if (rest) {
+            const char *slash = strchr(rest, '/');
+            int hostlen = slash ? (int)(slash - rest) : (int)strlen(rest);
+            snprintf(ota_base, sizeof(ota_base), "http://%.*s", hostlen, rest);
+            station_ota_start(ota_base);
+        }
     } else {
         ESP_LOGW(TAG, "SENSE_URL empty — offline mode, nothing streams");
     }

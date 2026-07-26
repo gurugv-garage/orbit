@@ -114,7 +114,7 @@ and ages out.
 
 ## 1. Where it lives — code map
 
-All paths under `orbit-station/server/src/`.
+All paths under `brain/server/src/`.
 
 | Piece | File | What |
 |---|---|---|
@@ -296,7 +296,7 @@ agent's *agency* over memory — perceive / discover / inspect / mutate):
 
 Descriptions/schemas live in `schemas.ts` (`RECALL_MEMORY_DESC`, `rememberSchema`, …).
 **Memory now also feeds grounding directly (PASSIVE awareness).** Beyond the pull
-tool, the per-turn grounding block ([grounding.ts](../orbit-station/server/src/modules/perception/grounding.ts)
+tool, the per-turn grounding block ([grounding.ts](../brain/server/src/modules/perception/grounding.ts)
 `memoryGroundingSlice`) appends a **small, confidence-ranked slice of durable beliefs
 about who is currently present** — so the agent *passively knows what it knows* without
 having to call `recall_memory`. It's deliberately curated to respect the noisy-derived-

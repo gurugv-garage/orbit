@@ -98,7 +98,7 @@ the cues agree. No band-aid `controller.listen()`-last hacks should remain.
 
 ## Pointers
 
-- Conversation state (the authoritative source): `orbit-station/server/src/modules/brain/
+- Conversation state (the authoritative source): `brain/server/src/modules/brain/
   conversation-state.ts`, docs/findings/conversation-state-design.md.
 - Phone render path: `RemoteBrain` (`_convMode`, `_windowUntil`),
   `ui/face/PerceptionWiring.kt` (`renderConvMode`), `ui/face/ListeningGlow.kt`,

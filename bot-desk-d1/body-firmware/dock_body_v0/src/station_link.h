@@ -1,7 +1,7 @@
-// orbit-station client link — the body's ONLY socket (server-brain cutover,
+// brain client link — the body's ONLY socket (server-brain cutover,
 // docs/SERVER-BRAIN-IMPL.md §5).
 //
-// The body is a WS *client* that dials orbit-station and:
+// The body is a WS *client* that dials brain and:
 //   - sends hello v2 { role:"device", dock, component:"body",
 //     kind:"dock-body-fw", caps:["servo"], id, build }
 //   - publishes its capability `profile` once, then `state` + a `heartbeat`
@@ -20,7 +20,7 @@
 //
 // If STATION_URL is empty or unreachable, this layer does nothing harmful —
 // esp_websocket_client retries in the background; servos hold their last
-// commanded pose. Spec: orbit-station/PEER-CONTRACT.md
+// commanded pose. Spec: brain/PEER-CONTRACT.md
 //
 // Call once after Wi-Fi has an IP. Idempotent.
 

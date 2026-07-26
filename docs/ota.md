@@ -2,7 +2,7 @@
 
 > How the two field devices — the **bot-desk-d1 app** (Android) and the
 > **bot-desk-d1 body** (ESP32) — update their own code without a cable. Both
-> ride machinery orbit-station already has: one persistent WebSocket per peer,
+> ride machinery brain already has: one persistent WebSocket per peer,
 > topic subscribe + directed push, and a versioned `hello` handshake.
 >
 > Decisions baked in (see decision log at the bottom):
@@ -20,7 +20,7 @@
   - [0.1 Bootstrap (cabled, once) vs. steady state (network, forever)](#01-bootstrap-cabled-once-vs-steady-state-network-forever)
   - [0.2 Where the build runs — the "build box" coupling, stated plainly](#02-where-the-build-runs--the-build-box-coupling-stated-plainly)
 - [1. Wire protocol additions](#1-wire-protocol-additions)
-- [2. orbit-station :: `ota` module](#2-orbit-station--ota-module)
+- [2. brain :: `ota` module](#2-brain--ota-module)
   - [2.1 Artifact store](#21-artifact-store)
   - [2.2 REST surface (identical regardless of how bytes got there)](#22-rest-surface-identical-regardless-of-how-bytes-got-there)
   - [2.3 Build hook (the on-demand build, decoupled)](#23-build-hook-the-on-demand-build-decoupled)
@@ -41,7 +41,7 @@
   - [5.2 Update flow (Kotlin, in `:app`)](#52-update-flow-kotlin-in-app)
   - [5.3 Scheduling](#53-scheduling)
 - [6. Security (don't skip — these pull executable code over the wire)](#6-security-dont-skip--these-pull-executable-code-over-the-wire)
-- [7. Console — trigger + watch from the orbit-station UI](#7-console--trigger--watch-from-the-orbit-station-ui)
+- [7. Console — trigger + watch from the brain UI](#7-console--trigger--watch-from-the-brain-ui)
   - [7.1 What the operator sees — one card per target (body, app)](#71-what-the-operator-sees--one-card-per-target-body-app)
   - [7.2 What the operator can trigger (buttons → REST)](#72-what-the-operator-can-trigger-buttons--rest)
   - [7.3 How the console stays live (no polling)](#73-how-the-console-stays-live-no-polling)
@@ -54,7 +54,7 @@
 
 ## 0. Why this rides the station, not a new channel
 
-orbit-station is already the single bridge both devices hold a socket to
+brain is already the single bridge both devices hold a socket to
 (`/ws`, see `server/src/core/protocol.ts`). It already:
 
 - knows each peer's `dock`, `role`, and version-bearing `hello`,
@@ -70,7 +70,7 @@ No new endpoint, no new transport, no second connection for a device to babysit.
                         │  artifacts + version + sha256
                         ▼
         ┌────────────────────────────────────────────┐
-        │  orbit-station :: ota module                │
+        │  brain :: ota module                │
         │  • artifact store (bin / apk + metadata)    │
         │  • REST: metadata + raw artifact download   │
         │  • announce: publish ota/available on change│
@@ -187,14 +187,14 @@ a peer connects or beats.
 
 ---
 
-## 2. orbit-station :: `ota` module
+## 2. brain :: `ota` module
 
 New module under `server/src/modules/ota/`, same shape as `config`
 (`name`, `topic`, `description`, `init(bus)`, REST routes under `/api/ota`).
 
 ### 2.1 Artifact store
 
-A small on-disk store (a dir, e.g. `orbit-station/var/ota/`, gitignored):
+A small on-disk store (a dir, e.g. `brain/var/ota/`, gitignored):
 
 ```
 var/ota/
@@ -534,10 +534,10 @@ An always-on appliance should not restart mid-interaction. Config knob
 
 ---
 
-## 7. Console — trigger + watch from the orbit-station UI
+## 7. Console — trigger + watch from the brain UI
 
 OTA gets its own tab in the web console (`web/src/modules/Ota.tsx`), registered
-in [App.tsx](../orbit-station/web/src/App.tsx) next to Config/BodyLink. It uses
+in [App.tsx](../brain/web/src/App.tsx) next to Config/BodyLink. It uses
 the **exact pattern every other module uses**: `api.get`/`api.post` for REST,
 `useStationEvents('ota', …)` for the live stream. No new frontend machinery.
 

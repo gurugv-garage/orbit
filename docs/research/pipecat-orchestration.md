@@ -12,9 +12,9 @@
 > source, treat as leads). The synthesis is hand-written from the surviving
 > evidence + our own orchestration map (§2).
 >
-> Consumers: [brain](../../orbit-station/server/src/modules/brain/) (session +
+> Consumers: [brain](../../brain/server/src/modules/brain/) (session +
 > barge-in engine + conversation-state), [perception speech
-> path](../../orbit-station/server/src/modules/perception/processors/),
+> path](../../brain/server/src/modules/perception/processors/),
 > [bot-desk-d1 RemoteBrain/DockTts](../../bot-desk-d1/app/). Related:
 > [perception-pipeline](../perception-pipeline.md),
 > [perception-to-brain](../perception-to-brain.md),

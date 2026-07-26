@@ -38,7 +38,7 @@ This matters for how each cut is deployed to test — they differ:
   the on-device FER classify path). To e2e-test them on a real dock the phone must run the
   new build. Two deploy paths:
   - **Sideload:** `cd bot-desk-d1/app && ./gradlew :app:installDebug` (phone cabled / on LAN).
-  - **OTA:** auto-installs on offer (build 28+) from orbit-station — BUT the OTA gate is
+  - **OTA:** auto-installs on offer (build 28+) from brain — BUT the OTA gate is
     `versionCode` in `bot-desk-d1/app/app/build.gradle.kts` (currently **56**). Cuts 1 & 2 did
     NOT bump it, so **the OTA path will not offer the new build until `versionCode` is
     bumped** (and a signed release built + published to the station's OTA channel). Bump it
@@ -54,7 +54,7 @@ Most of this is drivable from the laptop; **I can drive it** with the existing s
 adb. Flag where a human is genuinely required (marked 👤).
 
 - Build + sideload the app (Cuts 1&2): `cd bot-desk-d1/app && ./gradlew :app:installDebug`
-- Station up: `cd orbit-station && npm run dev`
+- Station up: `cd brain && npm run dev`
 - Drive turns over adb: `adb shell am broadcast -a dev.orbit.dock.debug.SAY -e text '…'`
 - Inject a face sighting (emulator/headless): `adb shell am broadcast -a dev.orbit.dock.debug.FACE -e x 0 -e y 0` (note: the `-e emotion …` arg was **removed** — see T7)
 - Conversation stress: the `stress-dock-pipeline` / `two-dock-converse` skills.

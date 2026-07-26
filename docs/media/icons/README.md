@@ -12,8 +12,8 @@ dependency-free.
 
 | File | What |
 |---|---|
-| `orbit-badge.svg` | The **orbit platform** mark — planet + orbit rings + satellites. Canonical copy also at [`orbit-station/web/public/icons/orbit-badge.svg`](../../../orbit-station/web/public/icons/orbit-badge.svg). |
-| `self-badge.svg` | The **self** mark — glowing core + concentric memory rings + a bright “new memory” spark. Same visual family as the orbit badge. Canonical copy also at [`orbit-station/web/public/icons/self-badge.svg`](../../../orbit-station/web/public/icons/self-badge.svg). |
+| `orbit-badge.svg` | The **orbit platform** mark — planet + orbit rings + satellites. Canonical copy also at [`brain/web/public/icons/orbit-badge.svg`](../../../brain/web/public/icons/orbit-badge.svg). |
+| `self-badge.svg` | The **self** mark — glowing core + concentric memory rings + a bright “new memory” spark. Same visual family as the orbit badge. Canonical copy also at [`brain/web/public/icons/self-badge.svg`](../../../brain/web/public/icons/self-badge.svg). |
 
 ## Line-icons
 

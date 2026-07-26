@@ -2,7 +2,7 @@
 
 > **Status: BUILT, evolved, live.** Originally a pre-implementation design
 > ("review before I implement", 2026-06); implemented as
-> `orbit-station/server/src/modules/brain/conversation-state.ts` (pure, unit-tested)
+> `brain/server/src/modules/brain/conversation-state.ts` (pure, unit-tested)
 > and substantially extended by the 2026-07-13 conversation-quality wave
 > ([2026-07-13-busy-queue-black-hole.md](2026-07-13-busy-queue-black-hole.md) is the
 > full RCA → fixes → live-evidence record). This doc is the as-built model + the

@@ -1,11 +1,11 @@
 > **DECISION TRACE (historical).** Current canonical agent doc: [../brain.md](../brain.md).
 > Original design + risk analysis for moving the brain off the phone — kept for the reasoning.
 
-# Server-side brain — moving the dock's agent loop to orbit-station
+# Server-side brain — moving the dock's agent loop to brain
 
 **Status: design + risk analysis (2026-06-11).** This is the exploration
 behind moving the LLM agentic orchestration off the phone (bot-desk-d1/app, the
-vendored Kotlin pi port) onto orbit-station (Node/TS, embedding the original
+vendored Kotlin pi port) onto brain (Node/TS, embedding the original
 TypeScript [pi](https://github.com/earendil-works/pi)), with the phone
 becoming perception + actuation. Companion to [PLAN.md](../PLAN.md) §5/§10 and
 [media-processing.md](../media-processing.md).
@@ -90,7 +90,7 @@ topic. **Not** an extension of `mind`: `mind`'s contract is a passive
 bus-watcher; the brain is an actor with per-dock state. `mind` stays as-is.
 
 ```
-phone (perception + actuation)            orbit-station
+phone (perception + actuation)            brain
 ─────────────────────────────             ──────────────────────────────
 mic → VAD/wake → Android STT  ──transcript/turn-request──►  brain module
 PerceptionSnapshot, battery   ──context──────────────────►  ├ DockBrainSession (per dock)
@@ -281,7 +281,7 @@ authority switch. TTS downlink is a separate decision after that.
 
 ## 7. Perf analysis — measured, not guessed
 
-From the station's observability store (`orbit-station/.data/orbit.db`): 320
+From the station's observability store (`brain/.data/orbit.db`): 320
 turns, gemini-2.5-flash, phone on Wi-Fi, error turns excluded.
 
 | Measured today (ms) | p50 | p90 | p99 |
@@ -436,9 +436,9 @@ station mode.
 
 | Where | File | Role |
 |---|---|---|
-| station | [`server/src/core/protocol.ts`](../orbit-station/server/src/core/protocol.ts) | add the `agent` topic; the wire contract |
-| station | [`server/src/modules/perception/index.ts`](../orbit-station/server/src/modules/perception/index.ts) | the directed `reqId` RPC pattern to replicate; face tools to call in-process |
-| station | [`server/src/modules/config/registry.ts`](../orbit-station/server/src/modules/config/registry.ts) | the `brainMode` flag |
+| station | [`server/src/core/protocol.ts`](../brain/server/src/core/protocol.ts) | add the `agent` topic; the wire contract |
+| station | [`server/src/modules/perception/index.ts`](../brain/server/src/modules/perception/index.ts) | the directed `reqId` RPC pattern to replicate; face tools to call in-process |
+| station | [`server/src/modules/config/registry.ts`](../brain/server/src/modules/config/registry.ts) | the `brainMode` flag |
 | phone | [`DockAgent.kt`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/agent/DockAgent.kt) | the loop being ported: prompt grounding, `sanitizeHistory`, sentence streaming, cancel semantics |
 | phone | [`StationLink.kt`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/station/StationLink.kt) | WS plumbing to extend with the `agent` topic |
 | upstream | [github.com/earendil-works/pi](https://github.com/earendil-works/pi) | `@earendil-works/pi-agent-core` + `pi-ai` (MIT) |

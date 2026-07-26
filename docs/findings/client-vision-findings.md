@@ -79,8 +79,8 @@ on-device ML stacks — ML Kit (face) and ONNX Runtime (FER + Silero VAD) — so
 
 ## REQUIRED separate server change
 
-orbit-station must learn the new `kind`s or the phone publishes into the void (harmless
-meanwhile). Locate ingest: `grep -rn "recognize-request\|perception" orbit-station/server/src/modules/`
+brain must learn the new `kind`s or the phone publishes into the void (harmless
+meanwhile). Locate ingest: `grep -rn "recognize-request\|perception" brain/server/src/modules/`
 — likely `modules/brain` (per-dock session context) or a `modules/perception` consumer. Feed
 `gesture`/`pose` into the per-dock brain context where `identity`/`presence` already ground
 the LLM. Not designed.
@@ -103,4 +103,4 @@ the LLM. Not designed.
   (~:319 template), dispose
 - `bot-desk-d1/app/app/build.gradle.kts` + `gradle/libs.versions.toml` +
   `scripts/fetch-models.sh` + `.gitignore`
-- *(separate)* `orbit-station/server/src/modules/…` — consume `gesture`/`pose`
+- *(separate)* `brain/server/src/modules/…` — consume `gesture`/`pose`

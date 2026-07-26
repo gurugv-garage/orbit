@@ -54,10 +54,10 @@ faceFollow, barge-in, ResourceMonitor, deterministic raw→summary→layer build
 
 ## 🤖 AUTOMATED (run all at once)
 
-**Run:** `cd orbit-station && npm test -w server` (whole suite), or just this work:
+**Run:** `cd brain && npm test -w server` (whole suite), or just this work:
 
 ```bash
-cd orbit-station/server
+cd brain/server
 npx tsc --noEmit -p tsconfig.json          # A0 — typecheck
 npx tsx --test --test-force-exit \
   src/tasks/_harness/memory.test.ts \

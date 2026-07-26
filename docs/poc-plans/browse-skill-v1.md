@@ -18,7 +18,7 @@ screenshot it) and get back JSON + a saved PNG.
 
 ## How to run it
 
-From `run_command` (cwd is already `orbit-station/server`):
+From `run_command` (cwd is already `brain/server`):
 
 ```
 node src/tools/browse.mjs '<json-plan>'

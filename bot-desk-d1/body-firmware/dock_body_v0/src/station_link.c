@@ -1,6 +1,6 @@
-// orbit-station client link. See station_link.h.
+// brain client link. See station_link.h.
 //
-// Frame vocabulary is the STATION protocol (orbit-station/server/src/core/
+// Frame vocabulary is the STATION protocol (brain/server/src/core/
 // protocol.ts), NOT the BodyLink envelope:
 //   → hello     { t:"hello", role:"device", id, dock, component:"body",
 //                 kind:"dock-body-fw", caps:["servo"], label, build }
@@ -185,7 +185,7 @@ bool station_link_ready(void) {
 // Software `kind` (hello v2) = the OTA target this binary belongs to. It is
 // ARCHITECTURE-SPECIFIC: an S3 (Xtensa) image and a C3 (RISC-V) image are never
 // interchangeable, so each chip advertises a distinct kind and the station keeps
-// a separate artifact per kind (orbit-station ota module TARGET_KIND).
+// a separate artifact per kind (brain ota module TARGET_KIND).
 //   ESP32-S3 → "dock-body-fw"      (target body)
 //   ESP32-C3 → "dock-body-fw-c3"   (target body-c3)
 #if CONFIG_IDF_TARGET_ESP32C3
