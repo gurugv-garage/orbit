@@ -6,7 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 /** Dock palette — always dark; the dock screen is always on. */
-object DockPalette {
+object BotPalette {
     val Background = Color(0xFF06090C)
     val SurfaceLow = Color(0xFF0A1014)
     val SurfaceMid = Color(0xFF111A21)
@@ -27,14 +27,14 @@ object DockPalette {
     val Bad = Color(0xFFFF7B7B)
 }
 
-private val DockDarkColors = darkColorScheme(
-    primary = DockPalette.Accent,
+private val BotDarkColors = darkColorScheme(
+    primary = BotPalette.Accent,
     onPrimary = Color(0xFF002A3A),
     secondary = Color(0xFFB8C7D0),
-    background = DockPalette.Background,
-    surface = DockPalette.SurfaceMid,
-    onBackground = DockPalette.OnBackground,
-    onSurface = DockPalette.OnBackground,
+    background = BotPalette.Background,
+    surface = BotPalette.SurfaceMid,
+    onBackground = BotPalette.OnBackground,
+    onSurface = BotPalette.OnBackground,
 )
 
 @Composable
@@ -42,5 +42,5 @@ fun NodeDockTheme(
     content: @Composable () -> Unit,
 ) {
     // Always dark — the dock is always-on; light mode would be a glare.
-    MaterialTheme(colorScheme = DockDarkColors, content = content)
+    MaterialTheme(colorScheme = BotDarkColors, content = content)
 }

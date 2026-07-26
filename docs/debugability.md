@@ -19,14 +19,14 @@ for it to happen naturally. Companion to [observability.md](observability.md)
 
 ## Inject utterances (no mic)
 
-- `POST /api/brain/:dock/debug/say {text}` — tap + addressed final in one shot
-  → a REAL turn (LLM runs, dock speaks/moves). The basic "make it do a turn".
-- `POST /api/brain/:dock/debug/hear {text, [startedAt], [endedAt], [confTier]}`
+- `POST /api/brain/:bot/debug/say {text}` — tap + addressed final in one shot
+  → a REAL turn (LLM runs, the bot speaks/moves). The basic "make it do a turn".
+- `POST /api/brain/:bot/debug/hear {text, [startedAt], [endedAt], [confTier]}`
   — a final with NO tap: exactly what a live mic final looks like. Exercises
   skip:not-addressed, queue:busy (mid-turn), merge:supersede (while thinking),
   stop-intent ("stop"/"wait"), wake matching, skip:garbage (confTier:"garbage").
   Response echoes the resulting conversation state.
-- `POST /api/brain/:dock/debug/event {event, [endedAt], [text]}` — inject a raw
+- `POST /api/brain/:bot/debug/event {event, [endedAt], [text]}` — inject a raw
   conversation event (tap etc.) to drive the state machine directly.
 - adb (debug builds): `adb shell am broadcast -a dev.orbit.dock.debug.SAY -e
   text '…'` — a turn driven from the phone side (DebugTestReceiver).
@@ -36,7 +36,7 @@ for it to happen naturally. Companion to [observability.md](observability.md)
 
 ## Real-audio scenarios (the honest path)
 
-- Laptop speaker near the dock: `say "hey orbit, …"` (macOS TTS) → real mic →
+- Laptop speaker near the bot: `say "hey orbit, …"` (macOS TTS) → real mic →
   SFU → server VAD → STT → brain. The only path that exercises endpointing,
   voiced-fraction, echo, and barge for real.
 - Barge-in: start a long reply (`debug/say {"text":"tell me a long story"}`),
@@ -51,34 +51,34 @@ for it to happen naturally. Companion to [observability.md](observability.md)
 
 ## Conversation-state levers
 
-- Tap/palm: tap the dock face; or `debug/event` with a tap. Palm = open-only.
-- `POST /api/brain/:dock/debug/tts-hold {hold:bool}` — drive the barge pause
+- Tap/palm: tap the bot’s face; or `debug/event` with a tap. Palm = open-only.
+- `POST /api/brain/:bot/debug/tts-hold {hold:bool}` — drive the barge pause
   (tts-hold frame) directly, no audio needed.
-- `POST /api/brain/:dock/quiet {on}` — 🤐 quiet mode (skip:quiet path).
-- `POST /api/brain/:dock/think {text?}` — poke a self-thought turn.
-- `POST /api/brain/:dock/session/end` — close the session lane.
-- `GET /api/brain/:dock/conversation` — live mode/window probe while driving.
-- `GET /api/brain/:dock/listening` — the interim listening gate state.
+- `POST /api/brain/:bot/quiet {on}` — 🤐 quiet mode (skip:quiet path).
+- `POST /api/brain/:bot/think {text?}` — poke a self-thought turn.
+- `POST /api/brain/:bot/session/end` — close the session lane.
+- `GET /api/brain/:bot/conversation` — live mode/window probe while driving.
+- `GET /api/brain/:bot/listening` — the interim listening gate state.
 
 ## Replays (re-run recorded reality)
 
-- Turn replay: `POST /api/brain/:dock/replay {sessionId, turnId}` (or obs ▶) —
+- Turn replay: `POST /api/brain/:bot/replay {sessionId, turnId}` (or obs ▶) —
   re-drives a recorded turn's responses through the LIVE pipeline, no LLM:
   isolates sequencing/TTS/body from model behavior.
 - Perception takes: Studio `/#perception` takes save/load/replay
   (`/api/perception/takes*`) — A/B replay recorded A/V through changed
   perception code/prompts.
 - Utterance clips: every clip (incl. dropped) at
-  `GET /api/perception/utterance-audio/<dock>/<audioStartMs>` — re-feed to the
+  `GET /api/perception/utterance-audio/<bot>/<audioStartMs>` — re-feed to the
   STT sidecar (`POST :8078/transcribe`) to re-judge a transcript offline.
 - Capture harness: `/#capture` + capture module — record a window of clean
-  ambient perception (dock responses suppressed; brain traces skip:recording).
+  ambient perception (bot responses suppressed; brain traces skip:recording).
 
 ## Face / body / vision probes
 
-- `GET /api/brain/:dock/debug/face` — what the phone face is ACTUALLY showing;
+- `GET /api/brain/:bot/debug/face` — what the phone face is ACTUALLY showing;
   `POST` `{expression}` forces a mood (no LLM).
-- `POST /api/brain/:dock/debug/face/film {count, everyMs}` — sample the face
+- `POST /api/brain/:bot/debug/face/film {count, everyMs}` — sample the face
   over time → JPEGs under var/debug/face/<runId>/ (state-vs-render races).
 - Body: `POST /api/bodylink/command` (raw servo), `/api/bodylink/play`
   (sequence), `GET /api/bodylink/state`, `/holder` (lease), `/health-check`.
@@ -91,7 +91,7 @@ for it to happen naturally. Companion to [observability.md](observability.md)
 - `brainVoiceStop=false` — disable reflex voice-stop/dismiss.
 - `brainThinkingMerge=false` — disable merge-supersede while thinking.
 - `STT_ECHO_GATE=1` — re-enable the echo mute (kills barge audio; default off).
-- `STT_MIN_VOICED_PCT` (35, while dock speaks) / `STT_MIN_VOICED_PCT_IDLE`
+- `STT_MIN_VOICED_PCT` (35, while the bot speaks) / `STT_MIN_VOICED_PCT_IDLE`
   (10, otherwise) — the two-tier voiced-fraction gate; 0 disables. Re-judge a
   tuning by transcribing the kept dropped clips (2026-07-23 sweep = baseline).
 - `STT_SILENCE_RMS`, `STT_ENDPOINT_MS`, `STT_MIN_UTTERANCE_MS`,
@@ -109,10 +109,10 @@ health routine, thresholds, and the results log — see
 
 ## End-to-end sanity
 
-- `cd brain && npm run smoke` — fake dock + body peers against a live
+- `cd brain && npm run smoke` — fake phone + body peers against a live
   station (no hardware).
 - `npm test --workspace server` — unit suite (conversation-state, stop-intent,
   busy-queue, addressed, obs, cost…). `cd bot-desk-d1/app && ./gradlew test`.
 - After any scenario: read it back on `/#timeline` or pull
-  `GET /api/observability/incident?dock&from&to&format=md` and hand the
+  `GET /api/observability/incident?bot&from&to&format=md` and hand the
   markdown to an LLM.

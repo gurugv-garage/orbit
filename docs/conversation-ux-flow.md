@@ -1,6 +1,6 @@
-# Conversation UX flow — how talking to the dock works
+# Conversation UX flow — how talking to a bot works
 
-> The end-to-end conversational experience: what the user does, what the dock does,
+> The end-to-end conversational experience: what the user does, what the bot does,
 > the states it moves through, and every timing knob. This is the **as-built**
 > behaviour after the conversation-state rewrite. Implementation + decisions:
 > [findings/conversation-state-design.md](findings/conversation-state-design.md);
@@ -23,7 +23,7 @@
 
 ## The one-line model
 
-The mic is **always on**. "Listening" doesn't mean the mic — it means the dock is
+The mic is **always on**. "Listening" doesn't mean the mic — it means the bot is
 **attending to you for a turn** (an *addressed* window is open). The **station owns**
 this state; the **phone renders** it (face + beeps) and reports raw events up.
 
@@ -44,7 +44,7 @@ this state; the **phone renders** it (face + beeps) and reports raw events up.
 | **idle** | neutral face, no beep | not in a conversation (mic still on, but ambient) |
 | **listening** | "listening" face + a rising **beep** on entry | an addressed window is open — your next sentence becomes a turn |
 | **thinking** | thinking face | a turn is running (the brain) |
-| **speaking** | speaking face, TTS plays | the dock is replying |
+| **speaking** | speaking face, TTS plays | the bot is replying |
 | **followup** | "listening" face + rising **beep** | just replied → auto re-listening for a hands-free follow-up |
 
 A falling **beep** plays whenever listening closes (timeout / you tap off / sentence
@@ -56,7 +56,7 @@ ends into a turn).
    "this is for you.")
 2. **You speak** → the station transcribes; at your sentence-end it runs a **turn**
    (thinking face).
-3. **The dock replies** (speaking face + voice).
+3. **The bot replies** (speaking face + voice).
 4. **It auto re-listens** (*beep* + listening face) — the **follow-up** window. You
    can **just keep talking, no tap** → it answers again. Repeat as long as you like.
 5. **You go quiet** → after the follow-up window the *beep* falls and it returns to
@@ -71,7 +71,7 @@ Raw face detection is twitchy: it fires for *any* face the instant it appears
 anywhere in frame and clears ~0.5 s after it's gone. Used directly, that made
 presence-listening **flap on-off-on-off** as someone moved around, walked past, or
 lingered in the far background. So a face only counts as a real **arrival** when it
-looks like a person *settling in to talk to the dock*, gated in two places:
+looks like a person *settling in to talk to the bot*, gated in two places:
 
 **Phone — `PresenceGate` (the "is a person here" filter):**
 
@@ -90,7 +90,7 @@ looks like a person *settling in to talk to the dock*, gated in two places:
 | **Cooldown** | `FACE_COOLDOWN_MS` (`CONV_FACE_COOLDOWN_MS`) | 12 s | after a face window ends (leave *or* timeout), ignore new face-arrivals this long — pacing in/out can't re-trigger. A **tap** is exempt (deliberate intent always opens). |
 
 **Long-absence greeting:** when a face arrives after **`GREET_ABSENCE_MS`**
-(`CONV_GREET_ABSENCE_MS`, default **1 h**) with no prior presence, the dock
+(`CONV_GREET_ABSENCE_MS`, default **1 h**) with no prior presence, the bot
 proactively greets (a self-thought turn; it names the person if its perception
 grounding recognises them). Not on every walk-up — only after a real gap.
 
@@ -132,7 +132,7 @@ window is "8 s of silence, OR until you stop talking."
 
 ## Edge cases the model handles
 
-- **Overheard speech** (you talk near the dock without tapping) → transcribed (for
+- **Overheard speech** (you talk near the bot without tapping) → transcribed (for
   the record) but **not answered**. Only an open window makes a turn.
 - **Short words** ("hi", "yes") → register (MIN_UTTERANCE_MS = 180 ms).
 - **Reconnect / app or station restart** → the conversation resets to **idle**
@@ -150,13 +150,13 @@ window is "8 s of silence, OR until you stop talking."
 
 ## Interrupting a reply
 
-- **Tap-to-interrupt (built)** — a tap while the dock is thinking/speaking aborts
+- **Tap-to-interrupt (built)** — a tap while the bot is thinking/speaking aborts
   the in-flight reply (stops TTS) and opens a fresh listening window, so you can
   immediately say the new thing. A deliberate tap, so it never false-triggers.
 
 ## Not yet built (see the spec)
 
-- **Voice barge-in** — talking *over* the dock's reply to interrupt it *by voice*
-  (no tap). Parked: needs the real-phone AEC margin so the dock doesn't self-barge.
+- **Voice barge-in** — talking *over* the bot's reply to interrupt it *by voice*
+  (no tap). Parked: needs the real-phone AEC margin so the bot doesn't self-barge.
 - The **attention gate** acting on *overheard* speech (interjecting unprompted).
 

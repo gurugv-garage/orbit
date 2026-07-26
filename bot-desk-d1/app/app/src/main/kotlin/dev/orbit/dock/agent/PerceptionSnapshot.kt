@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.update
  * seem?" from reality instead of guessing.
  *
  * Updated by the perception layer ([dev.orbit.dock.ui.face.PerceptionWiring])
- * as `FaceSeen`/`FaceLost` events arrive; read by [DockTools] when
+ * as `FaceSeen`/`FaceLost` events arrive; read by [BotTools] when
  * it assembles the per-turn state context. Thread-safe via a single immutable
  * [Facts] swapped atomically (StateFlow so the UI can observe it too).
  *

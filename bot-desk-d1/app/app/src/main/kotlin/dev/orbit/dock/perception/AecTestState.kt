@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Process-wide latest result of the AEC self-test, so the debug UI can render it
  * without threading the [AecSelfTest] instance (which needs the Speaker, owned
- * by DockScreen) through composable params. [AecSelfTest] publishes here; the
+ * by BotScreen) through composable params. [AecSelfTest] publishes here; the
  * debug DEBUG tab observes it.
  */
 object AecTestState {

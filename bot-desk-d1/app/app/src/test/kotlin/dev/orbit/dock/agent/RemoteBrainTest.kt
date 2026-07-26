@@ -55,7 +55,7 @@ class RemoteBrainTest {
         val link = FakeLink()
         val speaker = FakeSpeaker()
         var subtitle = ""
-        val tools = DockTools(
+        val tools = BotTools(
             FaceController(dispatcher = Dispatchers.Unconfined),
             speaker,
             onSubtitle = { subtitle = it },

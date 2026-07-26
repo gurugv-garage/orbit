@@ -15,7 +15,7 @@ BASE="${STATION_BASE:-http://127.0.0.1:8099}"
 LOG="${TWODOCK_LOG:-/tmp/two-dock.log}"
 
 # baseline counts so we detect NEW heard-speech + NEW reply
-read -r HEARD0 REPLY0 < <(curl -s -m3 "$BASE/api/perception/snapshots?limit=80&dock=$DOCK" \
+read -r HEARD0 REPLY0 < <(curl -s -m3 "$BASE/api/perception/snapshots?limit=80&bot=$DOCK" \
   -o /tmp/_snap.json 2>/dev/null; curl -s -m3 "$BASE/api/brain/$DOCK/history" -o /tmp/_hist.json 2>/dev/null; \
   python3 - "$DOCK" <<'PY'
 import json,sys
@@ -33,7 +33,7 @@ PY
 END=$(( $(date +%s) + TIMEOUT ))
 while [ "$(date +%s)" -lt "$END" ]; do
   sleep 2
-  curl -s -m3 "$BASE/api/perception/snapshots?limit=80&dock=$DOCK" -o /tmp/_snap.json 2>/dev/null || true
+  curl -s -m3 "$BASE/api/perception/snapshots?limit=80&bot=$DOCK" -o /tmp/_snap.json 2>/dev/null || true
   curl -s -m3 "$BASE/api/brain/$DOCK/history" -o /tmp/_hist.json 2>/dev/null || true
   OUT=$(python3 - "$HEARD0" "$REPLY0" <<'PY'
 import json,sys

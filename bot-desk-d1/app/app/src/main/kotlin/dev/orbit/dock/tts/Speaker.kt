@@ -1,7 +1,7 @@
 package dev.orbit.dock.tts
 
 /**
- * The minimal speech surface the agent/tools depend on. [DockTts] is the
+ * The minimal speech surface the agent/tools depend on. [BotTts] is the
  * Android implementation; tests use a fake that records spoken text without
  * touching the platform TextToSpeech engine.
  */
@@ -12,7 +12,7 @@ interface Speaker {
     /**
      * Queue a sentence with a hook that fires when ITS audio actually starts
      * playing (Fix 5: a sentence's mood must land with its words, not at parse
-     * — audio lags the LLM stream by seconds). [DockTts] honours the playback
+     * — audio lags the LLM stream by seconds). [BotTts] honours the playback
      * clock, pause/resume shifts and stop; the default ignores the hook so
      * fakes and simple speakers are unaffected.
      */

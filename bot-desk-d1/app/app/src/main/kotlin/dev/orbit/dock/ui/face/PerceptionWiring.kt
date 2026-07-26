@@ -35,7 +35,7 @@ class PerceptionWiring(
     private val perception: dev.orbit.dock.agent.PerceptionSnapshot? = null,
     // ── conversation: the STATION owns the state machine; the phone REPORTS raw
     // events up and RENDERS the mode it sends back. These are the report-up hooks
-    // (wired to RemoteBrain.sendVad/sendFaceArrival/sendFaceLeft in DockScreen).
+    // (wired to RemoteBrain.sendVad/sendFaceArrival/sendFaceLeft in BotScreen).
     private val sendVad: (active: Boolean) -> Unit = {},
     private val sendFaceArrival: () -> Unit = {},
     private val sendFaceLeft: () -> Unit = {},
@@ -169,16 +169,16 @@ class PerceptionWiring(
                         // conversation mode we render. Nothing to decide here.
                     }
                     is PerceptionEvent.TtsHold -> {
-                        // Pause/continue is handled in DockScreen (tts.pause/
+                        // Pause/continue is handled in BotScreen (tts.pause/
                         // resume). Nothing to render here.
                     }
                     is PerceptionEvent.BargeIn -> {
-                        // Voice barge-in is handled in DockScreen (stops TTS +
+                        // Voice barge-in is handled in BotScreen (stops TTS +
                         // the turn, then re-arms). Nothing to do here; branch
                         // keeps the when exhaustive.
                     }
                     is PerceptionEvent.RunAecTest -> {
-                        // Debug AEC self-test is handled in DockScreen (it owns
+                        // Debug AEC self-test is handled in BotScreen (it owns
                         // the Speaker). Nothing to do here; keeps when exhaustive.
                     }
                     is PerceptionEvent.WakeWord -> {
@@ -258,10 +258,10 @@ class PerceptionWiring(
                     is PerceptionEvent.HandGesture -> {
                         // On-device hand gesture (MediaPipe; PalmDetector). Consumed
                         // ELSEWHERE: the CameraPreview overlay reads it for live
-                        // status, and DockScreen routes a palm (event.palm) to
+                        // status, and BotScreen routes a palm (event.palm) to
                         // address/barge-in/stop (mirror of a tap). Nothing to do
                         // here — kept as a branch so the `when` stays exhaustive and
-                        // a single owner (DockScreen) acts on the palm (no double-fire).
+                        // a single owner (BotScreen) acts on the palm (no double-fire).
                     }
                     is PerceptionEvent.Status -> {
                         // Pipeline status text only. The station owns the face mode

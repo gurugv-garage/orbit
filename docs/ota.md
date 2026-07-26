@@ -1,9 +1,12 @@
 # orbit — Self-Update (OTA) design
 
-> How the two field devices — the **bot-desk-d1 app** (Android) and the
-> **bot-desk-d1 body** (ESP32) — update their own code without a cable. Both
-> ride machinery brain already has: one persistent WebSocket per peer,
+> How the field devices — the **bot-desk-d1 app** (Android), the
+> **bot-desk-d1 body** (ESP32), and the **bot-rover-r1** sense node
+> (ESP32-S3) — update their own code without a cable. App + body ride
+> machinery brain already has: one persistent WebSocket per peer,
 > topic subscribe + directed push, and a versioned `hello` handshake.
+> The rover is **poll-based** — no push channel; it GETs
+> `/api/ota/rover/latest` itself (hourly) and pulls when behind.
 >
 > Decisions baked in (see decision log at the bottom):
 > - **App** updates **silently** via device-owner `PackageInstaller` — zero taps,
@@ -42,7 +45,7 @@
   - [5.3 Scheduling](#53-scheduling)
 - [6. Security (don't skip — these pull executable code over the wire)](#6-security-dont-skip--these-pull-executable-code-over-the-wire)
 - [7. Console — trigger + watch from the brain UI](#7-console--trigger--watch-from-the-brain-ui)
-  - [7.1 What the operator sees — one card per target (body, app)](#71-what-the-operator-sees--one-card-per-target-body-app)
+  - [7.1 What the operator sees — one card per target (body, app, rover)](#71-what-the-operator-sees--one-card-per-target-body-app-rover)
   - [7.2 What the operator can trigger (buttons → REST)](#72-what-the-operator-can-trigger-buttons--rest)
   - [7.3 How the console stays live (no polling)](#73-how-the-console-stays-live-no-polling)
   - [7.4 Build session — attach & debug from the card](#74-build-session--attach--debug-from-the-card)
@@ -57,7 +60,7 @@
 brain is already the single bridge both devices hold a socket to
 (`/ws`, see `server/src/core/protocol.ts`). It already:
 
-- knows each peer's `dock`, `role`, and version-bearing `hello`,
+- knows each peer's `bot` (legacy `dock` accepted), `role`, and version-bearing `hello`,
 - fans out `event` frames to topic subscribers (and supports **directed** push,
   `to: peerId`, used today by the config module),
 - pushes-on-change (config module pattern).
@@ -150,11 +153,16 @@ Message kinds on `ota`:
 | browser → station | (REST) | `POST /api/ota/:target/build` `{notes?}` · `/announce` | console trigger (§7); `notes` = release details recorded in meta |
 | station → browser | `state` | `{ target, artifact, peers[] }` | console snapshot: artifact meta + per-device `build`/status |
 
-`target` is `"body"`, `"body-c3"`, or `"app"`. The two body targets are the SAME
-firmware source built for two non-interchangeable chips — `body` = ESP32-S3
+`target` is `"body"`, `"body-c3"`, `"app"`, or `"rover"`. The two body targets are
+the SAME firmware source built for two non-interchangeable chips — `body` = ESP32-S3
 (Xtensa, advertises hello kind `dock-body-fw`), `body-c3` = ESP32-C3 (RISC-V,
 kind `dock-body-fw-c3`). Each board matches only its own kind (ota module
-`TARGET_KIND`), so an S3 image is never offered to a C3 or vice versa. `url` is
+`TARGET_KIND`), so an S3 image is never offered to a C3 or vice versa. The
+`rover` target (kind `rover-esp32-sense`) is **poll-based**: its station link is
+binary media only, so it never receives `ota/available` — the rover itself GETs
+`/api/ota/rover/latest` on an hourly timer and pulls when the artifact's `build`
+beats its `RV_FW_BUILD`. The push machinery in this section applies to
+body/app only. `url` is
 absolute so a device needs no base-URL config. `available` is sent **directed**
 (`to: peerId`) so each device only hears about its own artifact — same `to:`
 mechanism the config module already uses.
@@ -200,7 +208,8 @@ A small on-disk store (a dir, e.g. `brain/var/ota/`, gitignored):
 var/ota/
   body/     firmware.bin  meta.json   # see §3.3 — { target, build, version, sha256, size, builtAt }  (ESP32-S3)
   body-c3/  firmware.bin  meta.json   # same firmware built for ESP32-C3 (RISC-V) — separate artifact
-  app/   app.apk        meta.json
+  app/      app.apk       meta.json
+  rover/    firmware.bin  meta.json   # bot-rover-r1 sense node (poll-based target)
 ```
 
 `meta.json` is the source of truth for "what's the latest"; the binary sits
@@ -212,9 +221,10 @@ the artifact itself so it can never disagree with the binary.
 ### 2.2 REST surface (identical regardless of how bytes got there)
 
 ```
-GET  /api/ota                       both targets' current meta (console view)
-GET  /api/ota/:target/latest        meta.json for body|app
-GET  /api/ota/:target/firmware.bin  raw body artifact            (target=body)
+GET  /api/ota                       all targets' current meta (console view)
+GET  /api/ota/:target/latest        meta.json for body|body-c3|app|rover
+                                    (the rover's hourly poll hits this)
+GET  /api/ota/:target/firmware.bin  raw firmware artifact  (target=body|body-c3|rover)
 GET  /api/ota/:target/app.apk       raw app artifact             (target=app)
 POST /api/ota/:target/build         run the build hook → produce a new artifact
 POST /api/ota/:target/announce      re-emit ota/available to that target's peers
@@ -327,6 +337,9 @@ the station the single place that describes a release.
   `build-body.sh` reads it into `meta.json`. (`BL_FW_VERSION` also lives there,
   but only because the pre-OTA BodyLink *profile* advertises an `fw_version`
   string — it is NOT on the OTA wire and NOT pinned into the image header.)
+- **Rover**: `RV_FW_BUILD` in `bot-rover-r1/poc/include/version.h`. Same
+  monotonic-integer gate, but compared **rover-side**: the hourly poll fetches
+  `meta.json` and the rover applies only a strictly greater `build`.
 
 The device reports `build` in **`hello` AND every heartbeat** (§ heartbeat,
 docs) — so the station's view self-heals after an OTA reboot without waiting for
@@ -480,7 +493,7 @@ APK and installs it itself.
 
 ### 5.1 Silent install via device-owner
 
-The dock phone is provisioned **once** as device-owner (the appliance model the
+The Bot's phone is provisioned **once** as device-owner (the appliance model the
 plan already assumes):
 
 ```bash
@@ -523,7 +536,7 @@ An always-on appliance should not restart mid-interaction. Config knob
   the image. Non-negotiable — it's the integrity floor.
 - **App: signature continuity.** Android already enforces that an update APK is
   signed with the *same key* as the installed app, or the install is rejected.
-  So a rogue station cannot push a different-signer APK over your dock app. Keep
+  So a rogue station cannot push a different-signer APK over your Bot's app. Keep
   the signing key off the station (it lives in the build hook's `local.properties`).
 - **Firmware: enable secure download / image signing when the station leaves the
   LAN.** For LAN-only, sha256 + the rollback gate is the pragmatic floor; if the
@@ -541,7 +554,7 @@ in [App.tsx](../brain/web/src/App.tsx) next to Config/BodyLink. It uses
 the **exact pattern every other module uses**: `api.get`/`api.post` for REST,
 `useStationEvents('ota', …)` for the live stream. No new frontend machinery.
 
-### 7.1 What the operator sees — one card per target (body, app)
+### 7.1 What the operator sees — one card per target (body, app, rover)
 
 ```
 ┌─ OTA · body (ESP32) ──────────────────────────────────┐
@@ -574,6 +587,9 @@ Each card shows, live:
 | **Re-announce** | `POST /api/ota/:target/announce` | re-emit `available` to that target's peers without rebuilding (e.g. a device that missed it / just reconnected) |
 | **Update this device** (per-peer) | `POST /api/ota/:target/announce?to=<peerId>` | force-offer the current artifact to one specific peer |
 
+(For the `rover` target there is no push channel — Re-announce/per-peer offer
+don't apply; the rover picks up a new artifact on its next hourly poll.)
+
 No "upload artifact" button needed in the **build-box** model (§2.3): the
 station *is* the build box, so the artifact is produced in-place by the hook.
 (The manual-drop fallback path is CLI/file-drop + Re-announce — kept for a
@@ -588,8 +604,9 @@ toolchain-less host, not surfaced as a primary button.)
     on a peer's `hello`, on connect/disconnect),
   - `progress` → advance that target's phase bar,
   - `result` → settle to `done` / `failed` / `rolledback`.
-- Peer online/version also rides the existing **`station`/`docks`** presence the
-  console already shows — OTA just adds the build-comparison badge on top.
+- Peer online/version also rides the existing **`station`** presence / bot
+  directory the console already shows — OTA just adds the build-comparison
+  badge on top.
 
 So a full operator loop is: open OTA tab → see "body: device build 6, artifact
 build 7, ⚠ behind" → hit **Build & Announce** (or **Re-announce** if already

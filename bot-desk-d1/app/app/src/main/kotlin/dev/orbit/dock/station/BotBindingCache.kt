@@ -19,7 +19,7 @@ import android.content.Context
  * hardcoded dock). The station's binding (keyed by the uninstall-stable
  * [DeviceId]) is the source of truth; an unconfigured build dials in UNCLAIMED.
  */
-object DockBindingCache {
+object BotBindingCache {
     private const val PREFS = "orbit_identity"
     private const val KEY = "boundDock"
 

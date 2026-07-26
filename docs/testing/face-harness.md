@@ -1,7 +1,7 @@
-# Face harness — see what the dock is actually showing
+# Face harness — see what the bot is actually showing
 
-> **Why this exists.** This dock has **no adb** (deploys are OTA), and the phone
-> reported no UI state up. The dock's face was therefore **unobservable from
+> **Why this exists.** This bot has **no adb** (deploys are OTA), and the phone
+> reported no UI state up. The bot's face was therefore **unobservable from
 > off-device** — and two bugs shipped straight past a green test suite because of
 > it:
 >
@@ -73,12 +73,12 @@ them (see [face-behavior-spec.md](../poc-plans/face-behavior-spec.md) §Fix 4):
 
 | field | whose face | set by |
 |---|---|---|
-| `expression` | **the ROBOT's** — pixels on the dock's screen | LLM, mirroring, timers, dev panel |
+| `expression` | **the ROBOT's** — pixels on the bot's screen | LLM, mirroring, timers, dev panel |
 | `userEmotion` | **the HUMAN's** — what the camera reads on *you* | on-device FER |
 
 The probe deliberately names them apart. `UserEmotion.Kind.Angry` and
 `FaceExpression.Angry` are *identical member names in different enums*, mapped by
-an identity function — which is why the dock can wear your anger and then
+an identity function — which is why the bot can wear your anger and then
 sincerely deny being angry. Never report these under one word.
 
 ## Why a filmstrip and not one screenshot
@@ -117,10 +117,10 @@ stay tellable apart.
 
 `RemoteBrain.onToolCall` drops any tool-call whose `turnId` isn't the **active
 turn** — correct for real tools (a late `set_face` from a cancelled turn must not
-fire). But a probe is **turn-less**: it observes the dock while idle, between
+fire). But a probe is **turn-less**: it observes the bot while idle, between
 turns, or mid-turn, and invents its own `turnId`.
 
-The first live probe returned `"(no response from dock)"` for exactly this
+The first live probe returned `"(no response from bot)"` for exactly this
 reason — silently dropped by a guard doing its job. The three hooks are now
 exempt by name. **If you add a fourth hook, add it to that set** or it will look
 like the phone is broken.
@@ -133,7 +133,7 @@ brain/scripts/ota-app-deploy.sh 47 dock-redmi
 ```
 
 It handles all three silent-failure modes below (stage race, zero peers, stale
-versionCode) and only exits 0 once the dock is **actually running** the build.
+versionCode) and only exits 0 once the bot is **actually running** the build.
 Doing it by hand cost me three wasted deploys in one day — every one looked
 exactly like "the code is broken".
 
@@ -162,11 +162,11 @@ Announcing before the artifact is staged silently offers the OLD build (seen:
 announcing.**
 
 **And check `announced` in the reply.** `{"announced":0}` means it reached **zero
-peers** — the dock was offline, or (the common case) it was mid-install of the
+peers** — the bot was offline, or (the common case) it was mid-install of the
 PREVIOUS build and had dropped its socket. The station reports this as success:
 no error, nothing installs, and the next probe reads the old build and looks like
 a code bug. Announcing back-to-back builds is the way to hit it. Wait for the
-dock to be online at build N *before* announcing N+1:
+bot to be online at build N *before* announcing N+1:
 
 ```bash
 [ "$(curl -s $S/api/ota/app/announce -X POST | jq -r .announced)" != "0" ] || echo "NOBODY HEARD IT"
@@ -195,10 +195,10 @@ while the phone's probe said `facePresent=false`. Both were right:
 
 | signal | means |
 |---|---|
-| `/api/perception/:dock` → `present` | the phone is **streaming video** |
+| `/api/perception/:botId` → `present` | the phone is **streaming video** |
 | probe → `facePresent` | **ML Kit sees a face in the frame** |
 
-A dock streaming a view of the ceiling is `present: true` with nobody in it. The
+A bot streaming a view of the ceiling is `present: true` with nobody in it. The
 actual cause that time: **the camera was aimed at the ceiling** — no face, so no
 FER read, so nothing for the gate to react to. `userEmotion` sat frozen at a
 stale value and the `sleepy` face was *correct* (nobody in view for 90s).
@@ -226,7 +226,7 @@ camera-aim or lighting problem, not a face-logic one.
   sent.)
 - **The probe is read-only** and safe in release. `face_force`/`face_shot` mutate/
   capture — deliberately kept in `main` (not `src/debug`), because the OTA build
-  is a **release** build and a debug-only hook could never run on the real dock,
+  is a **release** build and a debug-only hook could never run on the real bot,
   which is the only place the face renders.
 
 ## Removing this later
@@ -237,5 +237,5 @@ its `MainActivity` binding, and the `/debug/face*` routes in `modules/brain/inde
 `RpcResult.imageBase64` is additive and harmless.
 
 **Recommendation: keep it.** The cost is a few dozen lines and one `@Volatile`
-activity reference; the benefit is that the dock's face stops being a thing we
+activity reference; the benefit is that the bot's face stops being a thing we
 can only reason about. Both bugs above would have been caught in one command.

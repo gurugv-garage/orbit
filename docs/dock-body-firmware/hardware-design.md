@@ -140,12 +140,12 @@ AP (weaker RSSI → radio drives harder → bigger sag) or raise TX past 14 dBm.
 
 **Production rules (C3 only):**
 - Keep the 3V3 bulk cap as **margin** at 14 dBm; treat it as **required** if TX
-  goes above 14 dBm or the dock lives further from the AP (weaker signal).
+  goes above 14 dBm or the bot lives further from the AP (weaker signal).
 - Soldered/permanent build: **2–3× 100 µF soldered close to the C3's 3V3 pins** +
   a **0.1 µF ceramic** in parallel (handles the fast edge the electrolytics are
   too slow for). Breadboard contacts blunt the cap; solder + a bit more
   capacitance is the durable margin.
-- The trace antenna has a **ceiling** — for a dock that must live far from the AP,
+- The trace antenna has a **ceiling** — for a bot that must live far from the AP,
   prefer the **S3** (u.FL antenna: bring-up measured 60–70 % loss → **0 %** just
   by plugging the antenna in) or move the AP / add a repeater.
 

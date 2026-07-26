@@ -1,8 +1,8 @@
-# Interaction models — the shapes a conversation with the dock can take
+# Interaction models — the shapes a conversation with a bot can take
 
-> A working doc to map out **how the user and the dock interact over time** — the
+> A working doc to map out **how the user and the bot interact over time** — the
 > different temporal/control shapes, not just request→reply. Started from USE CASES
-> (what we want the dock to do) and works back to the model + the plumbing each
+> (what we want the bot to do) and works back to the model + the plumbing each
 > needs. Marks what's **built** vs **wanted** honestly so we don't pretend.
 >
 > Companion docs: [conversation-ux-flow.md](conversation-ux-flow.md) (the listening
@@ -39,7 +39,7 @@
 
 ## Why this doc
 
-Right now the dock mostly does **request → response**: you address it, it thinks,
+Right now the bot mostly does **request → response**: you address it, it thinks,
 it replies. We added one async shape — **background tasks** that run out-of-turn and
 push updates back. But there are interaction shapes neither covers well (e.g. "follow
 me while I move"), and there are open questions about **async tools, parallel tools,
@@ -64,8 +64,8 @@ turn?** Does it complete within the turn (sync tool), outlive the turn and repor
 | **M1** | **Request → response** | one turn: you ask, it replies | user | ✅ |
 | **M2** | **In-turn tool call** | within a turn; tool runs, result feeds the same LLM loop | model | ✅ (sync / fire-and-forget) |
 | **M3** | **Background task** | outlives the turn; runs as a separate process; pushes updates back as autonomous turns | model (on user ask) | ✅ ([tasks.md](tasks.md)) |
-| **M4** | **Proactive / unprompted** | the dock starts a turn itself (a task signal, a perception gate) | dock | ✅ partial (task notify; gate is scoped) |
-| **M5** | **Continuous behavior / mode** | runs *while* you can still converse; sensor-driven; ends on a condition or command ("follow me", "watch the door") | user starts, dock sustains | ❌ **the gap** |
+| **M4** | **Proactive / unprompted** | the bot starts a turn itself (a task signal, a perception gate) | bot | ✅ partial (task notify; gate is scoped) |
+| **M5** | **Continuous behavior / mode** | runs *while* you can still converse; sensor-driven; ends on a condition or command ("follow me", "watch the door") | user starts, bot sustains | ❌ **the gap** |
 | **M6** | **Async / parallel tools** | a tool that doesn't block the turn, or several tools at once | model | ❌ (see §Open questions) |
 
 M1–M4 are variations on "a turn happens." **M5 is the genuinely different shape** —
@@ -160,7 +160,7 @@ know"), and later a `notify`/`finish` lands an autonomous turn that speaks the u
 Intermittent updates already exist via `notifyAgent()`. ✅ works.
 
 ### UC3 — "Follow me" (the motivating new case)
-You start walking; the dock should **keep you in frame / move with you** *until you
+You start walking; the bot should **keep you in frame / move with you** *until you
 stop or say "stop"* — while you can **still talk to it** ("turn left here"). This is
 **M5**: a continuous, perception-driven behavior, concurrent with conversation.
 - NOT request→response: there's no single reply; it's an ongoing control loop.
@@ -184,7 +184,7 @@ actuation it barely matters (each acks instantly); it matters when a tool actual
 *waits* for a result (a slow API), where serial latency stacks up.
 
 ### UC6 — "Read me the news while I cook" (a long monologue you can interject into)
-The dock talks for minutes; you can cut in ("skip that", "go back"). It's M1 output
+The bot talks for minutes; you can cut in ("skip that", "go back"). It's M1 output
 but **long-running + interruptible mid-stream** — closer to a behavior (a playback
 loop) than a single reply. Tap-to-interrupt (built) is the seed of this.
 

@@ -15,9 +15,10 @@
 - [2. Start everything (in order)](#2-start-everything-in-order)
   - [2a. The two MLX sidecars (Apple Silicon)](#2a-the-two-mlx-sidecars-apple-silicon)
   - [2b. The station](#2b-the-station)
-  - [2c. A dock (real phone, optional)](#2c-a-dock-real-phone-optional)
+  - [2c. The phone (a real bot, optional)](#2c-the-phone-a-real-bot-optional)
   - [Env knobs (all optional, sane defaults)](#env-knobs-all-optional-sane-defaults)
   - [2d. STT engine + the diarized background upgrade (the lab reality)](#2d-stt-engine--the-diarized-background-upgrade-the-lab-reality)
+  - [2e. The rover (bot-rover-r1, optional)](#2e-the-rover-bot-rover-r1-optional)
 - [3. Test the pipeline — automated](#3-test-the-pipeline--automated)
 - [4. Test the pipeline — console (Playwright headful)](#4-test-the-pipeline--console-playwright-headful)
 - [5. Test end-to-end — on a real phone](#5-test-end-to-end--on-a-real-phone)
@@ -29,7 +30,8 @@
 
 ## 1. The processes — what runs, and why
 
-The full pipeline is **three kinds of process** (plus the dock app on a phone):
+The full pipeline is **three kinds of process** (plus the phone app on a phone,
+and optionally the rover):
 
 | # | Process | Port | What it is | Needed for |
 |---|---|---|---|---|
@@ -37,7 +39,8 @@ The full pipeline is **three kinds of process** (plus the dock app on a phone):
 | 2 | **STT sidecar** (Python/MLX) | `:8078` | Parakeet-TDT (default) / Whisper — `/transcribe` | 🎙 speech snapshots |
 | 2b | **addressed sidecar** (Python/MLX) — OPTIONAL, observe-only | `:8081` | Qwen3-0.6B + linear head — `/addressed` | `payload.addressedP` on speech records (shadow tap, not a gate — docs/findings/should-respond-gate) |
 | 3 | **brain** (Node/TS) | `:8099` | WS hub + SFU + all modules (brain, perception, memory, gate) + browser UI | everything |
-| 4 | **dock app** (Android) | — | the phone: camera/mic → WebRTC, face UI, TTS | a real dock (else use the `web-test` console peer) |
+| 4 | **phone app** (Android, bot-desk-d1) | — | the phone: camera/mic → WebRTC, face UI, TTS | a real bot (else use the `web-test` console peer) |
+| 5 | **rover** (bot-rover-r1) — OPTIONAL | — | XIAO ESP32-S3 Sense: decoded JPEG + PCM over the binary `/sense` WS | an extra camera/mic source (see §2e) |
 
 In-process inside the station (no separate process): **face-api** (TF.js identity/emotion
 — this is the CPU that blips when frames flow), the **SFU**, the **memory store** (sqlite
@@ -54,10 +57,15 @@ summarizer + memory embeddings — needs `GEMINI_API_KEY` in `.env`).
                                    ┌───────────────────┼───────────────────┐
                               grounding            gate-watcher          memory (sqlite)
                               (per turn)        (auto self-thoughts)   (recall/lineage)
-                                   └──────────▶ brain (per-dock pi session) ◀── tools
+                                   └──────────▶ brain (per-bot pi session) ◀── tools
                                                        │
                                               speak / turn-status ──▶ phone TTS
 ```
+
+The rover enters the same pipeline below the SFU: `/sense` feeds its decoded
+JPEG/PCM straight into the `PerceptionProcessingHub` (`pushJpeg`/`pushPcm`), so
+the same processors run on it once it's claimed into a bot (§2e). Records carry
+the source component's tag either way.
 
 ---
 
@@ -121,7 +129,7 @@ the perception snapshot pipeline runs without it but summaries/semantic-recall d
 (grounding falls back to the raw stream, memory recall to recency). **Verify:**
 
 ```bash
-curl -s localhost:8099/api/brain/docks      # [] until a dock connects
+curl -s localhost:8099/api/brain/bots       # [] until a bot connects
 open http://localhost:8099/                 # the console
 ```
 
@@ -130,9 +138,9 @@ open http://localhost:8099/                 # the console
 > ("parent-exit — shutting down"). For a long-lived background run use a held-open stdin:
 > `tail -f /dev/null | npm start`.
 
-### 2c. A dock (real phone, optional)
+### 2c. The phone (a real bot, optional)
 
-The console's **`web-test`** peer is a fake dock — enough to test routing/tools/memory,
+The console's **`web-test`** peer is a fake bot — enough to test routing/tools/memory,
 but it has **no camera/mic**, so vision/identity/gate can't fire from it. For the real
 pipeline, connect a phone:
 
@@ -147,7 +155,7 @@ adb shell monkey -p dev.orbit.dock -c android.intent.category.LAUNCHER 1
 The app connects over the LAN (or the reverse tunnel) to `:8099/ws`. **Verify it's online:**
 
 ```bash
-curl -s localhost:8099/api/docks | python3 -m json.tool   # component "phone" online:true
+curl -s localhost:8099/api/bots | python3 -m json.tool   # component "phone" online:true
 ```
 
 ### Env knobs (all optional, sane defaults)
@@ -197,13 +205,35 @@ curl -s "localhost:8099/api/perception/snapshots?limit=200" \
   | python3 -c "import sys,json;rs=json.load(sys.stdin);bg=[r for r in (rs if isinstance(rs,list) else rs.get('snapshots',[])) if r.get('payload',{}).get('bgModel')];print(f'{len(bg)} background-upgraded speech snapshots');[print(' ',r['payload'].get('speaker'),repr(r['payload'].get('text',''))[:70]) for r in bg[-5:]]"
 ```
 
-It only produces output while someone is actually speaking into a connected dock (it's
+It only produces output while someone is actually speaking into a connected bot (it's
 utterance-triggered, not continuous/scheduled). Spend lands in the **Cost tab** tagged
 `bg-stt`. **Why it exists** (it's overkill for clean 1-on-1, where the local engine is
 fine): diarization + accuracy on hard, multi-speaker *ambient* audio for recall —
 latency doesn't matter there, speaker labels do. Full rationale, the cost table, and the
 hard-audio benchmark (Gemini flash-lite won, ~$3/mo speech-only):
 [docs/findings/recall-reliability.md](../findings/recall-reliability.md).
+
+### 2e. The rover (bot-rover-r1, optional)
+
+The rover is a second sensory source — a XIAO ESP32-S3 Sense streaming decoded
+JPEG frames + PCM audio over the binary **`/sense`** WS endpoint (no WebRTC/SFU;
+see [bot-rover-r1/README.md](../../bot-rover-r1/README.md) for flashing/bring-up).
+Same sidecars (§2a — :8078 STT, :8080 vision, optional :8081 addressed); nothing
+extra to start on the station.
+
+- On connect it registers on the roster as an **unclaimed BotComponent**
+  (kind `rover-esp32-sense`, caps camera+mic). **Claim it into a bot** from the
+  Bots console (`/#bots`) or via REST:
+  `POST /api/bots/bind {"deviceId":"<rover id>","bot":"<bot name>"}`
+  (`GET /api/bots/unclaimed` lists it; `DELETE /api/bots/bind/<deviceId>` re-parks it).
+- The **`/#sense`** tab shows its live camera frame + mic clip playback
+  (`GET /api/sense/`, `/api/sense/frame/<id>`, `/api/sense/audio/<id>`).
+- Processing is gated on the binding: **unclaimed = parked** (raw view only, no
+  processors). Once claimed, its frames/PCM run through the
+  `PerceptionProcessingHub` (`pushJpeg`/`pushPcm`) like any SFU stream — 🎙 speech
+  and 👁 vision snapshots land in the Perception Studio tagged with the rover as
+  the source component. Note the rover is a **listener-only** bot component (no
+  speaker): its speech feeds records/grounding, not wake-triggered turns.
 
 ---
 
@@ -237,8 +267,8 @@ npx tsx --test "src/modules/brain/*.test.ts"           # routing, tools, integra
 
 ## 4. Test the pipeline — console (Playwright headful)
 
-The Brain console (`/#brain`) is the manual test surface. Connect (set **dock** =
-`web-test` or your real dock, click **connect**) → the **👁 PERCEPT** strip appears with:
+The Brain console (`/#brain`) is the manual test surface. Connect (set **bot** =
+`web-test` or your real bot, click **connect**) → the **👁 PERCEPT** strip appears with:
 
 - **state pill** + **🎙 listening** toggle — flip listening, fire a thought, watch it DEFER then run.
 - **think box → fire thought** — inject a `trigger.kind:'self'` thought (Phase 2c). *Manual text, not perception-fed.*
@@ -247,7 +277,7 @@ The Brain console (`/#brain`) is the manual test surface. Connect (set **dock** 
 - **▸ memory** — list/search memories, click → lineage ("why do I believe this"), forget (Phase 4c).
 - **▸ proactivity** — toggle the gate on/off + the recent-decisions log (Phase 5c).
 
-The driver scripts used during development (adapt the dock name as needed):
+The driver scripts used during development (adapt the bot name as needed):
 `/tmp/test-2c.mjs` … `test-5c.mjs` — `node <script>` with the station up. They launch a
 real headful Chromium, exercise each surface, and screenshot to `/tmp/*-console.png`.
 **Always close them cleanly** (the scripts do); a leftover headful Chromium burns CPU.
@@ -259,10 +289,10 @@ real headful Chromium, exercise each surface, and screenshot to `/tmp/*-console.
 With a phone online (§2c), drive turns via the debug broadcast receiver and observe via REST:
 
 ```bash
-DOCK=anne-bot   # your dock name
+BOT=anne-bot   # your bot name
 
 # (1) SELF-THOUGHT → the phone speaks it
-curl -s -X POST localhost:8099/api/brain/$DOCK/think -H 'content-type: application/json' \
+curl -s -X POST localhost:8099/api/brain/$BOT/think -H 'content-type: application/json' \
   -d '{"text":"[you notice it has been quiet] say something light"}'
 
 # (2) force_get_current — a now-turn drives the live camera → vision → gemini summary
@@ -282,13 +312,13 @@ curl -s -X POST localhost:8099/api/perception/gate -H 'content-type: application
 
 ```bash
 # the turn transcript (did the thought run? did a tool fire? what was spoken?)
-curl -s localhost:8099/api/brain/$DOCK/history | python3 -c "import sys,json;[print(m.get('role'),':',(m.get('content') if isinstance(m.get('content'),str) else ' '.join(c.get('text','') for c in m.get('content',[]) if isinstance(c,dict)))[:200]) for m in json.load(sys.stdin)[-6:]]"
+curl -s localhost:8099/api/brain/$BOT/history | python3 -c "import sys,json;[print(m.get('role'),':',(m.get('content') if isinstance(m.get('content'),str) else ' '.join(c.get('text','') for c in m.get('content',[]) if isinstance(c,dict)))[:200]) for m in json.load(sys.stdin)[-6:]]"
 
 # the live snapshot streams (is identity/vision flowing?)
-curl -s "localhost:8099/api/perception/snapshots?limit=300" | python3 -c "import sys,json;from collections import Counter;r=json.load(sys.stdin);print(Counter(x['source']['kind'] for x in r if x['dockId']=='$DOCK'))"
+curl -s "localhost:8099/api/perception/snapshots?limit=300" | python3 -c "import sys,json;from collections import Counter;r=json.load(sys.stdin);print(Counter(x['source']['kind'] for x in r if x['botId']=='$BOT'))"
 
-# the dock's memories
-curl -s "localhost:8099/api/perception/memory?dock=$DOCK"
+# the bot's memories
+curl -s "localhost:8099/api/perception/memory?bot=$BOT"
 
 # gate state + recent decisions
 curl -s localhost:8099/api/perception/gate
@@ -324,7 +354,7 @@ Server-side Phases 1–5 are complete + tested. Outstanding:
 - **"Think from perception" button.** A console button between the manual think-box and
   the autonomous gate: flush + summarize the live moment, fire THAT summary as a
   self-thought. All pieces exist (`force_get_current` + `/think`); just not wired into one.
-- **Memory follow-up:** retention/rollup tiers (how long raw vs summaries; per-dock
+- **Memory follow-up:** retention/rollup tiers (how long raw vs summaries; per-bot
   budgets); the **gallery → unified-store migration** (the face gallery still runs as its
   own JSON, coupled to the module but not yet a `type:'person'` view over the memory store
   — [perception-to-brain.md](../perception-to-brain.md) 4.5/4.6); grounding's memory-selection
@@ -345,7 +375,7 @@ lsof -tiTCP:8099 -sTCP:LISTEN | xargs kill
 # stop the sidecars too
 pkill -f "sidecar.py"
 
-# the dock session + memories persist in .data/orbit.db (survives restart).
+# the bot session + memories persist in .data/orbit.db (survives restart).
 # wipe ONLY for a clean-slate test (also drops config/obs/sessions):
 #   rm .data/orbit.db .data/orbit.db-wal .data/orbit.db-shm
 ```

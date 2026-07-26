@@ -109,7 +109,7 @@ class StationLink(
     /**
      * Called for each inbound `perception` frame (station stream-processing
      * results) with (kind, payload) — e.g. `identity`, `presence`. Wired in
-     * DockScreen to emit onto the PerceptionBus so the agent re-grounds. Default
+     * BotScreen to emit onto the PerceptionBus so the agent re-grounds. Default
      * no-op so the link is usable without perception.
      */
     private val onPerceptionFrame: (String, JsonObject) -> Unit = { _, _ -> },

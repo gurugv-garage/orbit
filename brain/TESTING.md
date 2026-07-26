@@ -1,7 +1,7 @@
 # brain — test plan
 
-How to exercise the station against each real peer: the dock app on an
-**emulator**, the dock app on a **physical device**, the **ESP32 firmware**, and
+How to exercise the station against each real peer: the bot app on an
+**emulator**, the bot app on a **physical device**, the **ESP32 firmware**, and
 the **browser UI**. Plus a no-hardware smoke path.
 
 All peers connect to the one WebSocket at `/ws` and speak the frame protocol in
@@ -68,7 +68,7 @@ deterministic run.
 
 ---
 
-## 2. No-hardware smoke (fake dock + body)
+## 2. No-hardware smoke (fake bot + body)
 
 With the server up:
 
@@ -76,7 +76,7 @@ With the server up:
 npm run smoke
 ```
 
-This connects two short-lived WS peers: a fake **dock app** emitting agent-core
+This connects two short-lived WS peers: a fake **bot app** emitting agent-core
 turns on `obs`, and a fake **ESP32 body** advertising a profile + reporting
 state on `bodylink`.
 
@@ -91,29 +91,29 @@ Verify in the UI:
 
 ---
 
-## 3. Dock app on the Android emulator
+## 3. Bot app on the Android emulator
 
 The app holds a WS connection and publishes agent-core `AgentEvent`s on the
 `obs` topic (and listens on `config`).
 
 1. Configure the app's station URL to **`ws://10.0.2.2:8099/ws`**.
 2. Launch the AVD + app (`bot-desk-d1/app`: `./gradlew :app:installDebug`).
-3. In **Overview**, confirm an `app` peer appears with the dock's id.
-4. Speak/type to the dock to drive a turn. In **Observability**, the turn should
+3. In **Overview**, confirm an `app` peer appears with the bot's id.
+4. Speak/type to the bot to drive a turn. In **Observability**, the turn should
    stream in: `TurnStart → StepStart → (tool calls) → StepEnd → … → TurnEnd`,
    with the step's model + the `set_face`/`move_body`/etc. tool calls.
-5. In **Config**, change a `dock` scope value (e.g. `gazeTracking`) → Save+push.
+5. In **Config**, change an app-facing value (e.g. `gazeTracking`) → Save+push.
    Confirm the app receives the `config/changed` push (app-side log / behavior).
 
 **Pass:** real agent turns reconstruct correctly; config push reaches the app.
 
 ---
 
-## 4. Dock app on a physical device
+## 4. Bot app on a physical device
 
 Same as §3, but:
 1. Phone on the **same Wi-Fi** as the laptop (and not on a guest VLAN that
-   blocks LAN peer traffic — see PLAN.md §4 risk 6 re: dock VLAN).
+   blocks LAN peer traffic — see PLAN.md §4 risk 6 re: bot VLAN).
 2. Station URL → **`ws://192.168.1.10:8099/ws`** (the LAN address from the banner).
 3. If using HTTPS (`npm run certs`), use `wss://…` and trust the self-signed
    cert on the device, or stay on `ws://` for bring-up.
@@ -150,10 +150,10 @@ clean reconnect.
 
 ## 6. All together
 
-Run §3/§4 (a dock) + §5 (a body) + the browser simultaneously:
+Run §3/§4 (a bot phone) + §5 (a body) + the browser simultaneously:
 - Overview roster shows all peers with correct roles.
-- Drive a turn that calls `move_body` on the dock → Observability shows the tool
-  call; the **physical** body moves (the dock commands its own body — the
+- Drive a turn that calls `move_body` on the bot → Observability shows the tool
+  call; the **physical** body moves (the bot commands its own body — the
   station console is an independent path to the same body).
 - Push a `body` config change → firmware applies it.
 - Kill any one peer → the others are unaffected; UI degrades that section only.

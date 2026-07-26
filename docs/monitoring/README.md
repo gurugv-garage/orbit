@@ -1,6 +1,6 @@
 # Monitoring — the ~daily health read
 
-A routine an LLM (or a human) runs against the STORED data to answer: is the dock
+A routine an LLM (or a human) runs against the STORED data to answer: is the bot
 still behaving, is anything regressing, and is anything costing what it shouldn't.
 
 **This runs no live tests and drives no hardware.** It reads observability turns,
@@ -8,7 +8,7 @@ still behaving, is anything regressing, and is anything costing what it shouldn'
 and re-running it for a past window reproduces that window (modulo retention:
 conv_events 14d, request ring ~1wk, clips/frames 200MB each).
 
-To DRIVE the dock (real audio, injected utterances, replays) see
+To DRIVE the bot (real audio, injected utterances, replays) see
 [debugability.md](../debugability.md). To understand any signal below, see
 [observability.md](../observability.md).
 
@@ -44,7 +44,7 @@ node docs/monitoring/probe.mjs suppressed-barges   # did suppressed onsets have 
 node docs/monitoring/probe.mjs dropped-speech      # re-transcribe dropped clips (needs :8078)
 node docs/monitoring/probe.mjs endpoint-lag        # do barges endpoint during the reply?
 node docs/monitoring/probe.mjs tts-delay           # LLM-end → speech-start
-node docs/monitoring/probe.mjs followup-chains     # dock talking to room noise
+node docs/monitoring/probe.mjs followup-chains     # bot talking to room noise
 ```
 
 The run then has three jobs:
@@ -56,9 +56,9 @@ The run then has three jobs:
    anything you investigated and what you concluded.
 
 For anything that trips a threshold, pull the evidence before judging: the
-incident bundle for the window (`GET /api/observability/incident?dock&from&to&format=md`)
+incident bundle for the window (`GET /api/observability/incident?bot&from&to&format=md`)
 and, for hearing issues, the actual audio — every dropped clip is kept at
-`GET /api/perception/utterance-audio/<dock>/<audioStartMs>`.
+`GET /api/perception/utterance-audio/<bot>/<audioStartMs>`.
 
 ### Look beyond the checklist
 
@@ -91,7 +91,7 @@ looking for something nobody listed yet.** The richest sources:
   These are the ones most likely to be a real interruption thrown away.
 - `hearing.empty` — VAD endpointed audio but STT returned nothing. A few is
   normal (coughs, doors); a spike suggests mic/AEC trouble or a sick sidecar.
-- `hearing.unreachable` / `decodeFail` — should be **0**. Non-zero = the dock was
+- `hearing.unreachable` / `decodeFail` — should be **0**. Non-zero = the bot was
   deaf or the audio decoder was failing; both are user-visible outages.
 - `hearing.sttLagMsP50/P90` — "you stopped talking → transcript ready". Drives
   how fast anything downstream can react.
@@ -103,7 +103,7 @@ looking for something nobody listed yet.** The richest sources:
 - `admission.skipStale` — queued speech that expired before it could run. Each
   one is someone who spoke and got nothing back.
 - `admission.via` — the trigger mix. A sudden jump in `followup-window` or
-  `busy-drain` is the followup-chain shape (the dock talking to room noise);
+  `busy-drain` is the followup-chain shape (the bot talking to room noise);
   a jump in `mood:*` means it is initiating a lot on its own.
 
 ### 3. Interruptions — could people stop it?
@@ -165,7 +165,7 @@ evidence attached, recorded in RESULTS.md.
 
 | Check | Healthy | Investigate when | Why it matters |
 |---|---|---|---|
-| `hearing.unreachable` | 0 | ≥1 | the dock was DEAF; users get silence |
+| `hearing.unreachable` | 0 | ≥1 | the bot was DEAF; users get silence |
 | `hearing.decodeFail` | 0 | ≥1 | audio silently vanishing before the VAD |
 | `turnQuality.erroredTurns` | 0 | ≥1 | an LLM/tool failure reached the user |
 | `turnQuality.toolErrors` | 0 | ≥2 | a capability is broken |
@@ -173,12 +173,12 @@ evidence attached, recorded in RESULTS.md.
 | `admission.skipStale` | <5% of heard | >10% of heard | people spoke and got nothing |
 | `barge.skipSelfMotion` vs `holds` | skips < holds | skips > holds, or `probe.mjs suppressed-barges` >30% with speech | **CONFIRMED bug (2026-07-23)**: gestures suppress the barge pause — 71% of suppressed onsets had real speech |
 | `hearing.dropsWhileSpeaking` | low, and empty on inspection | any that transcribe to real words | a real interruption was thrown away |
-| `turnQuality.silentTurns` | <10% of turns | >25% of turns | the dock has gone quiet on people |
+| `turnQuality.silentTurns` | <10% of turns | >25% of turns | the bot has gone quiet on people |
 | `turnQuality.firstSpeechMsP50` | <5s | >7s, or +50% vs recent runs | replies feel sluggish |
 | `hearing.sttLagMsP90` | <1s | >2s | STT is falling behind; barge/stop react late |
 | `hearing.dropsLowDensity` | steady | any RISE vs prior runs | new 2026-07-23. Sustained voiced audio yielding almost no words = AEC residue reaching transcription. A rise means the AEC is doing worse, not that the gate is wrong |
-| `admission.selfEchoSkips` | non-zero is normal | a SPIKE, or user says "it ignored me while it was talking" | new 2026-07-23 (`skip:self-echo`). Utterances dropped because the dock was speaking. Each one is also a lost content-barge |
-| self-echo CHAINS | 0 | any chain of 3+ turns with no `tap`/`wake`/`palm` opener | **CONFIRMED bug (2026-07-23)**: the dock answering its own voice — see the signs section above |
+| `admission.selfEchoSkips` | non-zero is normal | a SPIKE, or user says "it ignored me while it was talking" | new 2026-07-23 (`skip:self-echo`). Utterances dropped because the bot was speaking. Each one is also a lost content-barge |
+| self-echo CHAINS | 0 | any chain of 3+ turns with no `tap`/`wake`/`palm` opener | **CONFIRMED bug (2026-07-23)**: the bot answering its own voice — see the signs section above |
 | `feedback.count` | 0 | ≥1 → read every item | a human flagged something the metrics may have missed; classify each against known-open issues or open a new investigation |
 | `cost.usdPerTurn` | stable | +50% vs the last runs | a model/prompt change is costing money |
 | `cost.byUsecase` non-Conversation | small | any role >25% of spend | background work is outspending the user |
@@ -189,7 +189,7 @@ Track these each run even when they don't trip a threshold; they are the
 suspicions with evidence but no fix yet.
 
 - **Self-motion mute swallowing barge onsets — CONFIRMED, unfixed.** The 1.8s
-  guard re-arms with every gesture and the dock gestures throughout a reply, so
+  guard re-arms with every gesture and the bot gestures throughout a reply, so
   the barge pause is unavailable for much of any animated turn. Measured
   2026-07-23: 17 skips vs 14 holds in 24h, and **12 of 17 (71%) of the
   suppressed onsets had real speech within 8s** — including "Wait, I am

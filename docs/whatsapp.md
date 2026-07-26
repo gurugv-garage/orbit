@@ -1,4 +1,4 @@
-# WhatsApp setup — sending & receiving messages from the dock
+# WhatsApp setup — sending & receiving messages from a bot
 
 > **Status: outbound BUILT & live; inbound webhook not yet built.** The
 > `send_to_whatsapp` brain tool + `integrations/whatsapp.ts` exist and are gated
@@ -8,7 +8,7 @@
 > number** and a permanent System User token. **Still a spec:**
 > the inbound webhook (§5) and sending photos.
 
-The dock brain talks to WhatsApp with one tool, in-process on brain (no
+The bot brain talks to WhatsApp with one tool, in-process on brain (no
 sidecar, no per-device token). The as-built design + decisions are in the
 **"As-built design"** section below; this top half is the one-time account setup.
 
@@ -50,7 +50,7 @@ Implementation: [integrations/whatsapp.ts](../brain/server/src/integrations/what
 - [2. Get credentials](#2-get-credentials)
 - [3. Add allowed recipients](#3-add-allowed-recipients)
 - [4. Configure brain](#4-configure-brain)
-- [5. Two-way — the dock *hearing* WhatsApp (webhook)](#5-two-way--the-dock-hearing-whatsapp-webhook)
+- [5. Two-way — the bot *hearing* WhatsApp (webhook)](#5-two-way--the-bot-hearing-whatsapp-webhook)
 - [6. Restart & try it](#6-restart--try-it)
   - [Branding (name + logo) — needs a registered number](#branding-name--logo--needs-a-registered-number)
 - [How it works (under the hood)](#how-it-works-under-the-hood)
@@ -125,8 +125,8 @@ send; and a real LLM brain turn was confirmed to fire the tool end-to-end.
 
 | Item | Notes |
 |---|---|
-| **Contacts: name → number** | *"Message guru"* can't resolve a name to a number — WhatsApp has no directory (unlike Slack's `resolveUser`), so the map must be ours. **Proposed:** a small contacts table — simplest is env (`WHATSAPP_CONTACTS="alice=+15551234567,bob=+1…"`) parsed into a `resolveContact(name)`; or a JSON file / config-console list when it grows. The tool gains a `name`/`contact` arg (or `to` accepts a known name) that resolves via this map, falling back to "ask for the number" on a miss — never guessing. Could later be unified with perception identities (the dock already names faces) so "tell the person I'm looking at". |
-| **Inbound webhook** (`/api/whatsapp`) | The dock *hearing* WhatsApp replies. Design is §5 + "How it works → Inbound"; needs a public HTTPS URL (tunnel) and a `/api/whatsapp` module mounting the verify-handshake + message parse into the same brain entry point Slack inbound uses. |
+| **Contacts: name → number** | *"Message guru"* can't resolve a name to a number — WhatsApp has no directory (unlike Slack's `resolveUser`), so the map must be ours. **Proposed:** a small contacts table — simplest is env (`WHATSAPP_CONTACTS="alice=+15551234567,bob=+1…"`) parsed into a `resolveContact(name)`; or a JSON file / config-console list when it grows. The tool gains a `name`/`contact` arg (or `to` accepts a known name) that resolves via this map, falling back to "ask for the number" on a miss — never guessing. Could later be unified with perception identities (the bot already names faces) so "tell the person I'm looking at". |
+| **Inbound webhook** (`/api/whatsapp`) | The bot *hearing* WhatsApp replies. Design is §5 + "How it works → Inbound"; needs a public HTTPS URL (tunnel) and a `/api/whatsapp` module mounting the verify-handshake + message parse into the same brain entry point Slack inbound uses. |
 | **Sending photos** | Parallel to Slack's `take_photo` — upload media + send an `image` message. Not yet wired. |
 | **Branding (name + logo)** | The test number shows a raw number; a custom display name + the eyes profile photo need a **registered** business number (see "Branding" under §6). Deferred. |
 | **Templates** | For unprompted messages outside the 24h window. Out of scope while orbit only *replies* to the user. |
@@ -176,9 +176,9 @@ WHATSAPP_DEFAULT_TO=+15551234567      # E.164; used when a tool doesn't name a r
 
 The `.env` is read at boot, so changes require a station restart.
 
-## 5. Two-way — the dock *hearing* WhatsApp (webhook)
+## 5. Two-way — the bot *hearing* WhatsApp (webhook)
 
-Everything above is **outbound** (the dock sending). To also let the dock *hear*
+Everything above is **outbound** (the bot sending). To also let the bot *hear*
 WhatsApp — your replies, messages — orbit uses a **webhook**: Meta sends an HTTP
 POST to the station for each inbound message. Unlike Slack's Socket Mode (an
 outbound WebSocket, no public URL needed), WhatsApp's webhook needs a **public
@@ -225,10 +225,10 @@ npm run whatsapp:check -w server                 # sends to WHATSAPP_DEFAULT_TO
 npm run whatsapp:check -w server -- +15551234567 # or pass a recipient (E.164)
 ```
 
-Then, from the Brain console or by talking to the dock:
+Then, from the Brain console or by talking to the bot:
 
 - "send *hello from orbit* to my WhatsApp"
-- (two-way) send a WhatsApp message to the orbit number and confirm the dock
+- (two-way) send a WhatsApp message to the orbit number and confirm the bot
   reacts. *(inbound webhook not built yet — see §5.)*
 
 ### Branding (name + logo) — needs a registered number
@@ -262,7 +262,7 @@ inbound (the webhook) is still the spec below.
   - `GET` → verification handshake: echo `hub.challenge` when
     `hub.verify_token === WHATSAPP_VERIFY_TOKEN`.
   - `POST` → parse `entry[].changes[].value.messages[]` → sender + text, then feed
-    the brain through the **same entry point Slack inbound uses**, so the dock
+    the brain through the **same entry point Slack inbound uses**, so the bot
     "hears" WhatsApp identically. If `WHATSAPP_APP_SECRET` is set, validate the
     `X-Hub-Signature-256` HMAC first. Respond `200` quickly (Meta retries on
     non-200).

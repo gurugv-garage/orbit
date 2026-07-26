@@ -1,6 +1,6 @@
-# Dock device-control — the dock acts on its own phone (Shizuku)
+# Dock device-control — a bot acts on its own phone (Shizuku)
 
-How the dock gains the ability to **act on its own Android phone** — change
+How a bot gains the ability to **act on its own Android phone** — change
 settings, launch/drive other apps, take screenshots, simulate input — driven by
 the LLM brain. Rides the conversational brain's tool-RPC path
 ([decision-traces/server-brain-impl.md](decision-traces/server-brain-impl.md))
@@ -90,7 +90,7 @@ calls the tool, the phone executes and reports back.
 LLM → tools.ts  run_device_command.execute()
     → rpc.call({dock, cap:'device-control', name, args})          [brain/rpc.ts RpcBroker]
     → bus publish {topic:'agent', kind:'tool-call', toAddr:{dock,component}}
-    → hub delivers to the phone peer serving cap 'device-control'  [docks/directory.ts resolveCap]
+    → hub delivers to the phone peer serving cap 'device-control'  [bots/directory.ts resolveFunction]
     → StationLink.handleInbound → RemoteBrain.onAgentFrame('tool-call')
     → RemoteBrain.onToolCall()  dispatch by name
     → ShizukuShell.run(cmd)   (allowlist gate → Shizuku.newProcess via reflection)
@@ -98,7 +98,7 @@ LLM → tools.ts  run_device_command.execute()
     → RpcBroker matches reqId → resolves → tool returns output to the LLM → model narrates
 ```
 
-No new transport, no new routing: `resolveCap` is generic, so the only new wire
+No new transport, no new routing: `resolveFunction` is generic, so the only new wire
 fact is a new **capability tag `device-control`** the phone advertises in its
 `hello` `caps` — and it advertises it **only when Shizuku is actually armed**, so
 the station won't route the tool to a phone that can't serve it.
@@ -164,7 +164,7 @@ Shizuku needs a start each boot (unless rooted). Reuse the skills' existing
 2. Phone-only smoke: `adb … DEVCTL -e command "screencap -p /sdcard/_x.png"` →
    `adb pull` — proves shell-UID execution.
 3. Allowlist: a denied command (e.g. `rm -rf …`) → `error:` result, no execution.
-4. Routing: `GET /api/docks` shows `device-control` in caps iff armed.
+4. Routing: `GET /api/bots` shows `device-control` in caps iff armed.
 5. Full loop: enable `brainDeviceControl`; drive a turn ("take a screenshot of
    yourself"); confirm in the obs trace tool-call → tool-result → narration, and
    the artifact on the phone.

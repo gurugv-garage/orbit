@@ -15,7 +15,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.orbit.dock.service.PerceptionService
-import dev.orbit.dock.ui.DockScreen
+import dev.orbit.dock.ui.BotScreen
 import dev.orbit.dock.ui.theme.NodeDockTheme
 import timber.log.Timber
 
@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             NodeDockTheme {
-                DockScreen()
+                BotScreen()
             }
         }
     }

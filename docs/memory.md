@@ -1,7 +1,7 @@
-# Memory — the dock's persistent, per-dock store
+# Memory — the bot's persistent, per-bot store
 
-> The durable memory subsystem: the per-dock store that **outlives** the perception
-> snapshot ring, lets the dock remember *"Guru prefers tea"* across sessions, and
+> The durable memory subsystem: the per-bot store that **outlives** the perception
+> snapshot ring, lets the bot remember *"Guru prefers tea"* across sessions, and
 > backs the brain's recall/inspect/remember tools. This is the **implementation +
 > integration reference**; the *design rationale* (why these axes, the keystone
 > argument) is [perception-to-brain.md](perception-to-brain.md) Decision 4.
@@ -22,7 +22,7 @@ one output of the perception summarizer's per-clock-hour trim pass. See [§0](#0
 > • **Snapshot** — one timestamped observation from one sensor stream (👁 vision / 🎙 speech /
 >   👤 identity / 😮 emotion / 🤖 bodymotion), living in a short-lived in-memory ring; the raw
 >   perception feed memory *outlives*. → [perception-pipeline.md](perception-pipeline.md).
-> • **Summary** — a Gemini fusion of the snapshot streams over a window, cached per dock
+> • **Summary** — a Gemini fusion of the snapshot streams over a window, cached per bot
 >   (`LastSummary`). • **Grounding** — the per-turn context string injected into every brain
 >   turn = the last summary (stamped with staleness) + the raw snapshots since it; it
 >   *evaporates* after the turn. → [perception-to-brain.md](perception-to-brain.md) Decision 3.
@@ -123,8 +123,8 @@ All paths under `brain/server/src/`.
 | **Shared db** | `core/db.ts` | `orbitDb()` — the one `.data/orbit.db` (also backs config/cost) |
 | **Facade (perception → brain seam)** | `modules/perception/index.ts` | `MemoryApi` interface + `getMemoryApi()` |
 | **Fact-extraction (auto write)** | the perception summarizer's trim pass (`retention.ts` `selfCompressAndTrim` + `summarizer.ts`) | extracts durable facts into `MemoryStore` at trim time, alongside the span-summary (§5a). *(Replaces the removed `memory/longterm/` curator.)* |
-| **Brain tools** | `modules/brain/tools.ts` | `buildMemoryTools(dock, getMemory)` — the 7 model-facing tools |
-| **Task access (direct)** | `tasks/_harness/memory.ts` | `this.memory` — `DockMemory` over the same store, dock-scoped (§6a) |
+| **Brain tools** | `modules/brain/tools.ts` | `buildMemoryTools(bot, getMemory)` — the 7 model-facing tools |
+| **Task access (direct)** | `tasks/_harness/memory.ts` | `this.memory` — `BotMemory` over the same store, bot-scoped (§6a) |
 | **Tool schemas/descriptions** | `modules/brain/schemas.ts` | `RECALL_MEMORY_DESC`, `rememberSchema`, … |
 | **REST (the 4c inspector)** | `modules/perception/index.ts` | `/api/perception/memory*` routes |
 | **Tests** | `memory/store.test.ts`, `tasks/_harness/memory.test.ts` | store + direct task-access; tool tests in `brain/tools.test.ts` |
@@ -138,7 +138,7 @@ first-class **lineage** and **supersede-not-delete** history.
 
 ```sql
 memory(
-  id, dock_id,
+  id, bot_id,      -- (renamed from dock_id; auto-migrated on boot)
   type,           -- person | summary | event | preference | fact | place
   subject,        -- normalized entity tag ('guru','kitchen'); '' if none
   claim,          -- the human-readable belief ("prefers tea")
@@ -151,7 +151,7 @@ memory(
   embedding BLOB  -- the claim's vector, for semantic recall
 )
 memory_lineage(memory_id, source_kind, source_id)   -- derived rows: what fed this
--- indexes: (dock_id,status) · (dock_id,subject) · (dock_id,type)
+-- indexes: (bot_id,status) · (bot_id,subject) · (bot_id,type)
 ```
 
 **The axes** (`store.ts` types `MemoryType` / `Derivation` / `MemoryStatus`):
@@ -185,8 +185,8 @@ a deterministic fake embedder).
 | `forget(id) → bool` | mark `forgotten` (not a row delete) |
 | `recall(RecallFilter) → MemoryRow[]` | the workhorse — see §4 |
 | `get(id)` / `lineage(id)` | one row / its lineage edges (the "why" view) |
-| `subjects(dockId)` / `recent(dockId,limit)` | orientation: who/what do I know about; newest memories |
-| `count(dockId)` | active count |
+| `subjects(botId)` / `recent(botId,limit)` | orientation: who/what do I know about; newest memories |
+| `count(botId)` | active count |
 
 Embeddings are stored as a BLOB (`f32ToBlob`/`blobToF32`, copied to avoid aliasing a
 reused sqlite buffer). If the embedder is down, the memory is **still stored** — just
@@ -198,7 +198,7 @@ not semantically recallable until re-embedded.
 
 Two access modes, combinable (an LLM uses both):
 
-- **Structured** — indexed filters on `(dockId, type, subject, interval, status)`. Backs
+- **Structured** — indexed filters on `(botId, type, subject, interval, status)`. Backs
   "what do I know about Guru", "what did I learn this morning". `interval` filters on
   **`valid_from`** (WHEN the belief took effect) — the intuitive "what happened in this
   window" grammar, *not* an open-ended validity overlap (an active memory's validity
@@ -206,7 +206,7 @@ Two access modes, combinable (an LLM uses both):
 - **Semantic** — pass a natural-language `query`; structured filters narrow the
   candidate set, then results are **ranked by cosine** (`cosine()`) of the query's
   embedding against each candidate's stored vector. **No vector DB** — an in-process
-  brute-force scan over the dock's bounded memory set (hundreds–low-thousands of rows)
+  brute-force scan over the bot's bounded memory set (hundreds–low-thousands of rows)
   is sub-ms. Embedder down → graceful fallback to recency.
 - Without a `query`, results are **most-recent-first** (`valid_from DESC, rowid DESC`).
 - `active`-only by default; `includeInactive` to see superseded/forgotten.
@@ -235,15 +235,15 @@ const memory = new MemoryStore(orbitDb(), geminiEmbedder());
      remember(m): Promise<string>;      // records as derivation:'observed'
      update(id, patch): Promise<string|null>;   // → store.revise
      forget(id): boolean;
-     subjects(dockId) / recent(dockId,limit) / count(dockId);
+     subjects(botId) / recent(botId,limit) / count(botId);
    }
    ```
    `getMemoryStore()` also exists for code that needs the raw store (the REST routes).
 
 2. **REST** (`/api/perception/memory*`) — backs the console **memory inspector** (4c):
-   - `GET /memory?dock=X[&query=&subject=&type=&inactive=1]` → recall/list
+   - `GET /memory?bot=X[&query=&subject=&type=&inactive=1]` → recall/list
    - `GET /memory/item/:id` → one memory **+ its lineage** (the "why do I believe this" view)
-   - `POST /memory {dock,type,subject?,claim,confidence?}` → add (console)
+   - `POST /memory {bot,type,subject?,claim,confidence?}` → add (console)
    - `PATCH /memory/item/:id {claim?,confidence?,subject?}` → revise (supersede)
    - `DELETE` / forget paths likewise.
 
@@ -279,9 +279,9 @@ the other.
 The brain reaches memory **only through the facade**, wired in `session.ts` deps
 (`getMemory?: () => MemoryApi | undefined`) and turned into tools per-turn:
 ```ts
-...(this.#d.getMemory ? buildMemoryTools(this.dock, this.#d.getMemory) : [])
+...(this.#d.getMemory ? buildMemoryTools(this.bot, this.#d.getMemory) : [])
 ```
-`buildMemoryTools(dock, getMemory)` (`tools.ts`) builds **7 model-facing tools** (the
+`buildMemoryTools(bot, getMemory)` (`tools.ts`) builds **7 model-facing tools** (the
 agent's *agency* over memory — perceive / discover / inspect / mutate):
 
 | Tool | → store | Purpose |
@@ -314,15 +314,15 @@ summary + raw-since) is still the first part of the block — see
 A **task** (a background process — see [tasks.md](tasks.md)) reaches memory **directly**,
 not over the WS. A task shares the station's code + `.env`, and memory is just a sqlite
 file + an env-keyed embedder — fully reconstructible in the task process. So the Task
-base class exposes `this.memory` (`tasks/_harness/memory.ts`): a `DockMemory` that opens
+base class exposes `this.memory` (`tasks/_harness/memory.ts`): a `BotMemory` that opens
 the **same `MemoryStore`** on the **same `.data/orbit.db`**, lazily.
 
 This is the "touch memory **as a side effect**" affordance the purpose-rule permits a
 task whose *goal* is acting (it may record that it acted). Two properties:
 
-- **Dock-scoped** — the dock is **bound at construction** from the task's verified
-  identity (`this.#ident.dock`), never an argument. `recall` only sees that dock;
-  `revise`/`forget`/`inspect` refuse a belief belonging to another dock.
+- **Bot-scoped** — the bot is **bound at construction** from the task's verified
+  identity, never an argument. `recall` only sees that bot;
+  `revise`/`forget`/`inspect` refuse a belief belonging to another bot.
 - **Direct, not a capability** — memory failed the "needs live in-process state" test
   (it's sqlite + env), so it is NOT a wire capability (only the decoded frame / body
   link are). See [tasks.md](tasks.md) "Direct vs. the wire".
@@ -334,7 +334,7 @@ task whose *goal* is acting (it may record that it acted). Two properties:
 > it on their next read. Nothing today needs live cross-process write-notification; if
 > that changes, an event seam would be the fix, not the wire.
 
-Tested in `tasks/_harness/memory.test.ts` (round-trips, supersede, the dock-scoping
+Tested in `tasks/_harness/memory.test.ts` (round-trips, supersede, the bot-scoping
 guards) over a real in-memory store.
 
 ---
@@ -342,7 +342,7 @@ guards) over a real in-memory store.
 ## 7. The face gallery — the first `type:'person'` memory
 
 The enrolled face gallery (`face/gallery.ts`, faces↔names) is conceptually the **first
-evolving, provenance-carrying, per-dock memory** — it improves (`confirm_face` appends a
+evolving, provenance-carrying, per-bot memory** — it improves (`confirm_face` appends a
 sample), corrects (`forget_face`), and carries provenance (each sample keeps its photo +
 `addedAt`). Today it's still its **own JSON file with a bespoke shape**, coupled to the
 module but **not yet folded into this store**. The plan: make it one `type:'person'`
@@ -364,7 +364,7 @@ unaffected (design + migration: [perception-to-brain.md](perception-to-brain.md)
   (with dedup) and revised only by the agent's `update_memory`/`forget_memory` tools or a
   future explicit path. Automatic contradiction-resolution/decay is not currently wired.
 - **Retention/rollup tiers.** Retention is now record-granular by closed clock-hour
-  (`selfCompressAndTrim`); per-dock raw-vs-summary budgets are still TBD
+  (`selfCompressAndTrim`); per-bot raw-vs-summary budgets are still TBD
   ([perception-pipeline.md](perception-pipeline.md) §7c).
 - **Gallery → unified-store migration** (§7).
 - **Embedder choice** is a v1 call (Gemini API); a local embedder is an open option.

@@ -3,7 +3,7 @@ package dev.orbit.dock.ui.face
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import dev.orbit.dock.ui.theme.DockPalette
+import dev.orbit.dock.ui.theme.BotPalette
 import java.util.Locale
 
 /**
@@ -52,29 +52,29 @@ interface Face {
  * Per-face voice. With Android's platform TextToSpeech the in-scope levers are
  * pitch, speech rate, and the engine voice/locale. A deeper vocoded timbre
  * (e.g. a "true" Vader) would need output-side DSP or a cloud TTS voice — out of
- * scope here; see DockTts + the plan's note.
+ * scope here; see BotTts + the plan's note.
  */
 data class VoiceProfile(
-    val pitch: Float = 1.05f,        // DockTts' historical default
+    val pitch: Float = 1.05f,        // BotTts' historical default
     val rate: Float = 1.0f,
     val voiceName: String? = null,   // optional engine Voice.getName(); null = default
     val locale: Locale = Locale.US,
 )
 
 /**
- * Per-face colour set. Defaults reproduce the original [DockPalette] (Aurora's
+ * Per-face colour set. Defaults reproduce the original [BotPalette] (Aurora's
  * baby-blue look) so a face that overrides nothing looks like the old face.
  */
 data class FacePalette(
-    val background: Color = DockPalette.Background,
-    val eyeBase: Color = DockPalette.EyeBase,
-    val eyeBright: Color = DockPalette.EyeBright,
-    val eyeDim: Color = DockPalette.EyeDim,
-    val eyeGlow: Color = DockPalette.EyeGlow,
-    val cheek: Color = DockPalette.Cheek,
-    val pupil: Color = DockPalette.Pupil,
-    val catchlight: Color = DockPalette.Catchlight,
-    val onBackground: Color = DockPalette.OnBackground,
-    val accent: Color = DockPalette.Accent,
-    val bad: Color = DockPalette.Bad,
+    val background: Color = BotPalette.Background,
+    val eyeBase: Color = BotPalette.EyeBase,
+    val eyeBright: Color = BotPalette.EyeBright,
+    val eyeDim: Color = BotPalette.EyeDim,
+    val eyeGlow: Color = BotPalette.EyeGlow,
+    val cheek: Color = BotPalette.Cheek,
+    val pupil: Color = BotPalette.Pupil,
+    val catchlight: Color = BotPalette.Catchlight,
+    val onBackground: Color = BotPalette.OnBackground,
+    val accent: Color = BotPalette.Accent,
+    val bad: Color = BotPalette.Bad,
 )

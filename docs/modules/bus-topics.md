@@ -13,7 +13,7 @@ the in-memory bus and the WebSocket wire (see
 they publish to a topic, and the gateway carries it out to any peer that
 subscribed.
 
-> There is one bus and **15 topics** on it. "The dock's facts" and "perception
+> There is one bus and **15 topics** on it. "The bot's facts" and "perception
 > results" are different *topics* (`client` vs `perception`), opposite
 > directions — not "the bus." The bus is the pipe; the **topic** is the traffic
 > type. Name the topic: a handler for one topic is `#onClientFact`, not
@@ -41,18 +41,18 @@ publishes, the gateway sends it out as an `event` frame), **↔** both, **intern
 
 | Topic | Dir | Owner / canonical consumer | Producers | Carries (kinds) |
 |---|---|---|---|---|
-| **`station`** | internal ↓ | everyone (docks, ota, config, media, bodylink, perception) | `WebSocketGateway` (peer lifecycle), docks, bench | `peer-joined` / `peer-left` / `peer-updated`, `dock-updated` / `dock-removed`, `presence`, `bench` |
+| **`station`** | internal ↓ | everyone (bots, ota, config, media, bodylink, perception) | `WebSocketGateway` (peer lifecycle), bots, bench | `peer-joined` / `peer-left` / `peer-updated`, `bot-updated` / `bot-removed`, `presence`, `bench` |
 | **`config`** | ↔ | config module | console peer + config | defaults + live changes (push-on-change to firmware/app) |
 | **`bodylink`** | ↔ | bodylink module | bodylink executor (+ ESP32 peer) | `command` (↓), `state` / `applied` / `digest` (↑), `ping` |
 | **`ota`** | ↔ | ota module | ota module (+ device peer) | availability offers, `progress`, `result` |
-| **`media`** | ↑ | media module (SFU) | dock + browser peers | WebRTC signaling — SDP offer/answer, ICE candidates |
-| **`client`** | ↑ | [`PerceptionProcessingHub`](perception-processing-hub.md) (`#onClientFact`) | dock peer | on-device facts → channel `client.<kind>` (VAD, battery, face) |
-| **`agent`** | ↔ | brain (+ rpc, feedback) | dock peer (↑) + brain (↓) | ↑ `user`, `turn-request`, `hello`, `recording`; ↓ `speak`, `tool-call`, `tool-result`, `turn-status`, `brain-status`, `dock-error`, `task-digest` |
-| **`perception`** | ↓ | perception module + `PerceptionState` | `PerceptionProcessingHub`, perception module | `snapshot`, `state`, `recognize-result`, `enroll-result` (directed to dock + undirected copy) |
-| **`perceive`** | ↑ | perception module | dock peer | on-device MLKit face-track frames (the fast faceFollow source) |
+| **`media`** | ↑ | media module (SFU) | bot + browser peers | WebRTC signaling — SDP offer/answer, ICE candidates |
+| **`client`** | ↑ | [`PerceptionProcessingHub`](perception-processing-hub.md) (`#onClientFact`) | bot peer | on-device facts → channel `client.<kind>` (VAD, battery, face) |
+| **`agent`** | ↔ | brain (+ rpc, feedback) | bot peer (↑) + brain (↓) | ↑ `user`, `turn-request`, `hello`, `recording`; ↓ `speak`, `tool-call`, `tool-result`, `turn-status`, `brain-status`, `dock-error`, `task-digest` |
+| **`perception`** | ↓ | perception module + `PerceptionState` | `PerceptionProcessingHub`, perception module | `snapshot`, `state`, `recognize-result`, `enroll-result` (directed to bot + undirected copy) |
+| **`perceive`** | ↑ | perception module | bot peer | on-device MLKit face-track frames (the fast faceFollow source) |
 | **`tasks`** | ↔ | brain (tasks) | task-process peer (↑) + brain (↓) | ↑ attach / status / notify / ask / finish; ↓ init / input / stop |
 | **`obs`** | internal | observability module | brain + modules | `event`, `brain-debug` (Session / Turn / Step trace ingest) |
-| **`conductor`** | — | conductor module | — (REST surface only, for now) | per-dock behaviour + task governance |
+| **`conductor`** | — | conductor module | — (REST surface only, for now) | per-bot behaviour + task governance |
 | **`slack`** | ↑ | slack module | Slack (Socket Mode) peer | inbound `message` / `mention` / `dm` (ingest only) |
 | **`feedback`** | ↑ | feedback module | app peer | session-feedback flag → full debugging dump (MD) |
 | **`*`** | — | **`WebSocketGateway` only** | — | the one wildcard subscription — see [In-memory vs the wire](#in-memory-vs-the-wire) |
@@ -70,7 +70,7 @@ don't handle.
    handles topic X" is almost always "the module named X."
 2. **`station` is the shared broadcast.** Peer presence / health / directory
    changes affect everyone, so `station` is the one topic with many
-   cross-module consumers (docks, ota, config, media, bodylink, perception).
+   cross-module consumers (bots, ota, config, media, bodylink, perception).
 3. **`*` has exactly one subscriber.** Only the `WebSocketGateway` subscribes to
    `*` — that's the bus→socket bridge. Every other subscription is a single,
    specific topic.
@@ -104,7 +104,7 @@ purely the gateway's per-subscriber fan-out decision:
   ingest — consumed by a module, never by a device), and station-internal
   announcements consumed only by other modules.
 - **In-memory + wire** — a peer subscribed to the topic, so the gateway also
-  serializes and sends it. E.g. `agent` / `perception` / `bodylink` → the dock;
+  serializes and sends it. E.g. `agent` / `perception` / `bodylink` → the bot;
   `config` / `ota` → a device.
 
 The message did the same in-memory thing in both cases; only the gateway's
@@ -135,15 +135,15 @@ Most messages broadcast to all topic subscribers. A `BusMessage` may instead be
 **directed** ([`isDirected`](../../brain/server/src/core/bus.ts)):
 
 - **`to`** — a specific peer id.
-- **`toAddr`** — a `(dock, component)` address, resolved against the live roster
+- **`toAddr`** — a `(bot, component)` address, resolved against the live roster
   at fan-out time (so reconnects / hardware swaps need nothing special on the
-  send path). Preferred for module→dock pushes.
+  send path). Preferred for module→bot pushes.
 
 Delivery is still gated on topic subscription. In the tree today, directed
-delivery is used on `perception` (results to the addressed dock), `bodylink`
-(commands to a dock's body), and `tasks` (input to a specific task process). A
+delivery is used on `perception` (results to the addressed bot), `bodylink`
+(commands to a bot's body), and `tasks` (input to a specific task process). A
 directed message also rides an **undirected copy** where a console needs to see
-it too — e.g. perception results are published twice (directed to the dock,
+it too — e.g. perception results are published twice (directed to the bot,
 undirected for the Studio + world-state aggregator).
 
 ## Adding a topic

@@ -261,7 +261,7 @@ export function PerceptionStudio() {
   // default is picked (first live bot, else this browser). Survives refresh via the
   // URL. The processors always run on EVERY live stream; this just focuses the view.
   const [source, setSource] = useState<string>(() => hashParam('src') ?? '');
-  const [producers, setProducers] = useState<{ streamId: string; label: string; tracks: { audio: boolean; video: boolean } }[]>([]);
+  const [producers, setProducers] = useState<{ streamId: string; label: string; tracks: { audio: boolean; video: boolean }; decoded?: boolean }[]>([]);
   // Bots with PERSISTED history on disk (§7c) — the offline sources the console can review even
   // when nothing is live-streaming. Merged with `producers` below to build the selector, so an
   // offline bot is still selectable. Polled slowly (history changes slowly). [] until loaded.
@@ -563,19 +563,24 @@ export function PerceptionStudio() {
       api.get<Array<{ streamId: string; botId: string; kinds: string[]; decoded: boolean }>>('/perception/live').catch(() => []),
     ]).then(([m, live]) => {
       if (!alive) return;
-      const prods = m.producers ?? [];
+      const prods: { streamId: string; label: string; tracks: { audio: boolean; video: boolean }; decoded?: boolean }[] = m.producers ?? [];
       const haveId = new Set(prods.map((p) => p.streamId));
-      const haveLabel = new Set(prods.map((p) => p.label));
+      // Collapse a decoded source into an existing SFU chip for the SAME bot (one
+      // bot with both an SFU phone and a decoded node = one chip). Keyed on the
+      // SFU producer LABELS only — NOT on decoded labels — so two distinct
+      // decoded boards that momentarily resolve to the same botId (mid re-bind)
+      // each keep their own chip (deduped by streamId, which is unique).
+      const sfuLabels = new Set(prods.map((p) => p.label));
       for (const s of Array.isArray(live) ? live : []) {
-        // skip: already known by stream, unresolved bot (would render a blank
-        // chip = the no-source sentinel), or a same-labeled SFU producer (one
-        // bot with both an SFU phone and a decoded node — one chip, not two).
-        if (haveId.has(s.streamId) || !s.botId || haveLabel.has(s.botId)) continue;
-        haveLabel.add(s.botId);
+        // skip: already known by stream id, unresolved bot (blank-chip sentinel),
+        // or an SFU producer already representing this bot.
+        if (haveId.has(s.streamId) || !s.botId || sfuLabels.has(s.botId)) continue;
+        haveId.add(s.streamId);
         prods.push({
           streamId: s.streamId,
           label: s.botId,
           tracks: { audio: s.kinds.includes('audio'), video: s.kinds.includes('video') },
+          decoded: true,
         });
       }
       setProducers(prods);
@@ -1328,7 +1333,7 @@ export function PerceptionStudio() {
         ) : selectedProducer ? (
           // a bot: its recvonly live tile (video + per-tile audio + enroll)
           <div style={{ width: 420, maxWidth: '100%' }}>
-            <LiveTile streamId={selectedProducer.streamId} label={selectedProducer.label} />
+            <LiveTile streamId={selectedProducer.streamId} label={selectedProducer.label} decoded={selectedProducer.decoded} />
           </div>
         ) : historyMode ? (
           // OFFLINE bot: no live video. Show a history card — the bot's retained span + a

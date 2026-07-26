@@ -22,7 +22,7 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 
 ## Mental model
 
-- Three components: PHONE (dock app, pure renderer, mic/TTS), PERCEPTION
+- Three components: PHONE (the bot’s phone app, pure renderer, mic/TTS), PERCEPTION
   (station audio front-end: VAD → endpointing → gates → STT sidecar), BRAIN
   (station: addressed/barge/stop verdicts → pi agent turns → speak frames).
 - Two stores answer two questions:
@@ -31,7 +31,7 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
     turns (the drops/skips — the debugging gold).
   - obs Session/Turn/Step (SQLite) — "inside a turn that ran, what exactly
     happened?" (steps, exact LLM request bytes, tools, cost, timings, replay).
-- Correlation: `utteranceId` = `<dockId>:<audioStartMs>`, minted at audio
+- Correlation: `utteranceId` = `<botId>:<audioStartMs>`, minted at audio
   segmentation; rides snapshot → conv_events → brain verdict → turn trigger →
   obs TurnRecord. audioStartMs doubles as the clip WAV filename key.
 - Two clocks on utterance events: `audioStartAt/audioEndAt` = when the SOUND
@@ -54,9 +54,9 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 
 ## REST (all under /api)
 
-- `GET /observability/conv-events?dock&from&to&limit&lanes=phone,brain`
+- `GET /observability/conv-events?bot&from&to&limit&lanes=phone,brain`
   — the raw cross-component event stream (epoch-ms params).
-- `GET /observability/incident?dock&from&to[&format=md]` — ONE bundle for a
+- `GET /observability/incident?bot&from&to[&format=md]` — ONE bundle for a
   window: conv_events + full turns + perception snapshots, chronological.
   `format=md` = the paste-to-an-LLM incident document. THE debugging artifact.
 - `GET /observability/sessions` / `sessions/:id` — Session/Turn/Step trees.
@@ -70,31 +70,31 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
   a `[turn context]` block on the final user message and is stripped from past
   messages — so the request prefix repeats and Gemini implicit caching can hit
   the whole history (measured full-prefix hit: 24.5k of 25.4k tokens).
-- `GET /observability/turn-image?f=<dock>/<turnId>.jpg` — the input frame a
+- `GET /observability/turn-image?f=<bot>/<turnId>.jpg` — the input frame a
   vision turn's model actually saw.
 - `GET /observability/cost/summary|series?from&to&groupBy=` — spend rollups.
 - `GET /observability/health?window=N` — latency percentiles + reliability.
-- `GET /perception/utterance-audio/<dock>/<audioStartMs>` — any utterance clip
+- `GET /perception/utterance-audio/<bot>/<audioStartMs>` — any utterance clip
   WAV, including gate-DROPPED ones (audioStartMs from the event/utteranceId).
 - `GET /perception/snapshots` — the snapshot ring (speech/vision/enriched/…).
-- `GET /brain/:dock/debug/addressed` — legacy in-memory verdict ring (cap 50);
+- `GET /brain/:bot/debug/addressed` — legacy in-memory verdict ring (cap 50);
   conv_events is the durable superset.
-- `GET /brain/:dock/conversation` — live conversation-state probe (mode,
+- `GET /brain/:bot/conversation` — live conversation-state probe (mode,
   windowUntil, msToExpiry).
 
 ## Driving it for tests (no live mic needed)
 
-- `POST /brain/:dock/debug/say {text}` — tap + addressed final → real turn
-  (dock speaks!). `POST /brain/:dock/debug/hear {text,[confTier]}` — final with
+- `POST /brain/:bot/debug/say {text}` — tap + addressed final → real turn
+  (dock speaks!). `POST /brain/:bot/debug/hear {text,[confTier]}` — final with
   NO tap (exercises skip:not-addressed / queue:busy / stop-intent paths).
-- `POST /brain/:dock/debug/tts-hold {hold}` — drive the barge pause directly.
+- `POST /brain/:bot/debug/tts-hold {hold}` — drive the barge pause directly.
 - adb: `adb shell am broadcast -a dev.orbit.dock.debug.SAY -e text '…'`.
-- Laptop `say "…"` near the dock exercises the REAL audio path end-to-end.
+- Laptop `say "…"` near the bot exercises the REAL audio path end-to-end.
 
 ## conv_events vocabulary (lane · type → meaning)
 
 - perception · `stt:drop` verdict `voiced-fraction` — clip below the two-tier
-  floor (35% while the dock speaks / 10% otherwise) dropped BEFORE the sidecar;
+  floor (35% while the bot speaks / 10% otherwise) dropped BEFORE the sidecar;
   detail {voicedPct, floorPct, speaking, durS, clip}. Clip is KEPT — play it to
   check if real speech was eaten.
 - perception · `stt:drop` verdict `min-utterance` — voiced span <180ms
@@ -130,9 +130,9 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 
 - `orbit.db` — tables `conv_events`, `obs_sessions`, `obs_turns`, `obs_fts`,
   `obs_requests` (gzipped exact LLM requests, ~1wk byte-ring).
-- `.data/utterance-audio/<dock>/<startedAtMs>.wav` — every utterance clip
+- `.data/utterance-audio/<bot>/<startedAtMs>.wav` — every utterance clip
   incl. dropped (200MB budget).
-- `.data/turn-images/<dock>/<turnId>.jpg` — vision-turn input frames (200MB).
+- `.data/turn-images/<bot>/<turnId>.jpg` — vision-turn input frames (200MB).
 - `.data/enrich-audio/` (PERCEPTION_ENRICH_SAVE=1), `.data/search/` (visual-
   search shots, served via /observability/search-shot).
 - Phone logcat tags: `DOCK_EVT` (event trace incl. `EVT vad-edge/speech-
@@ -143,7 +143,7 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 - Server VAD: voiced ≥0.012 RMS (`STT_SILENCE_RMS`); endpoint 1300ms silence;
   min utterance 180ms; max 60s; preroll 200ms (vad-endpoint.ts).
 - Barge onset: own floor 0.035 RMS, 240ms contiguous, 90ms gap tolerance.
-- Voiced-fraction gate, TWO-TIER (2026-07-23): floor 35% while the dock is
+- Voiced-fraction gate, TWO-TIER (2026-07-23): floor 35% while the bot is
   SPEAKING (`STT_MIN_VOICED_PCT` — TTS echo is the phantom factory), 10%
   otherwise (`STT_MIN_VOICED_PCT_IDLE` — measured: real far-field speech lives
   at 2-33% voiced; 16% of drops at the flat 35% floor carried real words).
@@ -157,8 +157,8 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 
 ## How to debug an incident (recipe)
 
-1. Note the rough time + dock. Open `/#timeline`, pick the window (or curl
-   `/api/observability/incident?dock=…&from=…&to=…&format=md`).
+1. Note the rough time + bot. Open `/#timeline`, pick the window (or curl
+   `/api/observability/incident?bot=…&from=…&to=…&format=md`).
 2. Find the utterance: `stt:final` (what was heard, with STT lag) or a ✕ drop
    (play the clip — was it real speech?).
 3. Follow its `utteranceId` to the brain `addr` verdict (why it did/didn't run)
@@ -175,14 +175,14 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
   base pose/target) = `bodymotion` snapshot stream (Studio + /perception/
   snapshots); live "is it moving" = MotionExecutor.recentlyMoved; body console
   `/#bodylink` (state, /command, /play, lease holder).
-- Dock conditions (ambient faults, e.g. `stt_unreachable` = deaf dock):
+- Bot conditions (ambient faults, e.g. `stt_unreachable` = deaf bot):
   core/conditions.ts; spoken to the user on next interaction; cleared on recovery.
 - Session enrichment (per obs session): build provenance, effective config,
   active models, live system prompt, perception window, gate/addressed
   decisions snapshot — on `GET /observability/sessions/:id`.
-- Tasks (background jobs): `/#tasks` UI; `GET /brain/:dock/instances`; each
+- Tasks (background jobs): `/#tasks` UI; `GET /brain/:bot/instances`; each
   instance writes a task.log (tmux process, docs/tasks.md).
-- Turn replay: `POST /brain/:dock/replay` re-runs a recorded turn through the
+- Turn replay: `POST /brain/:bot/replay` re-runs a recorded turn through the
   LIVE pipeline, no LLM calls (obs ▶ button) — sequencing/demo lever.
 - Feedback bundles: `/#feedback` — user feedback joined to session/turn traces.
 - Cost anomalies: /#cost "Not counted above" footnote = uninstrumented call

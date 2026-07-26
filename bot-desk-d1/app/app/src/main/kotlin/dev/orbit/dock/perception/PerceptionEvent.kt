@@ -108,7 +108,7 @@ sealed class PerceptionEvent {
      * ("Open_Palm", "Closed_Fist", "None", …) or null when no hand is in frame;
      * `score` is its confidence. `palm` is true on the frame an OPEN PALM is
      * detected (rising edge). Drives the on-screen status overlay AND the palm-to-
-     * address/interrupt trigger in DockScreen (mirror of a tap).
+     * address/interrupt trigger in BotScreen (mirror of a tap).
      */
     data class HandGesture(
         val gesture: String?,

@@ -22,7 +22,7 @@ motion targets, drive servos smoothly, report state, stay connected, self-update
   - [3.3 Heartbeat + link health](#33-heartbeat--link-health)
   - [3.4 Staleness tripwire](#34-staleness-tripwire)
 - [4. Motion model (`bodylink_motion.c`)](#4-motion-model-bodylink_motionc)
-- [5. Runtime dock binding](#5-runtime-dock-binding)
+- [5. Runtime bot binding](#5-runtime-bot-binding)
 - [6. Dual-chip build + OTA](#6-dual-chip-build--ota)
 - [7. Config](#7-config)
 - [8. Notable failure modes fixed (history worth keeping)](#8-notable-failure-modes-fixed-history-worth-keeping)
@@ -58,7 +58,7 @@ only couplings.
 ## 2. Boot sequence (`main.c`)
 
 1. **NVS init** — required by `esp_wifi`'s bookkeeping (even with `WIFI_STORAGE_RAM`);
-   also holds the runtime dock binding (§5).
+   also holds the runtime bot binding (§5).
 2. **Servos** — `servo_init_all()` brings PWM up and parks all 4 at center
    (1500 µs) so the lines are settled before anything else.
 3. **Motion runtime** — `bl_motion_init()` (parks each *advertised* part at its
@@ -84,7 +84,7 @@ On connect the body sends a `hello` frame identifying itself:
 ```jsonc
 { "t":"hello", "role":"device",
   "id":"body-<mac>",         // hardware instance = full 6-byte MAC; the station's binding key
-  "dock":"<name>", "component":"body",   // omitted when UNCLAIMED (see §5)
+  "bot":"<name>", "component":"body",   // omitted when UNCLAIMED (see §5); legacy `dock` accepted
   "kind":"dock-body-fw" | "dock-body-fw-c3",   // per-arch OTA target (§6)
   "caps":["servo"],          // the motion executor routes by cap, never by name
   "label":"...", "build":<n> }            // build = the OTA gate (§6)
@@ -117,7 +117,7 @@ Every 10 s the body sends a `heartbeat` carrying the OTA `build` (keeps the
 station's version view fresh without a reconnect) **plus cheap link-health
 metrics**: `rssi` (live signal to the AP), `heap_free`, and `reconnects` (WS
 connects since boot — a rising value = a flapping link). The station folds these
-onto the peer and surfaces them on the dock card / body console — so "why is it
+onto the peer and surfaces them on the bot card / body console — so "why is it
 offline?" is a glance, not a debugging session (the lesson from the C3 range
 debug, §8).
 
@@ -158,18 +158,18 @@ A `set_target` names an absolute pulse width per part + a `duration_ms`. The
 Clamp / out-of-range emits are published back as `event`s (diagnostics; the
 executor pre-clamps so these only fire on profile drift).
 
-## 5. Runtime dock binding
+## 5. Runtime bot binding
 
-The body's dock is **not compiled in** — it's learned from the station and
+The body's bot is **not compiled in** — it's learned from the station and
 persisted to NVS (survives an app-partition reflash; the binding key is the full
-MAC). See `docs/modules/runtime-dock-binding.md` for the full protocol.
+MAC). See `docs/modules/runtime-bot-binding.md` for the full protocol.
 
-- **Unclaimed** (empty NVS) → hello omits `dock`/`component`; the station resolves
+- **Unclaimed** (empty NVS) → hello omits `bot`/`component`; the station resolves
   the binding (or a console claim) and pushes it back in a `welcome`.
-- **Claim** (`welcome{dock:"x"}`) → persist to NVS + **reboot** for a clean reset
+- **Claim** (`welcome{bot:"x"}`) → persist to NVS + **reboot** for a clean reset
   (the one fail-proof way to guarantee no stale in-memory state carries into the
-  new dock). The echoing welcome then matches → no reboot loop.
-- **Unclaim** (`welcome{dock:null}`) → clear NVS + hold center (idle, no reboot);
+  new bot). The echoing welcome then matches → no reboot loop.
+- **Unclaim** (`welcome{bot:null}`) → clear NVS + hold center (idle, no reboot);
   redial UNCLAIMED so we don't re-seed the old binding.
 
 ## 6. Dual-chip build + OTA
@@ -218,5 +218,5 @@ here if a runtime-tunable knob is needed.⟩
   journal (milestones + the deep C3 debugging stories).
 - `bot-desk-d1/bodylink/DESIGN.md` — the original BodyLink protocol message shapes.
 - `docs/ota.md` — the OTA system (build hooks, artifacts, rollback) end-to-end.
-- `docs/modules/runtime-dock-binding.md` — the dock-binding protocol in full.
+- `docs/modules/runtime-bot-binding.md` — the bot-binding protocol in full.
 - `docs/decision-traces/server-brain-impl.md` §5 — the station↔body link design.

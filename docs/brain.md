@@ -1,13 +1,13 @@
-# The brain — the dock's agent: vocabulary, loop & architecture
+# The brain — a Bot's agent: vocabulary, loop & architecture
 
-The **canonical** definition of the dock brain (the user-facing LLM agent, the
-`modules/brain/` module): the vocabulary its loop uses, the loop itself, and where it
+The **canonical** definition of a Bot's agent loop (the user-facing LLM agent, the
+`modules/brain/` module): the vocabulary the loop uses, the loop itself, and where it
 runs today. Other parts of the project **adopt these terms** rather than inventing
 their own — so "turn" and "step" mean the same thing everywhere.
 
-The brain is the upstream TypeScript **[pi](https://github.com/earendil-works/pi)**
-agent runtime — a dependency-free LLM tool-calling loop — embedded in brain
-(`modules/brain/`). It knows nothing about the dock specifically; the station
+The agent runtime is the upstream TypeScript **[pi](https://github.com/earendil-works/pi)**
+agent runtime — a dependency-free LLM tool-calling loop — embedded in the Brain
+(`modules/brain/`). It knows nothing about a Bot specifically; the Brain
 supplies a prompt, a model, a set of tools, and a transport, then subscribes to the
 events it emits.
 
@@ -27,8 +27,8 @@ events it emits.
 
 | Term | Definition | In code (`modules/brain/`) |
 |---|---|---|
-| **Session** | A set of turns that share **one message history** (one conversational context). The history lives in the pi `Agent.state.messages` and persists across turns until the session closes. One **`DockBrainSession` per dock**, opened lazily, idle-closed (summary persisted). | `session.ts` (`DockBrainSession`); `store.ts` (`SessionStore`, JSONL under `.data/brain/`) |
-| **Trigger** | The event that **starts a turn**. pi is trigger-agnostic — a turn starts when the host calls `prompt(...)`. The dock's triggers: **`user`** (speaks/types → `turn-request`), **`task`** (a background job signals), **`self`** (the robot's own perception thought). `trigger.kind` is a plain string on `TurnRequest`. | `TurnRequest.trigger`; `handleTurnRequest` / `enqueueAutonomousTurn` |
+| **Session** | A set of turns that share **one message history** (one conversational context). The history lives in the pi `Agent.state.messages` and persists across turns until the session closes. One **`BotBrainSession` per Bot**, opened lazily, idle-closed (summary persisted). | `session.ts` (`BotBrainSession`); `store.ts` (`SessionStore`, JSONL under `.data/brain/`) |
+| **Trigger** | The event that **starts a turn**. pi is trigger-agnostic — a turn starts when the host calls `prompt(...)`. A Bot's triggers: **`user`** (speaks/types → `turn-request`), **`task`** (a background job signals), **`self`** (the robot's own perception thought). `trigger.kind` is a plain string on `TurnRequest`. | `TurnRequest.trigger`; `handleTurnRequest` / `enqueueAutonomousTurn` |
 | **Turn** | One `prompt()` → the agent's **complete response**: the loop runs until the model stops calling tools (or a stop condition fires). Bracketed by **`TurnStart`** … **`TurnEnd`**. | `#runTurn`; pi `agent_start`/`agent_end` → TurnStart/End |
 | **Step** | One **LLM call plus the tool executions it triggers**, within a turn. A turn is **1 or more** steps: step N+1 happens only because step N's response had tool calls. Bracketed by **`StepStart`** … **`StepEnd`**. | pi `turn_start`/`turn_end` → Step |
 | **LLM call** | A single request/response to the model. Exactly **one per step**. | the pi `streamFn` (pi-ai providers) |
@@ -63,7 +63,7 @@ TurnEnd
 
 - **Stop conditions:** the loop ends a turn when the model returns a response with
   **no tool calls**, or it stops with an error/abort. No built-in step-count cap — the
-  dock bounds a turn with a **wall-clock timeout** (`brainTurnTimeoutMs`) + a
+  Bot bounds a turn with a **wall-clock timeout** (`brainTurnTimeoutMs`) + a
   per-request `max_tokens` cap (`DOCK_MAX_TOKENS`).
 - **One turn at a time:** an `Agent` runs a single turn at a time. A new user
   `turn-request` **supersedes** the in-flight turn (abort, then await the full unwind
@@ -92,12 +92,12 @@ session's inspector matches the live brain-debug stream exactly.
 
 ## Where it runs — current architecture
 
-The brain is **server-side**: the phone is perception + face/voice; the station is the
-brain + body control. **One WebSocket server in the whole system (the station).**
+The agent loop is **server-side**: the phone is perception + face/voice; the Brain is
+the mind + body control. **One WebSocket server in the whole system (the Brain).**
 
 ```
- phone (perception + face/voice)            brain (the one server)
-   mic → VAD/wake → Android STT      ──►   modules/brain/  DockBrainSession (per dock)
+ phone (perception + face/voice)            the Brain (the one server)
+   mic → VAD/wake → Android STT      ──►   modules/brain/  BotBrainSession (per Bot)
    RemoteBrain (thin WS client)               ├ pi Agent + pi-ai streamFn
      ├ turn-request {text,context,image?} ──►  ├ prompt builder + sanitizeHistory
      ├ set_face RPC → FaceController  ◄──►      ├ SentenceStreamer
@@ -120,8 +120,8 @@ brain profiles in the config registry (`brain*` keys); STT/TTS stay on the phone
 now (transcripts up, sentence text down).
 
 **Extension surface** (pi-native — [trace](decision-traces/server-brain-selfmod.md)):
-per-dock **Skills** (progressive disclosure) and full pi **coding tools** (the dock can
-read/modify station code, gated by `brainGrants` + dock-UI confirmation) are built;
+per-Bot **Skills** (progressive disclosure) and full pi **coding tools** (the Bot can
+read/modify the Brain's code, gated by `brainGrants` + Bot-UI confirmation) are built;
 loading third-party extension *modules* is future.
 
 ---

@@ -1,7 +1,7 @@
 # WebSocket Gateway (`core/websocket-gateway.ts`)
 
 > The station's single network switchboard. **One** `WebSocketServer` on `/ws`
-> that every dock app, ESP32 body, browser console, and background task connects
+> that every bot phone app, ESP32 body, browser console, and background task connects
 > to. It bridges sockets to the in-process [event bus](../../brain/server/src/core/bus.ts)
 > and back, tracks every peer's identity + subscriptions, and routes directed
 > traffic against the live peer set.
@@ -43,23 +43,23 @@ job is to:
 - turn a peer's inbound `publish` frame into a `bus.publish` so modules react;
 - turn every bus message into an outbound `event` frame for the topic's
   subscribers — broadcast or **directed** to one peer/address;
-- keep a live **roster** of who's connected, for the console + `/api/docks`;
+- keep a live **roster** of who's connected, for the console + `/api/bots`;
 - detect dead links fast (ping/pong) and protect the process from stalled peers;
-- own **runtime dock binding** (claim / unclaim / displace a device into a dock
-  slot), per [runtime-dock-binding.md](runtime-dock-binding.md).
+- own **runtime bot binding** (claim / unclaim / displace a device into a bot
+  slot), per [runtime-bot-binding.md](runtime-bot-binding.md).
 
 ## Use cases
 
 | Use case | What the hub does | Code |
 |---|---|---|
-| **Device joins** | peer dials `/ws`, sends `hello`, gets a `welcome` with its resolved dock/component; announced on `station` topic (`peer-joined`) | [websocket-gateway.ts:294-345](../../brain/server/src/core/websocket-gateway.ts#L294-L345) |
+| **Device joins** | peer dials `/ws`, sends `hello`, gets a `welcome` with its resolved bot/component; announced on `station` topic (`peer-joined`) | [websocket-gateway.ts:294-345](../../brain/server/src/core/websocket-gateway.ts#L294-L345) |
 | **Topic pub/sub fan-out** | a module publishes to a topic → hub delivers an `event` frame to exactly the peers subscribed to that topic | [websocket-gateway.ts:116-149](../../brain/server/src/core/websocket-gateway.ts#L116-L149) |
-| **Directed delivery** | a tool-call goes to *one* dock's phone via `to` (peer id) or `toAddr` (dock+component), resolved against the live roster at send time | [websocket-gateway.ts:130-136](../../brain/server/src/core/websocket-gateway.ts#L130-L136) |
+| **Directed delivery** | a tool-call goes to *one* bot's phone via `to` (peer id) or `toAddr` (bot+component), resolved against the live roster at send time | [websocket-gateway.ts:130-136](../../brain/server/src/core/websocket-gateway.ts#L130-L136) |
 | **Peer publishes a fact** | inbound `publish` frame → `bus.publish({…, source: peer.id})`; heartbeats also refresh `links`/`build` on the roster | [websocket-gateway.ts:353-373](../../brain/server/src/core/websocket-gateway.ts#L353-L373) |
 | **Liveness** | ping every 2 s; terminate a peer after 3 missed pongs (~6 s dead-link detection); any frame/pong resets the counter | [websocket-gateway.ts:102-112](../../brain/server/src/core/websocket-gateway.ts#L102-L112) |
-| **Roster / directory** | snapshot of announced peers for the console and `/api/docks` | [websocket-gateway.ts:165-181](../../brain/server/src/core/websocket-gateway.ts#L165-L181) |
-| **Claim a device into a dock** | console binds a device id → dock, mutates the live peer in place, pushes a fresh `welcome` so it adopts without reconnecting | [websocket-gateway.ts:192-219](../../brain/server/src/core/websocket-gateway.ts#L192-L219) |
-| **Unclaim / displace** | re-park a device UNCLAIMED, or evict whoever holds a (dock, component) slot so a new claimant can take it | [websocket-gateway.ts:226-256](../../brain/server/src/core/websocket-gateway.ts#L226-L256) |
+| **Roster / directory** | snapshot of announced peers for the console and `/api/bots` | [websocket-gateway.ts:165-181](../../brain/server/src/core/websocket-gateway.ts#L165-L181) |
+| **Claim a device into a bot** | console binds a device id → bot, mutates the live peer in place, pushes a fresh `welcome` so it adopts without reconnecting | [websocket-gateway.ts:192-219](../../brain/server/src/core/websocket-gateway.ts#L192-L219) |
+| **Unclaim / displace** | re-park a device UNCLAIMED, or evict whoever holds a (bot, component) slot so a new claimant can take it | [websocket-gateway.ts:226-256](../../brain/server/src/core/websocket-gateway.ts#L226-L256) |
 | **Backpressure protection** | shed *broadcast* traffic to a peer with >1 MB buffered (sleeping tab, dead phone link); directed frames always send | [websocket-gateway.ts:142-147](../../brain/server/src/core/websocket-gateway.ts#L142-L147) |
 | **Graceful shutdown** | stop the ping timer, terminate every socket, close the WS server so the process can exit on SIGINT/SIGTERM | [websocket-gateway.ts:155-162](../../brain/server/src/core/websocket-gateway.ts#L155-L162) |
 
@@ -68,12 +68,13 @@ job is to:
 - **Singleton.** One `WebSocketGateway` per station process, constructed in
   [main.ts](../../brain/server/src/main.ts) as `new WebSocketGateway(server, bus, bindings)`.
   It owns the only `/ws` `WebSocketServer`.
-- **Bus-decoupled.** The hub depends on the `Bus` and an injected `DockBindings`
+- **Bus-decoupled.** The hub depends on the `Bus` and an injected `BotBindings`
   interface — it imports **no module**. Modules never see sockets; the hub never
   sees module logic. This keeps the protocol layer self-contained.
 - **Identity model (hello v2).** Four deliberately-separate identities per peer:
-  `dock` (tenant), `component` (slot), `kind`+`build` (software/OTA target),
-  `id` (hardware instance). The **address** is `(dock, component)`; state binds
+  `bot` (tenant; legacy wire alias `dock`), `component` (slot), `kind`+`build`
+  (software/OTA target),
+  `id` (hardware instance). The **address** is `(bot, component)`; state binds
   to the address, never the hardware — swap the phone in a slot and sessions
   continue. See [protocol.ts:13-28](../../brain/server/src/core/protocol.ts#L13-L28).
 - **Topic-scoped.** Subscriptions are exact-match on the fixed `Topic` union
@@ -94,7 +95,7 @@ These are the invariants the hub upholds for the rest of the system:
    resolved against the **live** roster at fan-out, so reconnects/hardware swaps
    need nothing special on the send path. ([websocket-gateway.ts:130-136](../../brain/server/src/core/websocket-gateway.ts#L130-L136))
 3. **No self-echo.** A peer never receives its own publishes back
-   (`peer.id === msg.source` is skipped) — this is why the dock's ~15 KB
+   (`peer.id === msg.source` is skipped) — this is why the bot's ~15 KB
    recognize-request photos stopped bouncing back to the phone.
    ([websocket-gateway.ts:137-141](../../brain/server/src/core/websocket-gateway.ts#L137-L141))
 4. **Bounded buffering.** Broadcast traffic to a peer buffered past 1 MB is
@@ -103,11 +104,11 @@ These are the invariants the hub upholds for the rest of the system:
 5. **Fast liveness.** A silently-dead peer is terminated within ~6 s, not at TCP
    timeout. ([websocket-gateway.ts:34-39](../../brain/server/src/core/websocket-gateway.ts#L34-L39))
 6. **Binding is source of truth.** On `hello`, a station-side binding ALWAYS wins
-   over the dock the device asserts — a console claim is never silently
+   over the bot the device asserts — a console claim is never silently
    overwritten by a device's stale compiled-in `DOCK_NAME`. A device-supplied
-   dock only *seeds* a binding when none exists.
+   bot name only *seeds* a binding when none exists.
    ([websocket-gateway.ts:314-319](../../brain/server/src/core/websocket-gateway.ts#L314-L319))
-7. **One device per slot.** A second peer claiming an occupied `(dock, component)`
+7. **One device per slot.** A second peer claiming an occupied `(bot, component)`
    displaces the old one (newest wins); the displaced peer is told and dropped.
    Applies on both `hello` and `claim`. ([websocket-gateway.ts:325-336](../../brain/server/src/core/websocket-gateway.ts#L325-L336),
    [websocket-gateway.ts:248-256](../../brain/server/src/core/websocket-gateway.ts#L248-L256))
@@ -125,7 +126,7 @@ alone.
 
 | `t` | Purpose |
 |---|---|
-| `hello` | announce identity (`role`, `id`, `dock?`, `component?`, `kind?`, `caps?`, `label?`, `build?`) |
+| `hello` | announce identity (`role`, `id`, `bot?` — legacy alias `dock?` — `component?`, `kind?`, `caps?`, `label?`, `build?`) |
 | `subscribe` / `unsubscribe` | add/remove `topics` |
 | `publish` | push a `{topic, kind, payload}` message into the bus |
 
@@ -133,7 +134,7 @@ alone.
 
 | `t` | Purpose |
 |---|---|
-| `welcome` | accepted id + `serverTime` + resolved `dock`/`component` (`dock: null` ⇒ UNCLAIMED) |
+| `welcome` | accepted id + `serverTime` + resolved `bot`/`component` (`bot: null` ⇒ UNCLAIMED; legacy `dock` mirrored) |
 | `event` | fan-out of a topic message (`topic`, `kind`, `payload`, `ts`) |
 | `error` | invalid frame, or "displaced" notice |
 
@@ -142,7 +143,7 @@ alone.
 ```
    dial /ws ──► #onConnect: register pre-hello Peer (announced=false), capture IP
         │
-   hello ─────► #onMessage: set identity; resolve dock (binding wins);
+   hello ─────► #onMessage: set identity; resolve bot (binding wins);
         │       derive component from kind; displace any slot collision;
         │       send welcome; announce peer-joined on `station`
         │
@@ -163,23 +164,23 @@ The hub is constructed once and handed to modules as a `() => hub` accessor (so
 roster-dependent wiring can be built after it):
 
 ```ts
-const bindings = new BindingStore();              // deviceId→dock source of truth
+const bindings = new BindingStore();              // deviceId→bot source of truth
 const hub = new WebSocketGateway(server, bus, bindings);
 
-const directory = new Directory(() => hub.roster());     // dock directory off the roster
-modules.push(docksModule(directory, () => hub, bindings));
+const directory = new Directory(() => hub.roster());     // bot directory off the roster
+modules.push(botsModule(directory, () => hub, bindings));
 modules.push(bodylinkModule({ directory, motion, getHub: () => hub }));
 modules.push(otaModule(() => hub));               // version-compare vs live roster
 ```
 
 The hub's `roster()` is the live-peer source the directory, OTA, bodylink, and
-the perception hub's `resolveDock`/`dockReady` all read.
+the perception hub's `resolveBot`/`botReady` all read.
 
 ## Boundaries (what it does *not* do)
 
 - **No business logic.** It moves frames; modules decide meaning.
-- **No persistence.** The roster is in-memory; the deviceId→dock binding it
-  reads/writes is owned by an injected `DockBindings` store, not the hub.
+- **No persistence.** The roster is in-memory; the deviceId→bot binding it
+  reads/writes is owned by an injected `BotBindings` store, not the hub.
 - **No media.** WebRTC A/V does not flow through the hub — only the `media`
   topic's SDP/ICE **signaling** does. The media plane is the SFU; the
   [Perception Processing Hub](perception-processing-hub.md) taps that.
@@ -188,7 +189,7 @@ the perception hub's `resolveDock`/`dockReady` all read.
 
 - [perception-processing-hub.md](perception-processing-hub.md) — the perception-module fusion point
   that consumes this hub's roster + bus and publishes results back through it.
-- [runtime-dock-binding.md](runtime-dock-binding.md) — the claim/unclaim/displace
+- [runtime-bot-binding.md](runtime-bot-binding.md) — the claim/unclaim/displace
   design the `claim`/`unclaim`/`#displaceFromSlot` methods implement.
 - [decision-traces/server-brain-impl.md](../decision-traces/server-brain-impl.md)
   — hello v2 + the brain's use of directed `agent`-topic frames.

@@ -4,10 +4,15 @@
 > Sim-first; hardware after sim is solid. N-node native; 1-node first.
 >
 > **This is the VISION doc** (architecture + decision log) — kept aspirational.
-> Two things below have since been **renamed / built differently**, noted inline
-> where they appear: **`plat` is now `brain`** (the central service); and
+> Several things below have since been **renamed / built differently**, noted
+> inline where they appear: **`plat` is now `brain`** (the one central Brain);
 > the **agent loop runs server-side** with the perception stack built on the media
-> tap, not the original LiveKit/Whisper/Piper plan. Current state:
+> tap, not the original LiveKit/Whisper/Piper plan; the vocabulary moved to the
+> **v2 one-Brain model** ([inprogress/terminology.md](inprogress/terminology.md))
+> — what this doc calls "a dock" is now a **Bot**, its devices are
+> **BotComponents**, and routing goes by declaration (`resolveFunction`; the
+> old `resolveCap` is gone); and the ROS2 **`node-rover/` is retired** (git
+> history only) — today's rover is the `bot-rover-r1/` sensory POC. Current state:
 > [brain.md](brain.md) (the brain), [media-processing.md](media-processing.md)
 > + [perception-pipeline.md](perception-pipeline.md) (senses),
 > [perception-to-brain.md](perception-to-brain.md) (the bridge), [TODO.md](TODO.md)

@@ -119,7 +119,7 @@ object WebRtcAudio {
         // hardware one. Proven (AecPocTest, residual 0.0002 vs HW-AEC leak): the
         // software AEC cancels the dock's own TTS from the STREAMED mic — but ONLY
         // when the TTS is rendered through THIS module's playout (the loopback fed by
-        // DockTts, see [renderTtsPcm]). HW AEC referenced only the device's vague
+        // BotTts, see [renderTtsPcm]). HW AEC referenced only the device's vague
         // "speaker mix" and left the dock's voice in the WebRTC stream (the station
         // transcribed itself). Software AEC + WebRTC-rendered TTS reference fixes it.
         Timber.i("WebRtcAudio: source=VOICE_COMMUNICATION SOFTWARE-AEC (HW AEC off)")
@@ -249,7 +249,7 @@ object WebRtcAudio {
     // WebRTC track: a sender PC (its own injecting ADM) → a receiver PC on the
     // SHARED factory; the received track is rendered through the production ADM,
     // which both plays it out the speaker AND uses it as the AEC reference.
-    // Proven by AecPocTest (residual 0.0002). DockTts calls [renderTtsPcm].
+    // Proven by AecPocTest (residual 0.0002). BotTts calls [renderTtsPcm].
 
     // TTS PCM awaiting render, as whole byte CHUNKS (not boxed per-byte — that
     // allocated + GC-churned inside the real-time audio callback and made the voice
@@ -349,7 +349,7 @@ object WebRtcAudio {
     }
 
     /** Hold TTS playback (silence within one ADM buffer) without dropping the
-     *  queue — [resumeTtsRender] continues sample-exact. See DockTts.pause(). */
+     *  queue — [resumeTtsRender] continues sample-exact. See BotTts.pause(). */
     fun pauseTtsRender() {
         synchronized(ttsLock) { ttsPaused = true }
     }

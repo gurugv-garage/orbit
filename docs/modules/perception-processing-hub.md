@@ -75,22 +75,22 @@ or a processor that reads frames from another processor's grabber.
 Each emitted `PerceptionResult` is published **twice**
 ([perception-processing-hub.ts:190-195](../../brain/server/src/modules/perception/perception-processing-hub.ts#L190-L195)):
 
-- **directed to the dock** (`to: dockId`) so its brain re-grounds; and
+- **directed to the bot** (`to: <bot>`) so its brain re-grounds; and
 - an **undirected copy** for the console panel + the state aggregator.
 
 Both go on the `perception` topic — so they flow back out through the
-[WebSocket Gateway](websocket-gateway.md) to subscribers (the dock app, the Studio).
+[WebSocket Gateway](websocket-gateway.md) to subscribers (the bot app, the Studio).
 
 ## Use cases
 
 | Use case | What the hub does | Code |
 |---|---|---|
-| **Run vision/STT on a live stream** | media processor subscribes to a dock's RTP, emits snapshots | [perception-processing-hub.ts:105-122](../../brain/server/src/modules/perception/perception-processing-hub.ts#L105-L122) |
+| **Run vision/STT on a live stream** | media processor subscribes to a bot's RTP, emits snapshots | [perception-processing-hub.ts:105-122](../../brain/server/src/modules/perception/perception-processing-hub.ts#L105-L122) |
 | **Run a fact-only processor** | bodymotion/VAD arrive as `client.*` bus facts → `onChannelItem` | [perception-processing-hub.ts:147-162](../../brain/server/src/modules/perception/perception-processing-hub.ts#L147-L162) |
 | **Hot-add / hot-remove a processor** | `register()` starts it on already-live streams and returns an unregister thunk — toggle a stream from the Studio without a restart | [perception-processing-hub.ts:78-101](../../brain/server/src/modules/perception/perception-processing-hub.ts#L78-L101) |
 | **Chain processors** | one processor's output becomes another's input via `ctx.publish` | [perception-processing-hub.ts:176-184](../../brain/server/src/modules/perception/perception-processing-hub.ts#L176-L184) |
 | **Late subscription** | a processor registered *after* a stream went live still gets its RTP (the hub keeps live tracks per `streamId\|kind`) | [perception-processing-hub.ts:88-94](../../brain/server/src/modules/perception/perception-processing-hub.ts#L88-L94), [perception-processing-hub.ts:127-134](../../brain/server/src/modules/perception/perception-processing-hub.ts#L127-L134) |
-| **Gate unclaimed devices** | `#dockReady` skips streams from an unclaimed device so snapshots aren't filed under a raw ws id | [perception-processing-hub.ts:166-170](../../brain/server/src/modules/perception/perception-processing-hub.ts#L166-L170) |
+| **Gate unclaimed devices** | `#botReady` skips streams from an unclaimed device so snapshots aren't filed under a raw ws id | [perception-processing-hub.ts:166-170](../../brain/server/src/modules/perception/perception-processing-hub.ts#L166-L170) |
 | **Stream lifecycle** | `onStreamStart`/`onStreamEnd` fire as producers come and go; per-stream `ctx` cached | [perception-processing-hub.ts:136-143](../../brain/server/src/modules/perception/perception-processing-hub.ts#L136-L143), [perception-processing-hub.ts:166-188](../../brain/server/src/modules/perception/perception-processing-hub.ts#L166-L188) |
 
 ## Properties
@@ -100,12 +100,12 @@ Both go on the `perception` topic — so they flow back out through the
   media module is handed this hub as its tap in `main.ts`, so the SFU stays
   unchanged and unaware that many consumers exist.
 - **Bus-decoupled, callback-injected.** The constructor takes a `Bus`, a
-  `resolveDock(streamId)`, and an optional `dockReady(streamId)` — it imports no
+  `resolveBot(streamId)`, and an optional `botReady(streamId)` — it imports no
   other module, preserving media's portability.
   ([perception-processing-hub.ts:64-74](../../brain/server/src/modules/perception/perception-processing-hub.ts#L64-L74))
 - **The unifying key is the producer peer id.** The SFU keys media by it
   (`streamId`); the bus stamps WS facts with it (`source`). One subscription
-  correlates both transports for the same dock.
+  correlates both transports for the same bot.
   ([processor.ts:11-14](../../brain/server/src/modules/perception/processor.ts#L11-L14))
 - **Source-filtered.** Each processor declares `sources` (or `*`), `mediaKinds`,
   and `channels`; the hub delivers only matching media + facts.
@@ -135,7 +135,7 @@ Both go on the `perception` topic — so they flow back out through the
 5. **No own-emission feedback.** Bus facts whose `source === 'station'` are
    ignored, so the hub never re-ingests its own published results.
    ([perception-processing-hub.ts:148](../../brain/server/src/modules/perception/perception-processing-hub.ts#L148))
-6. **Unclaimed = inert.** While `#dockReady` is false for a stream, no processor
+6. **Unclaimed = inert.** While `#botReady` is false for a stream, no processor
    starts on it — perception waits until the device is claimed and a fresh
    track/fact arrives. ([perception-processing-hub.ts:168-170](../../brain/server/src/modules/perception/perception-processing-hub.ts#L168-L170))
 
@@ -151,7 +151,7 @@ SFU onTrack(streamId, kind, track)
         │
 bus client.<kind> fact ──► #onBusFact → ChannelItem → onChannelItem (fact-only procs start here too)
         │
-processor emits ──► ctx.emit(result) ──► #publishResult ──► perception topic (directed to dock + undirected copy)
+processor emits ──► ctx.emit(result) ──► #publishResult ──► perception topic (directed to bot + undirected copy)
 processor publishes ─► ctx.publish(channel, payload) ──► other interested processors' onChannelItem
         │
 SFU onProducerGone(streamId) ──► onStreamEnd for each processor on the stream; drop tracks/ctx
@@ -167,17 +167,17 @@ perception module registers processors into it:
 ```ts
 processingHub = new PerceptionProcessingHub(
   bus,
-  // resolveDock: stable identity a snapshot is grouped under —
-  //   dock WS peer → dock name; else SFU producer label; else raw streamId.
+  // resolveBot: stable identity a snapshot is grouped under —
+  //   bot WS peer → bot name; else SFU producer label; else raw streamId.
   (streamId) =>
-    hub.roster().find((p) => p.id === streamId)?.dock
+    hub.roster().find((p) => p.id === streamId)?.bot
       ?? labelOf?.(streamId)
       ?? streamId,
-  // dockReady: gate out UNCLAIMED *device* streams; a browser console
+  // botReady: gate out UNCLAIMED *device* streams; a browser console
   // stream (the Studio publishing this laptop) is always ready.
   (streamId) => {
     const peer = hub.roster().find((p) => p.id === streamId);
-    return !peer || peer.role === 'browser' || !!peer.dock;
+    return !peer || peer.role === 'browser' || !!peer.bot;
   },
 );
 
@@ -187,7 +187,7 @@ mediaModule(() => processingHub, …)
 modules.push(perceptionModule(() => processingHub!));
 ```
 
-Both `resolveDock` and `dockReady` read the [WebSocket Gateway](websocket-gateway.md)'s
+Both `resolveBot` and `botReady` read the [WebSocket Gateway](websocket-gateway.md)'s
 live roster — the concrete link between the two hubs.
 
 ## Boundaries (what it does *not* do)
@@ -210,6 +210,6 @@ live roster — the concrete link between the two hubs.
 - [media-processing.md](../media-processing.md) — the `MediaTap` seam and the
   in-process vs sidecar tap shapes.
 - [perception-to-brain.md](../perception-to-brain.md) — how `PerceptionResult`s
-  reach the dock's agent.
-- [runtime-dock-binding.md](runtime-dock-binding.md) — the binding state the
-  `#dockReady` gate reads.
+  reach the bot's agent.
+- [runtime-bot-binding.md](runtime-bot-binding.md) — the binding state the
+  `#botReady` gate reads.

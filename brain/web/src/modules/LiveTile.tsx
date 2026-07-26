@@ -10,7 +10,59 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/station';
 import { useStationClient, useStationEvents } from '../lib/useStation';
 
-export function LiveTile({ streamId, label }: { streamId: string; label: string }) {
+export function LiveTile({ streamId, label, decoded }: { streamId: string; label: string; decoded?: boolean }) {
+  // Decoded sources (the rover's binary /sense ingest) aren't SFU producers —
+  // there's no WebRTC track to consume, so the recvonly PC would wait for a
+  // `viewer-offer` that never arrives and hang at "connecting…" forever. Render
+  // them from the latest-JPEG endpoint instead (the same frames the perception
+  // seam sees). Audio still flows through the pipeline (STT); it just has no
+  // live-listen path here, which is fine for a monitoring tile.
+  if (decoded) return <DecodedTile streamId={streamId} label={label} />;
+  return <SfuTile streamId={streamId} label={label} />;
+}
+
+/** A decoded source rendered from its latest JPEG. Before the first frame lands
+ *  (a just-claimed rover 404s on /frame) we poll slowly and render NO <img> — so
+ *  the browser's broken-image glyph never flashes and we don't hammer 404s at
+ *  5 req/s; once a frame arrives we speed up to ~5 fps. */
+function DecodedTile({ streamId, label }: { streamId: string; label: string }) {
+  const [tick, setTick] = useState(0);
+  const [ok, setOk] = useState(false);
+  useEffect(() => {
+    // slow probe until the first frame; brisk once flowing.
+    const t = setInterval(() => setTick((n) => n + 1), ok ? 200 : 1000);
+    return () => clearInterval(t);
+  }, [ok]);
+  const src = `/api/perception/frame/${encodeURIComponent(streamId)}?t=${tick}`;
+  // Hidden probe <img> drives ok on/off without ever showing a broken glyph.
+  return (
+    <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden', background: '#0b0e16', border: '2px solid #1c2233', aspectRatio: '4 / 3' }}>
+      <img
+        src={src}
+        alt=""
+        onLoad={() => setOk(true)}
+        onError={() => setOk(false)}
+        style={ok
+          ? { width: '100%', display: 'block', aspectRatio: '4 / 3', objectFit: 'cover' }
+          : { display: 'none' }}
+      />
+      {!ok && (
+        <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: '#8aa', fontSize: 13 }}>
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ fontSize: 24, marginBottom: 6, opacity: 0.7 }}>📷</div>
+            waiting for frame…<br />
+            <span style={{ opacity: 0.6, fontSize: 12 }}>{label} · decoded source</span>
+          </div>
+        </div>
+      )}
+      <div style={{ position: 'absolute', top: 6, left: 8, fontSize: 12, color: '#cbd5e1', textShadow: '0 1px 2px #000' }}>
+        <span className="mono">{label}</span> <span style={{ opacity: 0.6 }}>· decoded</span>
+      </div>
+    </div>
+  );
+}
+
+function SfuTile({ streamId, label }: { streamId: string; label: string }) {
   const client = useStationClient();
   const videoRef = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);

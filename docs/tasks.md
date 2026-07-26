@@ -2,7 +2,7 @@
 
 **Status: BUILT + tested. As-built reference.**
 
-A **task** is a long-running background job the dock brain authors, runs, and
+A **task** is a long-running background job a Bot's brain authors, runs, and
 supervises — *"remind me every 5 minutes to drink water"*, *"tell me in 10 minutes
 to take a bath"*. Each running task is its **own OS process** that connects back to
 the station over the existing WebSocket; all parent↔task communication is messages
@@ -62,7 +62,7 @@ server/src/tasks/
   packaged/<name>/task.ts   committed, hand-vetted definitions (remind-after, remind-every)
   generated/<name>/task.ts  LLM-authored definitions (gitignored; .gitkeep only)
 
-.data/brain/<dock>/tasks/<instanceId>/
+.data/brain/<bot>/tasks/<instanceId>/
   checkpoint.json           the task's persisted this.state (resume reloads it)
   task.log                  supervisor lifecycle notes + child stdout/stderr
   proc.log                  the task's own stdout/stderr (tmux runner only)
@@ -118,7 +118,7 @@ parent agent, and nothing more):
 | `await this.askAgentInput(prompt)` | ask the user and AWAIT their answer (the STUCK path) |
 | `this.finish(summary?)` / `this.errored(why)` | the terminal outcome |
 | `await this.sleep(ms \| "5s")` | wait. **NOT interruptible** — a stop kills the whole process |
-| `await this.getAgent()` / `await this.ask(content)` | **the task's OWN LLM** — a ready-to-use pi Agent (the dock's model + env key, lazy-loaded). `ask([{type:'text',…}])` is the one-shot; `getAgent()` for multi-turn/tools. Spend rolls up in the dock's Cost tab |
+| `await this.getAgent()` / `await this.ask(content)` | **the task's OWN LLM** — a ready-to-use pi Agent (the Bot's model + env key, lazy-loaded). `ask([{type:'text',…}])` is the one-shot; `getAgent()` for multi-turn/tools. Spend rolls up in the Bot's Cost tab |
 
 ### Direct vs. the wire — the rule for reaching the station
 
@@ -154,8 +154,8 @@ is now `this.memory`, direct.)
 power"; capability helpers (`this.frame`, `this.move`) advertise "this crosses to the
 station's live state." A task author reads the method and knows which side they're on.
 
-`this.memory` is **dock-scoped** — the dock is bound from the task's verified identity,
-never an argument, so a task can only touch its own dock's beliefs (`memory.test.ts`).
+`this.memory` is **bot-scoped** — the Bot is bound from the task's verified identity,
+never an argument, so a task can only touch its own Bot's beliefs (`memory.test.ts`).
 
 **One-shot vs. recurring is just code.** A one-time job does its work then calls
 `this.finish()` so it stops; a recurring job loops forever and is ended by a stop.
@@ -165,8 +165,9 @@ The harness imposes no cadence — `sleep`, `while`, the loop are the author's c
 
 ## 3. The wire contract (the `tasks` topic)
 
-A task peer says hello as `{ role: 'task', dock, component: 'task:<instanceId>' }`
-so `(dock, component)` is its routable address, then publishes/receives on the
+A task peer says hello as `{ role: 'task', bot, component: 'task:<instanceId>' }`
+(the wire accepts legacy `dock` for `bot`) so `(bot, component)` is its routable
+address, then publishes/receives on the
 `tasks` topic. The brain module routes inbound frames to the supervisor and pushes
 directed frames back by `toAddr`.
 
@@ -190,7 +191,7 @@ directed frames back by `toAddr`.
 | `input` | `provide_input` / answer a stuck task | resolves the awaiting `askAgentInput` |
 | `stop` | (courtesy) | the task exits; the real stop is the supervisor killing the process |
 
-**Identity** is passed to the spawned process via env — `STATION_WS`, `TASK_DOCK`,
+**Identity** is passed to the spawned process via env — `STATION_WS`, `TASK_BOT`,
 `TASK_INSTANCE_ID`, `TASK_NAME`, `TASK_SESSION_ID`. **No token, no auth layer** (a
 task is a local process the station itself spawned).
 
@@ -198,19 +199,19 @@ task is a local process the station itself spawned).
 
 ## 4. The supervisor (`modules/brain/tasks/supervisor.ts`)
 
-Owns running instances per dock (an in-memory `#byId` map) and drives the
+Owns running instances per Bot (an in-memory `#byId` map) and drives the
 lifecycle. It never touches the WebSocket directly — the brain module routes task
 frames in via `onFrame()` and the supervisor pushes `init`/`input` down via the
 injected `sendToTask()`.
 
 ```
-start(dock, name, filePath, params, parentSessionId)  mint instanceId, spawn the process → instanceId
+start({ bot, name, filePath, params, parentSessionId })  mint instanceId, spawn the process → instanceId
 stop(id)        kill the process; state → stopped (no-op + idempotent if already terminal)
 resume(id)      respawn from checkpoint (refuses done/errored — would re-run a finished job)
 pause(id)       = stop (a free-running process has no mid-run pause)
 restart(id)     stop + resume
 provideInput(id, answer)   only delivers to a STUCK task; state → running
-stopForParent(dock, sessionId)   the session-end cascade (skips already-terminal)
+stopForParent(bot, sessionId)   the session-end cascade (skips already-terminal)
 list / get / status / logTail / countRunning / hasRunningUnder
 ```
 
@@ -250,7 +251,7 @@ station**, on either runner.
 ## 5. Parent injection — task signals become autonomous turns
 
 A task's `notify` / `finish` / `errored` / `stuck` reaches the user by landing a
-**station-originated turn** in the dock's conversational session, with
+**Brain-originated turn** in the Bot's conversational session, with
 `trigger.kind: 'task'` (`onTaskSignal` in `index.ts` → `enqueueAutonomousTurn` in
 `session.ts`). The brain composes it with the normal turn lifecycle:
 
@@ -260,7 +261,7 @@ A task's `notify` / `finish` / `errored` / `stuck` reaches the user by landing a
   autonomous turn may start, so a task doesn't barge into a rapid exchange.
 - Stale task news is dropped (`expiresAt`, 120s).
 - The accepted turn-status carries `autonomous: true`; the phone adopts it
-  (`RemoteBrain.kt`) so the dock speaks the update unprompted. Old app + new station
+  (`RemoteBrain.kt`) so the Bot speaks the update unprompted. Old app + new station
   degrades gracefully (task turns silent, not broken).
 
 A `stuck` task's prompt is delivered the same way, with a nudge to call
@@ -274,7 +275,7 @@ The brain gets a small tool set (only when `brainTaskMax > 0`; built per-session
 `tasks/tools.ts`). Definition tools take a `name`; instance tools take an
 `instanceId`.
 
-- **`list_tasks`** — available definitions (packaged + generated) AND this dock's
+- **`list_tasks`** — available definitions (packaged + generated) AND this Bot's
   running instances. Browse before authoring; **reuse** before creating.
 - **`run_task`** `{ name, params }` — start an instance. Validates `params` against
   the manifest and refuses a missing/ill-typed required value (the LLM is expected
@@ -329,7 +330,7 @@ This is forward-looking; today `write_task` does step 4's typecheck only.
 
 ## 7. Lifetime, config, REST, console
 
-**Lifetime.** Tasks belong to the dock's one conversational session
+**Lifetime.** Tasks belong to the Bot's one conversational session
 (`parentSessionId`). **Ending the session stops every task under it** (the cascade —
 `stopForParent`). An open task keeps the session alive (idle-close is skipped while
 `hasRunningTasks`). Tasks are processes, **not** pi sessions — the store has no
@@ -339,26 +340,26 @@ task-session concept.
 
 | key | type | default | meaning |
 |---|---|---|---|
-| `brainTaskMax` | int 0–10 | `3` | max concurrent instances per dock; `0` disables the tools entirely |
+| `brainTaskMax` | int 0–10 | `3` | max concurrent instances per Bot; `0` disables the tools entirely |
 | `brainTaskSettleMs` | int 0–10000 | `1500` | quiet gap before an autonomous task turn may start |
 | `brainTaskRunner` | `child` \| `tmux` | `child` | how task processes run (see §4) |
 
-**REST** (under `/api/brain`, all instance-by-id routes are dock-scoped — dockA
-cannot touch dockB's tasks):
+**REST** (under `/api/brain`, all instance-by-id routes are bot-scoped — one Bot
+cannot touch another Bot's tasks):
 
 ```
 GET  /tasks                              all definitions (name, description, params, source)
 GET  /tasks/:name                        one definition (+ manifest + goal)
-GET  /:dock/instances                    running instances for the dock
-POST /:dock/instances                    start ({ name, params }); 409 if no open session
-GET  /:dock/instances/:id                detail (info + status + log)
-GET  /:dock/instances/:id/{status,logs}  pull surface / log tail
-POST /:dock/instances/:id/{pause,resume,stop,restart}
-POST /:dock/instances/:id/input          { answer } → provide_input
+GET  /:bot/instances                     running instances for the Bot
+POST /:bot/instances                     start ({ name, params }); 409 if no open session
+GET  /:bot/instances/:id                 detail (info + status + log)
+GET  /:bot/instances/:id/{status,logs}   pull surface / log tail
+POST /:bot/instances/:id/{pause,resume,stop,restart}
+POST /:bot/instances/:id/input           { answer } → provide_input
 ```
 
 **Console** (`web/src/modules/Brain.tsx`, the Tasks panel): a **DEFINITIONS** list
-(name + description + a params JSON editor + "▶ run on \<dock>") and a **RUNNING**
+(name + description + a params JSON editor + "▶ run on \<bot>") and a **RUNNING**
 list (instance id + state badge; click → status, live log tail, the lifecycle
 buttons, and — when `stuck` — the prompt + an answer box). Note a panel run needs
 an **open session** (the same 409 guard), which opens on the first chat turn.

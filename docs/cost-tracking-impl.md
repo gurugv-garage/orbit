@@ -1,7 +1,7 @@
 # Cost tracking — implementation plan
 
 **Goal:** a **Cost** tab in the Orbit console showing total LLM spend with
-breakdowns by **source** (dock), **kind** (user session vs task), **model**, and
+breakdowns by **source** (bot), **kind** (user session vs task), **model**, and
 **time** — drillable down to the existing session/turn traces.
 
 **Status:** BUILT + verified (2026-06-15). All four pieces shipped; 176 server
@@ -12,8 +12,8 @@ non-zero cost). Decisions locked: full obs-event model for tasks;
 by-source/kind/time dashboard; new top-level Cost tab.
 
 **As-built notes / follow-ups:**
-- Task spend rolls up under the dock via a self-declared `AgentEventDto.source`
-  (a task's WS peer id is `task-<instance>`, not the dock; obs ingest honors the
+- Task spend rolls up under the bot via a self-declared `AgentEventDto.source`
+  (a task's WS peer id is `task-<instance>`, not the bot; obs ingest honors the
   explicit `source` — [observability/index.ts](../brain/server/src/modules/observability/index.ts)).
   Capture is a `prompt()` wrapper in `getAgent()`
   ([task.ts](../brain/server/src/tasks/_harness/task.ts)) so BOTH
@@ -51,7 +51,7 @@ pi computes the cost of **one LLM call** (token counts × its model pricing tabl
 and hands it back on every `AssistantMessage.usage` (`pi-ai` `Usage`: input /
 output / cacheRead / cacheWrite tokens + a parallel `cost` block summing to
 `cost.total`). **Aggregation is ours** — pi has no tracker/accumulator and no
-notion of "spend by dock/task". So: pi = per-call numbers (already flowing); we
+notion of "spend by bot/task". So: pi = per-call numbers (already flowing); we
 own capture → persistence → aggregation → UI. This mirrors what the Brain view
 already does for a single turn ([Brain.tsx:500](../brain/web/src/modules/Brain.tsx#L500)),
 just widened to "everything, grouped".
@@ -86,14 +86,14 @@ lands in the same Session→Turn→Step tree the Brain view + aggregation read.
   totalTokens, cost}`) → `TurnEnd`.
   - `sessionId`: a synthetic per-instance id, e.g. `task:<name>:<instanceId>` (so
     one task instance = one obs "session"; each `ask` = one turn/step).
-  - `source`: the **dock** (so task spend rolls up under the same dock as its
+  - `source`: the **bot** (so task spend rolls up under the same bot as its
     user sessions).
   - Emit via a new `#shipObs(kind, data)` on the task base class that does
     `#send({ t:'publish', topic:'obs', kind:'event', payload: <AgentEventDto> })`.
 - The obs store already ingests WS `obs` events from any peer
   ([observability/index.ts:45](../brain/server/src/modules/observability/index.ts#L45))
   with `source = msg.source`. **One subtlety:** the task connects as role `task`;
-  confirm `msg.source` for a task peer resolves to the dock (or pass the dock
+  confirm `msg.source` for a task peer resolves to the bot (or pass the bot
   explicitly in the event and have ingest honor it). Verify in the hub before
   wiring.
 - Keep it cheap: tasks that never call the LLM emit nothing. No new storage —
@@ -134,7 +134,7 @@ assert `costRollup` group sums; an endpoint test for the route shapes.
 - Layout: a window selector (last 24h / 7d / 30d) →
   - headline total ($) + token totals,
   - a stacked time-series (cost per day, split by kind: user vs task),
-  - breakdown tables: **by source (dock)**, **by kind**, **by model**,
+  - breakdown tables: **by source (bot)**, **by kind**, **by model**,
   - each row drills to the existing Brain/Observability session views
     (link by sessionId — task sessions open the same trace tree).
 - Reuse `fmtCost` and the cost styling already in

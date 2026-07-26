@@ -43,13 +43,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.orbit.dock.BuildConfig
 import dev.orbit.dock.agent.AgentState
-import dev.orbit.dock.agent.DockTools
+import dev.orbit.dock.agent.BotTools
 import dev.orbit.dock.agent.RemoteBrain
 import dev.orbit.dock.perception.FaceTracker
 import dev.orbit.dock.perception.PerceptionBus
 import dev.orbit.dock.perception.PerceptionEvent
 import dev.orbit.dock.service.PerceptionService
-import dev.orbit.dock.tts.DockTts
+import dev.orbit.dock.tts.BotTts
 import dev.orbit.dock.ui.devbar.DevBarHost
 import dev.orbit.dock.ui.face.FaceController
 import dev.orbit.dock.ui.face.FaceState
@@ -64,7 +64,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 
 @Composable
-fun DockScreen() {
+fun BotScreen() {
     val ctx = LocalContext.current
     // Haptic listening-cue vibrator (replaces the TTS-colliding beep). Idempotent.
     remember(ctx) { dev.orbit.dock.ui.face.HapticCue.init(ctx); Unit }
@@ -91,7 +91,7 @@ fun DockScreen() {
     // on turn-settle (action-only turns must not leave the user's words on screen).
     val wiringRef = remember { object { var value: PerceptionWiring? = null } }
     val tts = remember {
-        DockTts(
+        BotTts(
             ctx, controller,
             onSpeakingChanged = { speaking ->
                 agentRef.value?.setSpeaking(speaking)
@@ -132,7 +132,7 @@ fun DockScreen() {
     // null ⇒ UNCLAIMED — drives the "claim me in the console" hint.
     var boundDock by remember {
         mutableStateOf(
-            dev.orbit.dock.station.DockBindingCache.resolveInitial(ctx, BuildConfig.DOCK_NAME),
+            dev.orbit.dock.station.BotBindingCache.resolveInitial(ctx, BuildConfig.DOCK_NAME),
         )
     }
     // Set true the moment we learn our dock CHANGED (a console move). Drives a
@@ -157,7 +157,7 @@ fun DockScreen() {
         if (shownImage?.second == expiry) shownImage = null
     }
     val tools = remember(controller, tts) {
-        DockTools(
+        BotTools(
             controller,
             tts,
             onSubtitle = { botSubtitle = it },
@@ -250,7 +250,7 @@ fun DockScreen() {
                             dev.orbit.dock.perception.PerceptionEvent.Transcript(text, isFinal = true)
                         else null
                     }
-                    // Reconnect snapshot: the whole DockWorldState is the payload
+                    // Reconnect snapshot: the whole BotWorldState is the payload
                     // (no inner wrapper). Re-ground identity + presence from it.
                     "snapshot" -> {
                         val present = prim(envelope, "present")?.content?.toBooleanStrictOrNull() ?: false
@@ -310,7 +310,7 @@ fun DockScreen() {
                     // session id/logs, brain). Covers both first-claim (prev == null)
                     // and move (prev != learned). docs/modules/runtime-dock-binding.md
                     learnedDock != null && learnedDock != prev -> {
-                        dev.orbit.dock.station.DockBindingCache.set(ctx, learnedDock)
+                        dev.orbit.dock.station.BotBindingCache.set(ctx, learnedDock)
                         Timber.w("claimed dock '$prev' → '$learnedDock' — restarting app")
                         restarting = true
                         dev.orbit.dock.station.AppRestart.now(ctx)
@@ -319,7 +319,7 @@ fun DockScreen() {
                     // no restart (user choice): clear cache so nothing resurrects.
                     learnedDock == null && prev != null -> {
                         boundDock = null
-                        dev.orbit.dock.station.DockBindingCache.clear(ctx)
+                        dev.orbit.dock.station.BotBindingCache.clear(ctx)
                     }
                     // else: welcome echoing our current dock on a plain reconnect — no-op.
                 }
@@ -360,7 +360,7 @@ fun DockScreen() {
     }
     // The brain facade: turns go UP to the station's LLM loop; speak/tool/status
     // frames come back DOWN (StationLink.onAgentFrame above). Same surface as
-    // the old on-phone DockAgent, so everything below is unchanged.
+    // the old on-phone BotAgent, so everything below is unchanged.
     val agent = remember(tools) {
         RemoteBrain(
             tools,
@@ -689,7 +689,7 @@ fun DockScreen() {
             PerceptionBus.emit(PerceptionEvent.WakeWord(label = "(barge-in)"))
             tts.stop()   // emits the Speaking(false) edge itself (SpeakingEdgeGate)
             agentRef.value?.stop()
-            // tts.stop()'s wind-down calls face.silence() (DockTts.finishUtterance),
+            // tts.stop()'s wind-down calls face.silence() (BotTts.finishUtterance),
             // which RACES the station's incoming conversation→listening glow update —
             // leaving "stopped speaking but not visibly listening". A barge-in IS a
             // transition INTO listening, so assert it locally now; the station's frame

@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Parses the station's `perception`/`recognize-result` frame into a
- * [RecognizeOutcome]. Pulled out of DockScreen so the wire-shape handling is
+ * [RecognizeOutcome]. Pulled out of BotScreen so the wire-shape handling is
  * unit-tested ([RecognizeResultParserTest]) — a malformed or partial frame must
  * degrade to "unknown", never crash the screen's frame handler.
  *

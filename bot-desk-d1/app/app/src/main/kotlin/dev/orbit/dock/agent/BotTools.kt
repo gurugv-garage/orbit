@@ -35,7 +35,7 @@ data class RecognizeOutcome(
  * reader. Side effects fan out to UI state flows + the Android TextToSpeech
  * engine (which has its own thread).
  */
-class DockTools(
+class BotTools(
     private val face: FaceController,
     private val tts: Speaker,
     private val onSubtitle: (String) -> Unit,
@@ -79,7 +79,7 @@ class DockTools(
         tts.onTurnBegin()
         // Do NOT optimistically set Speaking here. The model may take seconds
         // (or hang) before any audio — showing "Speaking" the whole time looks
-        // like the dock is stuck talking silently. DockTts.onStart() flips the
+        // like the dock is stuck talking silently. BotTts.onStart() flips the
         // face to Speaking the instant real audio begins; until then the
         // AgentState (Thinking) drives the status display.
         onSubtitle("")
@@ -90,7 +90,7 @@ class DockTools(
 
     /**
      * Settle the dock at the end of a turn. If the turn SPOKE, TTS owns the
-     * wind-down (DockTts.onSpeakingChanged(false) → face.silence()). If the turn
+     * wind-down (BotTts.onSpeakingChanged(false) → face.silence()). If the turn
      * only ACTED or produced nothing (no TTS callback will ever fire), settle
      * here: drop the face out of Listening/Speaking and clear the stale subtitle
      * so the UI doesn't freeze on the user's transcript / a half state.

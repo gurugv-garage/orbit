@@ -15,7 +15,7 @@ RATE="${4:-150}"
 BASE="${STATION_BASE:-http://127.0.0.1:8099}"
 
 # baseline: count of heard-speech + assistant turns BEFORE this turn
-read -r H0 R0 < <(curl -s -m3 "$BASE/api/perception/snapshots?limit=80&dock=$DOCK" -o /tmp/_s0.json 2>/dev/null
+read -r H0 R0 < <(curl -s -m3 "$BASE/api/perception/snapshots?limit=80&bot=$DOCK" -o /tmp/_s0.json 2>/dev/null
   curl -s -m3 "$BASE/api/brain/$DOCK/history" -o /tmp/_h0.json 2>/dev/null
   python3 - <<'PY'
 import json
@@ -47,7 +47,7 @@ say -v "$VOICE" -r "$RATE" "$LINE"
 END=$(( $(date +%s) + 25 ))
 while [ "$(date +%s)" -lt "$END" ]; do
   sleep 2
-  curl -s -m3 "$BASE/api/perception/snapshots?limit=80&dock=$DOCK" -o /tmp/_s1.json 2>/dev/null || true
+  curl -s -m3 "$BASE/api/perception/snapshots?limit=80&bot=$DOCK" -o /tmp/_s1.json 2>/dev/null || true
   curl -s -m3 "$BASE/api/brain/$DOCK/history" -o /tmp/_h1.json 2>/dev/null || true
   OUT=$(python3 - "$H0" "$R0" <<'PY'
 import json,sys

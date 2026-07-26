@@ -20,7 +20,7 @@ import java.io.Closeable
  * A short consecutive-frame confirmation guards against single-frame misreads.
  *
  * Emits a [PerceptionEvent.HandGesture] each (throttled) frame for the overlay,
- * with `palm = true` on the firing frame. Consumed by DockScreen (address /
+ * with `palm = true` on the firing frame. Consumed by BotScreen (address /
  * interrupt / stop, mirror of a tap) + the CameraPreview overlay.
  *
  * Runs in IMAGE mode (synchronous `recognize()`), called from the FaceTracker's

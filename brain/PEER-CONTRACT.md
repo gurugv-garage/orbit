@@ -1,13 +1,19 @@
-# Peer contract — what the dock app + ESP32 send to brain
+# Peer contract — what the bot app + ESP32 send to brain
 
-The exact frames a **real** dock app and a **real** ESP32 send so they show up
-correctly in the station (dock grouping, body-address brokering, agent traces,
+The exact frames a **real** phone app and a **real** ESP32 send so they show up
+correctly in the station (bot grouping, body-address brokering, agent traces,
 body console). Source of truth: [`server/src/core/protocol.ts`](server/src/core/protocol.ts).
+
+> **Wire key:** a device names its bot with **`bot`** in `hello`
+> (`{ "bot": "anne-bot" }`). The legacy key **`dock`** is still accepted — the
+> gateway normalizes `bot ?? dock` on hello — and station→device frames
+> (`welcome`, `presence`) mirror the value under both `bot` and `dock` until
+> the fleet reflashes. New clients send `bot`.
 
 > **Status: both sides implemented.**
 > - ESP32 station-client: `bot-desk-d1/body-firmware/dock_body_v0/src/station_link.{c,h}`
 >   (wired in `main.c`; compiles). Phone-facing :17317 server unchanged.
-> - Dock app: `bot-desk-d1/app/.../dock/station/StationLink.kt` +
+> - Phone app: `bot-desk-d1/app/.../dock/station/StationLink.kt` +
 >   `DockAgent.shipToStation()` (wired in `DockScreen.kt`; compiles).
 > - Both flip on only when their station URL is set, and fall back to baked-in
 >   config otherwise (see below). The exact frames below were replayed against a
@@ -39,7 +45,7 @@ body console). Source of truth: [`server/src/core/protocol.ts`](server/src/core/
             └───▲───────────────▲──────────────────▲───────┘
     dials in    │   dials in    │      browser ────┘
         ┌───────┴──┐      ┌──────┴───────┐
-        │ dock app │      │   ESP32      │
+        │ phone app│      │   ESP32      │
         └────┬─────┘      │ (also a WS   │
              │  dials     │  SERVER for  │
              └───────────▶│  the phone   │  ws://<esp32>:17317
@@ -53,7 +59,7 @@ station never connects out to the ESP32.
 
 ---
 
-## 1. Dock app (Android) → station
+## 1. Phone app (Android) → station
 
 Connect to the station WS (e.g. `ws://10.0.2.2:8099/ws` from the emulator,
 `ws://<laptop-lan-ip>:8099/ws` from a device — the station banner prints these).
@@ -61,16 +67,18 @@ Connect to the station WS (e.g. `ws://10.0.2.2:8099/ws` from the emulator,
 **On open — `hello`:**
 ```json
 { "t": "hello", "role": "app", "id": "anne-bot-app",
-  "dock": "anne-bot", "label": "anne-bot phone" }
+  "bot": "anne-bot", "label": "anne-bot phone" }
 ```
+(Deployed builds may still send `"dock": "anne-bot"` — accepted as a legacy
+alias for `bot`.)
 
 **Subscribe to what it cares about:**
 ```json
 { "t": "subscribe", "topics": ["config", "station"] }
 ```
-- `station` → receives `dock-updated` events; reads `payload.bodyAddr` to learn
+- `station` → receives `bot-updated` events; reads `payload.bodyAddr` to learn
   where its ESP32 is (instead of the baked-in IP). See §3.
-- `config` → receives `changed` / `snapshot` pushes for the `dock` scope.
+- `config` → receives `changed` / `snapshot` pushes for the bot's scope.
 
 **Publish agent-core events** as the loop runs (one per `AgentEvent`):
 ```json
@@ -97,7 +105,7 @@ Connect to the configured station WS.
 **On open — `hello`** (note `bodyAddr` = its own phone-facing server):
 ```json
 { "t": "hello", "role": "firmware", "id": "anne-bot-esp32",
-  "dock": "anne-bot", "label": "anne-bot body",
+  "bot": "anne-bot", "label": "anne-bot body",
   "bodyAddr": "192.168.1.42:17317" }
 ```
 
@@ -131,11 +139,11 @@ from the phone.)
 
 ---
 
-## 3. What the station hands back — `dock-updated`
+## 3. What the station hands back — `bot-updated`
 
-Whenever a dock's membership changes, the station publishes on `station`:
+Whenever a bot's membership changes, the station publishes on `station`:
 ```json
-{ "t": "event", "topic": "station", "kind": "dock-updated",
+{ "t": "event", "topic": "station", "kind": "bot-updated",
   "payload": {
     "name": "anne-bot",
     "bodyAddr": "192.168.1.42:17317",
@@ -143,7 +151,7 @@ Whenever a dock's membership changes, the station publishes on `station`:
     "firmware": { "role": "firmware", "id": "anne-bot-esp32", "online": true }
   } }
 ```
-The app watches for `payload.name === <its dock>` and, if `payload.bodyAddr` is
+The app watches for `payload.name === <its bot>` and, if `payload.bodyAddr` is
 present, uses it to reach its ESP32 — **overriding the baked-in IP**. If it never
 arrives (station down, or no firmware registered), the app keeps the baked-in IP.
 That's the whole handshake.
@@ -154,10 +162,10 @@ That's the whole handshake.
 
 | Frame | From | Purpose |
 |---|---|---|
-| `hello {role,id,dock?,bodyAddr?,label?}` | peer | announce + join a dock |
+| `hello {role,id,bot?,bodyAddr?,label?}` (legacy alias: `dock`) | peer | announce + join a bot |
 | `subscribe {topics}` / `unsubscribe` | peer | topic interest |
 | `publish {topic,kind,payload}` | peer | feed a topic (obs events, body state…) |
-| `welcome {id,serverTime}` | station | hello ack |
+| `welcome {id,serverTime,bot?}` (mirrors `dock`) | station | hello ack |
 | `event {topic,kind,payload,ts}` | station | fan-out to subscribers |
 | `error {message}` | station | bad frame |
 

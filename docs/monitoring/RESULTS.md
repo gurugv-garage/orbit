@@ -22,8 +22,8 @@ the last few entries and tell whether anything moved.
    `probe.mjs suppressed-barges | dropped-speech | endpoint-lag | tts-delay | followup-chains`
    (`dropped-speech` needs the STT sidecar on :8078).
 4. Pull evidence for anything still unexplained —
-   `GET /api/observability/incident?dock&from&to&format=md`, and for hearing issues
-   the clip at `GET /api/perception/utterance-audio/<dock>/<audioStartMs>`.
+   `GET /api/observability/incident?bot&from&to&format=md`, and for hearing issues
+   the clip at `GET /api/perception/utterance-audio/<bot>/<audioStartMs>`.
 5. **Read every recorded feedback in the window** (`feedback.items` in the
    collect output; full dump at `GET /api/feedback/<id>`). Open the flagged
    turn in the Timeline, classify it against known-open issues or open a new

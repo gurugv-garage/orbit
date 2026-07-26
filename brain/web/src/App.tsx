@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useConnected } from './lib/useStation';
 
-/** "up 3h 12m" chip under the brand — one fetch of the Brain's start time,
- *  then a local 30s ticker (no polling; drift-free since it's an absolute). */
-function Uptime() {
+/** "up 3h 12m" — one fetch of the Brain's start time, then a local 30s ticker
+ *  (no polling; drift-free since it's an absolute). Returns display text +
+ *  a title (absolute start time) so callers place it where they like. */
+function useUptime(): { text: string | null; title: string } {
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [, tick] = useState(0);
   useEffect(() => {
@@ -24,13 +25,13 @@ function Uptime() {
     const r = setInterval(() => { if (got) clearInterval(r); else load(); }, 15_000);
     return () => { alive = false; clearInterval(t); clearInterval(r); };
   }, []);
-  if (!startedAt) return null;
+  if (!startedAt) return { text: null, title: '' };
   let s = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
   const d = Math.floor(s / 86400); s -= d * 86400;
   const h = Math.floor(s / 3600); s -= h * 3600;
   const m = Math.floor(s / 60);
   const txt = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
-  return <small style={{ display: 'block', opacity: 0.55, fontSize: 10 }} title={new Date(startedAt).toLocaleString()}>up {txt}</small>;
+  return { text: `up ${txt}`, title: new Date(startedAt).toLocaleString() };
 }
 import { BotStatus } from './components/BotStatus';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -90,7 +91,9 @@ function currentHash(): string {
 export function App() {
   const [view, setView] = useState(currentHash());
   const [navOpen, setNavOpen] = useState(false);
+  const [botsOpen, setBotsOpen] = useState(false);
   const connected = useConnected();
+  const uptime = useUptime();
 
   useEffect(() => {
     const onHash = () => setView(currentHash());
@@ -114,7 +117,6 @@ export function App() {
             <div>
               <h1>orbit&nbsp;brain</h1>
               <small>one brain · many bots</small>
-              <Uptime />
             </div>
           </div>
           <ul className="navlist">
@@ -126,14 +128,26 @@ export function App() {
               </li>
             ))}
           </ul>
-          <div className="side-bots-wrap">
-            <div className="side-section-label">Bots</div>
-            <BotStatus />
-          </div>
-          <div className="side-foot">
+          {/* Bots panel: a collapsible drawer above the footer. Collapsed by
+              default so the 20-item nav always fits; expand via the footer.
+              When open it scrolls internally (flex:1 + overflow) so a long
+              fleet never pushes the footer off-screen. */}
+          {botsOpen && (
+            <div className="side-bots-wrap">
+              <div className="side-section-label">Bots</div>
+              <BotStatus />
+            </div>
+          )}
+          <button
+            className="side-foot"
+            onClick={() => setBotsOpen((o) => !o)}
+            title={botsOpen ? 'Hide bots' : 'Show bots'}
+          >
             <span className={`dot ${connected ? 'on' : 'off'}`} />
             {connected ? 'connected' : 'reconnecting…'}
-          </div>
+            {uptime.text && <span className="side-foot-up" title={uptime.title}>· {uptime.text}</span>}
+            <span className="side-foot-caret">{botsOpen ? '▾' : '▸'}</span>
+          </button>
         </nav>
         <div className="scrim" onClick={() => setNavOpen(false)} />
         <main>

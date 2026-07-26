@@ -25,7 +25,7 @@ object AuroraFace : Face {
     override val id = "aurora"
     override val label = "Aurora"
     override val voice = VoiceProfile(pitch = 1.05f, rate = 1.0f)
-    override val palette = FacePalette()  // defaults == original DockPalette
+    override val palette = FacePalette()  // defaults == original BotPalette
 
     @Composable
     override fun Render(

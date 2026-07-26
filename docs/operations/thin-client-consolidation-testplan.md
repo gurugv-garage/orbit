@@ -1,7 +1,7 @@
 # Thin-client consolidation — e2e test plan
 
 Verification plan for the [thin-client consolidation](../decision-traces/thin-client-consolidation.md)
-cuts. Run this **once, end-to-end, against a real dock** after building — the automated
+cuts. Run this **once, end-to-end, against a real bot** after building — the automated
 tests already pass (station 590, Android unit + compile green); this plan proves the
 *user-perceivable* behaviour didn't regress, per the "verify user-perceivable outcomes"
 lesson (state-level green ≠ works for a human).
@@ -35,7 +35,7 @@ stream, visual_search (the acquisition path that stays), and the LLM prompt grou
 This matters for how each cut is deployed to test — they differ:
 
 - **Cuts 1 & 2 changed the Android app** (removed FaceFollowIndicator, FerOnnx, emotion UI +
-  the on-device FER classify path). To e2e-test them on a real dock the phone must run the
+  the on-device FER classify path). To e2e-test them on a real bot the phone must run the
   new build. Two deploy paths:
   - **Sideload:** `cd bot-desk-d1/app && ./gradlew :app:installDebug` (phone cabled / on LAN).
   - **OTA:** auto-installs on offer (build 28+) from brain — BUT the OTA gate is
@@ -46,7 +46,7 @@ This matters for how each cut is deployed to test — they differ:
 - **Cut 3's perception-pulse fix + the frame-buffer keystone are 100% STATION-side.** No app
   change, no OTA, no sideload — just a station restart (usually automatic under tsx-watch).
   The phone streams the same SFU video it already does. So the keystone (capture_photo /
-  visual_query) is testable the moment the station is up with a dock streaming video.
+  visual_query) is testable the moment the station is up with a bot streaming video.
 
 ## How to run — minimize human involvement
 
@@ -58,7 +58,7 @@ adb. Flag where a human is genuinely required (marked 👤).
 - Drive turns over adb: `adb shell am broadcast -a dev.orbit.dock.debug.SAY -e text '…'`
 - Inject a face sighting (emulator/headless): `adb shell am broadcast -a dev.orbit.dock.debug.FACE -e x 0 -e y 0` (note: the `-e emotion …` arg was **removed** — see T7)
 - Conversation stress: the `stress-dock-pipeline` / `two-dock-converse` skills.
-- Ground truth: station obs traces, `/api/docks`, `/api/brain/:dock/sessions`, task logs.
+- Ground truth: station obs traces, `/api/bots`, `/api/brain/:bot/sessions`, task logs.
 
 ---
 
@@ -68,19 +68,19 @@ adb. Flag where a human is genuinely required (marked 👤).
 
 | # | Case | How | Pass |
 |---|------|-----|------|
-| T1 | Station boots clean, no `face-follow` task | `npm run dev`; watch startup log + `GET /api/docks` | No `face-follow` in the conductor task list; no error resolving it |
-| T2 | Conductor runs with only wakeUp + moods | idle the dock >5 min with the phone present; watch conductor log | `idle-moods` starts; **no** faceFollow start attempt / no crash-respawn churn |
-| T3 | `find_person` tool is gone from the brain | inspect the tool list the brain advertises (`/api/brain/:dock/sessions` prompt, or ask the dock "find Guru") | Brain has no `find_person`; a "find X" request routes to **visual_search** instead |
-| T4 | `visual_search` still acquires (the path that STAYS) | 👤 ask the dock "look for me" / "find the cup" with someone/an object in the room | It sweeps, judges, and reports — same as before the cut |
+| T1 | Station boots clean, no `face-follow` task | `npm run dev`; watch startup log + `GET /api/bots` | No `face-follow` in the conductor task list; no error resolving it |
+| T2 | Conductor runs with only wakeUp + moods | idle the bot >5 min with the phone present; watch conductor log | `idle-moods` starts; **no** faceFollow start attempt / no crash-respawn churn |
+| T3 | `find_person` tool is gone from the brain | inspect the tool list the brain advertises (`/api/brain/:bot/sessions` prompt, or ask the bot "find Guru") | Brain has no `find_person`; a "find X" request routes to **visual_search** instead |
+| T4 | `visual_search` still acquires (the path that STAYS) | 👤 ask the bot "look for me" / "find the cup" with someone/an object in the room | It sweeps, judges, and reports — same as before the cut |
 
 ### B. Idle personality + presence survived the re-home (Cut 1)
 
 This is the **highest-risk** area — idle-moods' presence read moved from `face-track` →
-`face-present`. If this regressed, the dock either never notices company or errors each bit.
+`face-present`. If this regressed, the bot either never notices company or errors each bit.
 
 | # | Case | How | Pass |
 |---|------|-----|------|
-| T5 | idle-moods gets a presence read | idle the dock; inject a face (`FACE -e x 0 -e y 0`); watch the mood task log | `[mood] … present=true` appears (was `faces=N`); the `face-present` op resolves, no error |
+| T5 | idle-moods gets a presence read | idle the bot; inject a face (`FACE -e x 0 -e y 0`); watch the mood task log | `[mood] … present=true` appears (was `faces=N`); the `face-present` op resolves, no error |
 | T6 | "seek found company" bit works | idle until a `seek` bit fires with a face present | logs "seek found company — delighted" + a surprised gesture — the `facePresent()` boolean path |
 | T7 | presence gate flips on face-lost | inject `FACE -e lost true` after a sighting | `present=false` after the grace; reactive bits stop; no crash |
 | T8 | perception-pulse still gates reactive speech | (unchanged this cut, but adjacent) idle with recent salient activity vs a dead-quiet room | reactive bits fire only when something happened — Cut 3 will touch this, baseline it now |
@@ -90,9 +90,9 @@ This is the **highest-risk** area — idle-moods' presence read moved from `face
 | # | Case | How | Pass |
 |---|------|-----|------|
 | T9 | No FER model load / no ONNX-emotion errors | fresh launch, watch logcat while a face is in frame | no `emotion_ferplus` load, no FerOnnx logs; **VAD (SileroVad ONNX) still loads** (shared dep intact) |
-| T10 | Dock face does NOT mirror user emotion | 👤 smile / frown at the dock while it's watching | the dock's face does **not** copy your expression (mirroring retired); it still animates its OWN moods |
+| T10 | Bot face does NOT mirror user emotion | 👤 smile / frown at the bot while it's watching | the bot's face does **not** copy your expression (mirroring retired); it still animates its OWN moods |
 | T11 | `FACE -e emotion …` inject is a no-op | `adb … FACE -e x 0 -e y 0 -e emotion Happy` | face sighting registers; the `emotion` arg is ignored (no crash, no emotion event) |
-| T12 | LLM prompt no longer claims a read mood | 👤 ask the dock "what do you see?" with a face present | it names presence/identity ("You can see someone/guru…") **without** "they appear happy/sad" |
+| T12 | LLM prompt no longer claims a read mood | 👤 ask the bot "what do you see?" with a face present | it names presence/identity ("You can see someone/guru…") **without** "they appear happy/sad" |
 | T13 | Station-side emotion (Path A) still works | check a perception snapshot / summarizer output over the SFU stream | the `'emotion'` snapshot kind still lands from face-api — Path A untouched |
 
 ### D. The perceive/geometry stream still flows (both cuts)
@@ -112,15 +112,15 @@ This is the **highest-risk** area — idle-moods' presence read moved from `face
 
 ### F. Frame buffer + time-parameterized tools (keystone — STATION-side, no app build)
 
-Unit-tested already (7 ring tests: window eviction, count cap, nearest-frame-at-t, empty/evicted → null — all green). These are the LIVE-dock cases the unit tests can't cover.
+Unit-tested already (7 ring tests: window eviction, count cap, nearest-frame-at-t, empty/evicted → null — all green). These are the LIVE-bot cases the unit tests can't cover.
 
 | # | Case | How | Pass |
 |---|------|-----|------|
-| T19 | `capture_photo(secondsAgo:0)` == take_photo | ask the dock to snap a photo (secondsAgo 0/omitted), dock streaming video | returns the live frame, same as take_photo |
+| T19 | `capture_photo(secondsAgo:0)` == take_photo | ask the bot to snap a photo (secondsAgo 0/omitted), bot streaming video | returns the live frame, same as take_photo |
 | T20 | `capture_photo(secondsAgo:N)` looks back | 👤 hold something up, drop it, THEN ask "photo of what I just held, ~3s ago" | the returned photo shows the held item (from the ring), not the empty live frame |
 | T21 | `visual_query(q, secondsAgo:N)` answers about a past moment | 👤 make a gesture, then ask "what did I just do?" with secondsAgo ~2 | the VLM answer describes the gesture from the past frame |
 | T22 | Moment older than the ring degrades gracefully | ask `capture_photo(secondsAgo: 120)` (beyond the ~60s window) | returns the latest frame with a "that moment is past what I kept" note — no crash/throw |
-| T23 | No video stream → clean error | ask `capture_photo`/`visual_query` while the dock is NOT streaming video | a clear "no camera frame / stream may be down" message, not a hang |
+| T23 | No video stream → clean error | ask `capture_photo`/`visual_query` while the bot is NOT streaming video | a clear "no camera frame / stream may be down" message, not a hang |
 | T24 | Ring memory stays bounded | run a long session streaming video; check `ringSpan()` / station memory | ring holds ≤ ~60s / ≤240 frames per stream; no unbounded growth |
 | T25 | Existing frame consumers unregressed | run visual_search + a vision "what do you see?" turn | both still work — they share the same grabber; the ring is additive |
 
@@ -162,9 +162,9 @@ Every tool result across all runs was `isError:false`.
 
 **Human-required (👤):** T4, T10, T12, T15, T16, T17, T20, T21 (real speech/faces/gestures at
 the lens). The rest I can drive from the laptop. When ready, say the word and I'll run the
-laptop-drivable set and report ground-truth; I'll flag exactly where I need you at the dock.
+laptop-drivable set and report ground-truth; I'll flag exactly where I need you at the bot.
 
-**Deploy reminder:** groups A–E (app changes) need the new APP build on the dock (sideload,
+**Deploy reminder:** groups A–E (app changes) need the new APP build on the bot (sideload,
 or OTA after a `versionCode` bump — see top of doc). Group F (keystone) is station-side only —
 a station restart is enough.
 

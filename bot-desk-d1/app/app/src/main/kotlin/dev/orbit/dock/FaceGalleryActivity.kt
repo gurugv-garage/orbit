@@ -28,7 +28,7 @@ import dev.orbit.dock.ui.face.FaceExpression
 import dev.orbit.dock.ui.face.FaceRegistry
 import dev.orbit.dock.ui.face.FaceState
 import dev.orbit.dock.ui.face.GazeOffset
-import dev.orbit.dock.ui.theme.DockPalette
+import dev.orbit.dock.ui.theme.BotPalette
 import dev.orbit.dock.ui.theme.NodeDockTheme
 
 /**
@@ -82,7 +82,7 @@ private fun FaceGallery(onlyFaceId: String?) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DockPalette.Background)
+            .background(BotPalette.Background)
             .padding(8.dp),
     ) {
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {

@@ -1,14 +1,15 @@
-# Plugging perception into the dock agent — design
+# Plugging perception into the bot's agent — design
 
 > How the always-on perception pipeline ([perception-pipeline.md](perception-pipeline.md))
-> feeds the dock's brain agent (`modules/brain/`): grounding, memory, and — the hard
-> part — **internal thoughts** the agent raises for itself.
+> feeds the bot's agent (`modules/brain/` — the Brain's per-bot pi session):
+> grounding, memory, and — the hard part — **internal thoughts** the agent raises
+> for itself.
 >
 > **Status: all decisions (1–5) built and merged to `main`, plus the always-on-mic
 > shift A1.1–A1.5** (branch `always-on-stt`, merge `4637d30`). Phase 1 = internal-thought
 > routing (`trigger.kind:'self'`, the pure `ThoughtRouter`, the session-state accessor,
 > the `think` poke). Phase 2 = grounding (last summary + raw-since injected every turn).
-> Phase 3 = `force_get_current`. Phase 4 = the unified per-dock **memory store** (sqlite,
+> Phase 3 = `force_get_current`. Phase 4 = the unified per-bot **memory store** (sqlite,
 > axes + lineage + supersede, Gemini-embedded semantic recall) + the memory tool set + 4c
 > inspector. Phase 5 = the **proactive attention gate** (cheap-rules tier; cooldown/dedup/
 > ego-guard) + 5c toggle. A1 made the mic always-on and moved STT + turn-construction to
@@ -45,7 +46,7 @@
 - [Decision 3 — Grounding: last summary, timeline-aware + pull tools](#decision-3--grounding-last-summary-timeline-aware--pull-tools)
   - [3.1 Always-on: the last summary + the raw stream since it ✅ **BUILT (Phase 2)**](#31-always-on-the-last-summary--the-raw-stream-since-it--built-phase-2)
   - [3.2 The agent's tool surface (v1) — perceive → discover → inspect → mutate](#32-the-agents-tool-surface-v1--perceive--discover--inspect--mutate)
-- [Decision 4 — Memory: a unified, per-dock, evolving store (the keystone)](#decision-4--memory-a-unified-per-dock-evolving-store-the-keystone)
+- [Decision 4 — Memory: a unified, per-bot, evolving store (the keystone)](#decision-4--memory-a-unified-per-bot-evolving-store-the-keystone)
   - [4.1 The model: everything is a MEMORY, and everything evolves](#41-the-model-everything-is-a-memory-and-everything-evolves)
   - [4.2 LINEAGE / provenance — first-class, queryable (the powerful part)](#42-lineage--provenance--first-class-queryable-the-powerful-part)
   - [4.3 The axes (the unifying structure)](#43-the-axes-the-unifying-structure)
@@ -143,7 +144,7 @@ something you noticed / thought, not something the user said"* — so it doesn't
 silent** (a thought is permission to consider, not an obligation to talk).
 
 ### 2.2 Behavior by current session state — the crux, fully specified
-Exactly **one `current_session` per dock** (a singleton; see Decision 4). When a
+Exactly **one `current_session` per bot** (a singleton; see Decision 4). When a
 thought arrives, behavior depends on session state. `[existing]` = already handled by
 the autonomous-turn path; `[NEW]` = the rule we must add.
 
@@ -168,7 +169,7 @@ Cross-cutting (all `[existing]` unless noted):
   block on perfect re-evaluation).
 
 ### 2.3 Unit-testability (a hard requirement)
-All of 2.2 must be testable without a live dock/LLM. Plan: a `ThoughtRouter` (or
+All of 2.2 must be testable without a live bot/LLM. Plan: a `ThoughtRouter` (or
 methods on the session) that takes `(thought, sessionState)` and returns a decision
 (`run` / `defer` / `queue` / `drop` / `supersede`) — a **pure decision function** over
 an explicit state enum, unit-tested across every cell of the table. The session's
@@ -274,7 +275,7 @@ can hedge ("a few minutes ago you were…").
 on the turn's critical path): grounding reuses whatever summary was last produced
 (console click today; `force_get_current` later) and appends the cheap raw tail. No
 always-on Gemini loop. If no summary exists yet, grounding is just the recent raw window
-with its timestamps; a cold dock injects nothing.
+with its timestamps; a cold bot injects nothing.
 
 **Decided: PUSH/injected, not a tool.** The full block is injected automatically (the
 agent shouldn't have to *choose* to look — for a self-thought, perception IS the trigger;
@@ -282,13 +283,13 @@ a weak model would answer blind if it were pull-only). The *deliberate/expensive
 (`force_get_current`, `recall_memory`) are the separate tool surface (3.2, Phase 3).
 
 **As built:** pure builder `buildGrounding()` (`perception/grounding.ts`) +
-`staleness()`; a per-dock `lastSummary` cache set on each successful
+`staleness()`; a per-bot `lastSummary` cache set on each successful
 `/snapshots/summarize`; the `PerceptionGroundingApi` facade (`getPerceptionGrounding()`,
 mirrors `FaceToolsApi`) the brain reads via the `getGrounding` dep and injects through
 `buildSystemPrompt({ grounding })`. The raw tail reuses the summarizer's `stitch()` and
 is capped (`MAX_RAW_LINES`). Unit-tested in `grounding.test.ts` (staleness phrasing,
-summary+since, since-window exclusion, no-summary fallback, cold-dock null, line cap).
-The console's dock-profile prompt preview shows the live grounding too.
+summary+since, since-window exclusion, no-summary fallback, cold-bot null, line cap).
+The console's bot-profile prompt preview shows the live grounding too.
 
 ### 3.2 The agent's tool surface (v1) — perceive → discover → inspect → mutate
 Think like the agent: it can't use point-lookups until it can **discover** what exists.
@@ -332,7 +333,7 @@ the `type:'person'` specialization for now; they're folded behind this surface l
 
 ---
 
-## Decision 4 — Memory: a unified, per-dock, evolving store (the keystone)
+## Decision 4 — Memory: a unified, per-bot, evolving store (the keystone)
 
 > **Built.** This section is the *design rationale*; the **as-built implementation +
 > integration reference** (schema, store API, recall, the `MemoryApi` facade, the brain
@@ -340,7 +341,7 @@ the `type:'person'` specialization for now; they're folded behind this surface l
 
 `recall_memory` (the agent tool, 3.2) + grounding need perception to **outlive the
 in-memory ring** (drops after ~1000 records). This is the deepest sub-system; its own design
-pass. Home: a **memory sub-system of the perception module**, **per dock** (each dock
+pass. Home: a **memory sub-system of the perception module**, **per bot** (each bot
 has its own memory world). The principles below are firm; the schema is a sketch.
 
 ### 4.1 The model: everything is a MEMORY, and everything evolves
@@ -396,7 +397,7 @@ A memory is described by **three axes** (don't conflate them) + confidence:
 ### 4.4 Storage + querying — one store, two access modes
 sqlite via `core/db.ts` (already backs config/cost). Sketch:
 ```
-memory(id, dockId, type, subject, claim, value_json, confidence,
+memory(id, botId, type, subject, claim, value_json, confidence,
        derivation,                          -- observed | derived
        created_at, valid_from, valid_to|null,  -- evolves via SUPERSEDE, not delete-in-place
        status,                              -- active | revised | purged
@@ -404,12 +405,12 @@ memory(id, dockId, type, subject, claim, value_json, confidence,
 memory_lineage(memory_id, source_kind, source_id)  -- derived rows: what fed this memory
 ```
 Two access modes, both needed (an LLM agent uses both):
-- **Exact / structured** — filter by `(dockId, type, subject, time_interval, status)`.
+- **Exact / structured** — filter by `(botId, type, subject, time_interval, status)`.
   Backs "what do I know about Guru", "what happened this morning". Plain indexed columns.
 - **Semantic** — **embeddings from v1.** Each memory carries an `embedding`; `recall`
   with a natural-language query ("did we ever talk about my flight?") does an
-  **in-process cosine scan** over the dock's bounded memory set. **No separate vector
-  DB** — at our scale (per-dock, purged, hundreds–low-thousands of rows) a brute-force
+  **in-process cosine scan** over the bot's bounded memory set. **No separate vector
+  DB** — at our scale (per-bot, purged, hundreds–low-thousands of rows) a brute-force
   scan in sqlite/JS is sub-ms; a vector service would be overkill. (Open: which embedder
   — a small local one in the perception sidecar vs. a cheap embeddings API; a
   v1-implementation choice, not an architecture one.)
@@ -419,7 +420,7 @@ Two access modes, both needed (an LLM agent uses both):
 
 ### 4.5 Folding the face gallery in — what's done, what's left
 The gallery (`faces↔names`) is our first real "evolving, provenance-carrying,
-per-dock" memory and **must be tightly part of the memory sub-system**, not a parallel
+per-bot" memory and **must be tightly part of the memory sub-system**, not a parallel
 special case. Audit of where it stands:
 
 - **Already coupled (good):** the gallery is constructed *inside* the perception module
@@ -451,7 +452,7 @@ unified-store migration path (wrap-behind-facade first, then migrate rows).
 
 ## Decision 5 — Session lifecycle: one current_session, kept fresh
 
-There is exactly **one `current_session` per dock** — a singleton. **Chosen: PUSH**
+There is exactly **one `current_session` per bot** — a singleton. **Chosen: PUSH**
 (it mirrors the task model — tasks already push frames into the session, and thoughts
 unify on the same path). Perception feeds context into the current session as it
 updates, so the session is **continuously context-aware** without re-pulling each turn.
@@ -470,13 +471,13 @@ gating — apply to task comms too; keep them unified, don't fork.)
    - a pure **`ThoughtRouter`** (`thought-router.ts`, `decideThought()`) returning
      `run`/`defer`/`drop` over `{state, now, expiresAt, lastTurnEndedAt, settleMs}` —
      the policy, exhaustively unit-tested in `thought-router.test.ts`;
-   - `DockBrainSession.state(): 'idle'|'listening'|'speaking'|'thinking'` over the
+   - `BotBrainSession.state(): 'idle'|'listening'|'speaking'|'thinking'` over the
      existing flags (`#running`/`#turnActive`, a `#speaking` flag latched by
      `noteSpeech`, and `listening`/`followup` delegated to `ConversationState.mode()`);
    - `#drainAuto` now calls `decideThought` (peek-not-shift) — the `listening`/
      `speaking` defer + log-then-drop-on-stale are the new rules; user-priority +
      coalesce + bounded queue are reused from `enqueueAutonomousTurn` unchanged;
-   - a **REST poke** `POST /api/brain/:dock/think` (`{text, ttlMs?, kind?}`) injects a
+   - a **REST poke** `POST /api/brain/:bot/think` (`{text, ttlMs?, kind?}`) injects a
      self-thought (coalesceKey `self:<kind>`);
    - **integrated tests** in `autonomous.test.ts` (idle→run, listening/speaking→defer-
      then-run, user supersede, expired→drop, deferred-past-expiry→drop, coalesce).
@@ -490,22 +491,22 @@ gating — apply to task comms too; keep them unified, don't fork.)
 2c. **CONSOLE: thoughts + grounding test surface** — ✅ **DONE.** The Brain console now
    has a **👁 PERCEPT strip** (shown once connected): a **state pill**
    (idle/listening/speaking/thinking, color-coded), a **listening toggle** (POSTs
-   `/api/brain/:dock/listening` → `setListening` stub seam), a **"think" box** (POSTs
-   `/api/brain/:dock/think` → a self-thought; it appears in the turn stream tagged
+   `/api/brain/:bot/listening` → `setListening` stub seam), a **"think" box** (POSTs
+   `/api/brain/:bot/think` → a self-thought; it appears in the turn stream tagged
    `trigger.kind:'self'` with the full inspector), and a **grounding preview** panel
    (the exact block the next turn injects, from `/profile`). Server: `/profile` enriched
-   with `state`/`listening`/`grounding`; `/docks` lanes carry `state`; `isListening()`
+   with `state`/`listening`/`grounding`; the `/bots` lanes carry `state`; `isListening()`
    getter added. **Verified headful (Playwright + real Gemini):** fire-while-listening
    DEFERS, toggle-off RUNS (the model replied to its own observation — "you look a little
-   stuck! need help?" — not "you said…"); grounding panel shows the cold-dock message.
+   stuck! need help?" — not "you said…"); grounding panel shows the cold-bot message.
    *Why here, not later:* you can't trust Phase 3's tools until you can SEE Phase 1–2
    behaving. Server-only deps; no app change.
 3. **Pull tools (Decision 3.2)** — ⚙ **force_get_current DONE** (the rest — `recall_memory`/
    `inspect_memory` — wait on the Phase-4 memory store). `force_get_current` is the first
    real PRODUCER of summaries → makes grounding's cache live. As built: the
-   `PerceptionGroundingApi.forceCurrent(dock, streamId)` facade method (flush the open
+   `PerceptionGroundingApi.forceCurrent(botId, streamId)` facade method (flush the open
    utterance + a one-shot vision capture → summarize the pinned window → cache as the
-   dock's last summary → return text); the `force_get_current` brain tool
+   bot's last summary → return text); the `force_get_current` brain tool
    (`tools.ts`/`schemas.ts`, offered only when grounding is wired), passing the turn's
    live `streamId`. Unit-tested in `tools.test.ts` (offered-iff-wired, flush+summarize,
    error surfaced as a thrown tool error, perception-vanished guard).
@@ -516,7 +517,7 @@ gating — apply to task comms too; keep them unified, don't fork.)
    headful (Playwright):** clicking it runs a multi-step turn and `force_get_current`
    appears in the inspector. *(Real summary content needs a live camera; `web-test` has
    none — proves the wiring, not the vision quality.)*
-4. **Memory store (Decision 4)** — ✅ **DONE (core).** The unified per-dock evolving store
+4. **Memory store (Decision 4)** — ✅ **DONE (core).** The unified per-bot evolving store
    is built: `memory/store.ts` (`MemoryStore`) over sqlite (`orbitDb()`, injectable for
    tests), with the three axes (type/subject/derivation) + confidence as columns,
    first-class **lineage** (`memory_lineage`), **supersede-not-delete** (revise inserts a
@@ -535,7 +536,7 @@ gating — apply to task comms too; keep them unified, don't fork.)
    *Deferred to the memory follow-up (4.6): retention/rollup tiers, the gallery→store
    migration (the gallery still runs as its own JSON for now), grounding's memory-selection.*
 4c. **CONSOLE: memory inspector** — ✅ **DONE.** A **memory panel** in the Brain console
-   (toggled from the PERCEPT strip): the dock's memories with color-coded type chips,
+   (toggled from the PERCEPT strip): the bot's memories with color-coded type chips,
    subject, confidence; a **semantic search** box; click a row → the **lineage detail**
    ("why do I believe this": derivation, confidence, sources) + **forget**. REST under
    `/api/perception/memory*` (GET recall/list, GET item+lineage, POST remember, PATCH
@@ -561,7 +562,7 @@ gating — apply to task comms too; keep them unified, don't fork.)
      (REST `/api/perception/gate`). The 2c think-poke stays as the manual override.
    The LLM-judge tier (the pyramid's escalation) is the future upgrade over these rules.
    Unit-tested (`gate.test.ts` 10, `gate-watcher.test.ts` 8) + **E2E** (`gate-e2e.test.ts`:
-   a real arrival snapshot → real watcher → real gate → real session turn → the dock
+   a real arrival snapshot → real watcher → real gate → real session turn → the bot
    speaks). Playwright-verified: the toggle flips and the server agrees.
 
 ### APP (bot-desk-d1) changes — only where genuinely required
@@ -578,7 +579,7 @@ until the server + console prove out:
 - **A2 — echo cancellation + voice barge-in (2c.1/2c.2), couples to A1.** `noiseSuppression`
   + `autoGainControl` on the app's `getUserMedia`, and voice-activity-during-`speaking` →
   interrupt. Ships WITH A1 (barge-in needs the always-on mic + working AEC).
-Anything a self-thought/grounding/tool needs to *display* differently on the dock face
+Anything a self-thought/grounding/tool needs to *display* differently on the bot's face
 (e.g. a "thinking to itself" affordance) is a small, optional polish — pin it only if a
 phase surfaces a concrete need; the default is the existing autonomous-turn UX.
 
@@ -690,7 +691,7 @@ Start with single-utterance; widen if it feels clipped.)
   - **memory under a real always-on stream** — trigger summarization and verify it
     summarizes correctly, and that `remember`/`recall` behave with continuous input.
     **Done:** auto-summarization now runs always-on (`auto-summarizer.ts`, debounced per
-    dock), keeping grounding fresh without a manual `/snapshots/summarize` click, per
+    bot), keeping grounding fresh without a manual `/snapshots/summarize` click, per
     [memory.md](memory.md) §0/§8.
 
 ### Testing (part of every phase, not a final step)
@@ -722,7 +723,7 @@ Start with single-utterance; widen if it feels clipped.)
   still runs as its own JSON behind the `FaceToolsApi` facade. Open: wrap-behind-facade
   vs. row migration; keeping the facade stable so the brain is unaffected.
 - `recall_memory` exact `type` taxonomy + `time_interval` grammar + `query` semantics.
-- Memory retention tiers (how long raw vs summaries; per-dock budgets) + grounding's
+- Memory retention tiers (how long raw vs summaries; per-bot budgets) + grounding's
   memory-selection (recency × relevance × confidence).
 - Staleness budgets per thought kind (how old is "too old" to say).
 - **Segmentation tuning (Decision 2b), now that the mic is always-on.** The single-

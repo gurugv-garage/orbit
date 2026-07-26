@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * It measures the **samplesReadyCallback** mic — i.e. the exact PCM that, in
  * production, gets packetized to the station. If that goes silent while the dock's
  * TTS plays through the render path, A1 works and the port is: (1) flip the prod
- * ADM to software AEC, (2) feed DockTts PCM in as a loopback track.
+ * ADM to software AEC, (2) feed BotTts PCM in as a loopback track.
  *
  *   adb shell am broadcast -a dev.orbit.dock.debug.AECPOC
  *   adb pull /sdcard/Android/data/dev.orbit.dock/files/aec-poc-residual.wav

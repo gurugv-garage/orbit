@@ -1,11 +1,12 @@
 # orbit — Processing a live media stream
 
-> How to **tap a dock's live audio/video** for processing — STT, vision,
+> How to **tap a bot's live audio/video** for processing — STT, vision,
 > recording, anything — either **in the same process** as brain or in a
 > **separate box / sidecar**. This is the reason the media path runs through a
 > server-side SFU (brain/server/src/modules/media) instead of going
 > peer-to-peer: every producer's media passes through one place, so a processor
-> can observe it without the dock or the browser viewers being involved.
+> can observe it without the publishing component or the browser viewers being
+> involved.
 >
 > Code: `modules/media/tap.ts` (the seam), `modules/media/sfu.ts` (calls it),
 > `modules/media/index.ts` (wires it). Runnable sidecar: `src/dev/media-sidecar.mjs`.
@@ -27,22 +28,29 @@
 ## 0. Where the tap sits
 
 ```
- dock app ──RTP──▶  station SFU (werift)  ──RTP──▶  browser viewers
+ phone app ──RTP──▶  station SFU (werift)  ──RTP──▶  browser viewers
                           │
                           │ same inbound RTP, per producer
                           ▼
                        MediaTap  ──▶  your processing (STT / vision / record)
 ```
 
-When a dock's track arrives, the SFU calls `tap.onTrack(streamId, kind, track)`
+When a phone's track arrives, the SFU calls `tap.onTrack(streamId, kind, track)`
 once; the tap subscribes to `track.onReceiveRtp` and sees **every inbound RTP
-packet** — the exact packets the SFU forwards to viewers. `streamId` is the dock's
-unique producer id (so multiple docks are distinguishable); `kind` is
+packet** — the exact packets the SFU forwards to viewers. `streamId` is the
+producer's unique peer id (so multiple bots are distinguishable); `kind` is
 `'audio'` (Opus) or `'video'` (VP8). On producer disconnect the SFU calls
 `tap.onProducerGone(streamId)` so the tap can flush/close per-stream resources.
 
 The contract is one small interface (`MediaTap` in `tap.ts`); everything below is
 just two implementations of it.
+
+> **The SFU tap is not the only way into perception — the decoded-source seam.**
+> A BotComponent that already produces decoded media skips the RTP path entirely:
+> the rover (`bot-rover-r1`) streams JPEG frames + PCM audio over the binary
+> `/sense` WS endpoint straight into the `PerceptionProcessingHub`
+> (`pushJpeg`/`pushPcm`), so ALL perception processors run on it exactly as they
+> do on an SFU stream; the resulting records carry the source component's tag.
 
 ---
 
@@ -76,11 +84,11 @@ import { MediaRecorder } from 'werift/nonstandard';
 > ⚠ **Threading.** The callback is on Node's single main thread, shared with the
 > WS hub and every other module. Decoding + ML there will stall media for all
 > viewers. Keep the callback to buffering/handoff and do heavy work in a
-> `worker_thread` (or move to a sidecar, §2). At the dock's envelope (~60 pkt/s)
+> `worker_thread` (or move to a sidecar, §2). At the phone's envelope (~60 pkt/s)
 > a counter or a `worker.postMessage(buffer)` is free; an inline Whisper call is
 > not. See the "Load on the single Node thread" note in the plan.
 >
-> **Multiple docks / streams at once** — how N concurrent streams are sensed +
+> **Multiple bots / streams at once** — how N concurrent streams are sensed +
 > processed in parallel (singleton processors multiplexing per-stream state, with
 > the sidecar as the serialized inference bottleneck) is a **perception** concern:
 > see [perception-pipeline.md](perception-pipeline.md) §1a.
@@ -116,7 +124,7 @@ stream it belongs to:
 ```
  byte 0      kind          0 = audio (Opus), 1 = video (VP8)
  byte 1      streamId len  L
- [2 .. 2+L)  streamId      utf-8 (the dock's producer id)
+ [2 .. 2+L)  streamId      utf-8 (the producer's peer id)
  [2+L .. ]   RTP packet    serialized (header + encoded payload)
 ```
 
@@ -166,7 +174,7 @@ then replace the body with your decoder.
 
 Both implement the same `MediaTap` interface, so you can start in-process and move
 to a sidecar later by swapping which tap `index.ts` constructs — the SFU,
-signaling, dock, and browser are untouched. This mirrors the module's own
+signaling, phone, and browser are untouched. This mirrors the module's own
 "process-portable" design (the whole `media` module can move to a sidecar too; see
 PLAN.md "Design rule").
 

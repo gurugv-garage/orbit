@@ -6,7 +6,7 @@ package dev.orbit.dock.agent
  * without a real on-screen gesture — e.g. flagging FEEDBACK on the session
  * (feedback-flow) to exercise the capture path end-to-end.
  *
- * DockScreen sets this when it constructs the brain. Debug-only in practice;
+ * BotScreen sets this when it constructs the brain. Debug-only in practice;
  * the setter is cheap and harmless in release.
  */
 object BrainTestController {

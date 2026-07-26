@@ -49,7 +49,7 @@ print(txt(a[-1]).strip()[:120] if a else '')
 # preflight: station up, adb device present, dock has an audio producer. Call at the top
 # of a scenario so a missing prerequisite is an explicit error, not a wall of false fails.
 preflight() {
-  curl -s -m3 "$BASE/api/docks" >/dev/null 2>&1 || { echo "PREFLIGHT FAIL: station not up at $BASE"; return 1; }
+  curl -s -m3 "$BASE/api/bots" >/dev/null 2>&1 || { echo "PREFLIGHT FAIL: station not up at $BASE"; return 1; }
   adb devices | grep -qw device || { echo "PREFLIGHT FAIL: no adb device"; return 1; }
   [ "$(producer_audio)" = audio ] || echo "PREFLIGHT WARN: dock '$DOCK' has no audio producer yet (relaunch may be needed)"
   echo "preflight ok: station up, adb device present, dock=$DOCK producer=$(producer_audio)"

@@ -27,7 +27,7 @@ import timber.log.Timber
 
 /**
  * The dock's brain, remote edition — the phone-side half of the server brain
- * (docs/decision-traces/server-brain-impl.md §4). Replaces [DockAgent] behind the same public
+ * (docs/decision-traces/server-brain-impl.md §4). Replaces [BotAgent] behind the same public
  * surface (`respond`, `stop`, `state`, `events`, `setSpeaking`,
  * `setToolCalling`, `shutdown`, `isConfigured`) so the UI wiring is untouched —
  * but the LLM loop itself runs in brain: this class only ships the
@@ -46,7 +46,7 @@ import timber.log.Timber
  * stragglers can't speak over the new one.
  */
 class RemoteBrain(
-    private val tools: DockTools,
+    private val tools: BotTools,
     private val link: BrainLink,
     /** Camera frames — attached to the turn-request ONLY when [uploadFrame]
      *  says the brain can't grab one itself; the BRAIN gates whether the model
@@ -148,7 +148,7 @@ class RemoteBrain(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > 64
     }
 
-    // State to restore when a tool finishes (same nuance as DockAgent:
+    // State to restore when a tool finishes (same nuance as BotAgent:
     // onToolCall(null) must not stomp Waiting/Thinking/Speaking mid-turn).
     @Volatile private var stateBeforeTool: AgentState? = null
 
@@ -208,7 +208,7 @@ class RemoteBrain(
         }
     }
 
-    // ── public surface (same as DockAgent) ─────────────────────────────────
+    // ── public surface (same as BotAgent) ─────────────────────────────────
 
     fun respond(userText: String) {
         if (!isConfigured) {
@@ -415,7 +415,7 @@ class RemoteBrain(
         scope.cancel()
     }
 
-    // ── transcript pre-warm (wired from the PerceptionBus in DockScreen) ────
+    // ── transcript pre-warm (wired from the PerceptionBus in BotScreen) ────
 
     /** Stream STT transcripts to the brain so it pre-warms (session + profile
      *  load) while the user is still talking. Telemetry path — losing partials
@@ -650,7 +650,7 @@ class RemoteBrain(
         replyAcc = if (replyAcc.isEmpty()) text else "$replyAcc $text"
         tools.onLiveText(replyAcc)
         // Fix 5: the sentence's inline mood rides its speak frame; it goes LIVE
-        // when THIS utterance's audio starts (DockTts playback clock), and the
+        // when THIS utterance's audio starts (BotTts playback clock), and the
         // station is told so it can play the paired gesture + trace it.
         // ack:true (motion-speech timing): the station wants a playback-start
         // report for this sentence — it releases a [move]-anchored body motion
@@ -924,7 +924,7 @@ class RemoteBrain(
     }
 
     /** Close the local turn window (idempotent): epoch off, watchdog off,
-     *  DockTools turn bookkeeping closed, TurnLog record closed (every exit
+     *  BotTools turn bookkeeping closed, TurnLog record closed (every exit
      *  path — done/failed/cancelled/stop — not just the happy one). */
     private fun endTurnLocally() {
         if (!turnActive && currentTurnId.isEmpty()) return

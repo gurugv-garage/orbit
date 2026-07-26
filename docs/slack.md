@@ -1,18 +1,18 @@
-# Slack setup — sending photos, videos & messages from the dock
+# Slack setup — sending photos, videos & messages from the bot
 
-The dock brain can post to Slack with three tools, all in-process on
+The bot brain can post to Slack with three tools, all in-process on
 brain (no sidecar, no per-device token):
 
 | Tool | What it does |
 |---|---|
 | `send_to_slack` | Post a (rich) text message — Slack mrkdwn + Block Kit. |
-| `take_photo` | Snap the camera; if a Slack channel/default is set, upload the photo there, else show it on the dock. |
-| `record_video` | Record a short clip (1–30s); when it's ready, upload it to Slack (or show on the dock). Kicks off immediately and shares the clip when done. |
+| `take_photo` | Snap the camera; if a Slack channel/default is set, upload the photo there, else show it on the bot. |
+| `record_video` | Record a short clip (1–30s); when it's ready, upload it to Slack (or show on the bot). Kicks off immediately and shares the clip when done. |
 
 Auth is a single **Slack bot token** read from `brain/.env`
 (`SLACK_BOT_TOKEN`). With no token, the Slack paths are simply off — the
 `send_to_slack` tool isn't even offered to the model, and `take_photo` /
-`record_video` fall back to showing media on the dock.
+`record_video` fall back to showing media on the bot.
 
 Implementation: [brain/server/src/integrations/slack.ts](../brain/server/src/integrations/slack.ts).
 
@@ -26,7 +26,7 @@ Implementation: [brain/server/src/integrations/slack.ts](../brain/server/src/int
 - [5. Invite the bot to the channel](#5-invite-the-bot-to-the-channel)
 - [6. Restart & try it](#6-restart--try-it)
 - [Verify the setup (live)](#verify-the-setup-live)
-- [Inbound — the dock *hearing* Slack (Socket Mode)](#inbound--the-dock-hearing-slack-socket-mode)
+- [Inbound — the bot *hearing* Slack (Socket Mode)](#inbound--the-bot-hearing-slack-socket-mode)
   - [Enable it](#enable-it)
 - [How it works (under the hood)](#how-it-works-under-the-hood)
 - [Troubleshooting](#troubleshooting)
@@ -44,7 +44,7 @@ Implementation: [brain/server/src/integrations/slack.ts](../brain/server/src/int
 
 In the app's settings → **OAuth & Permissions** → **Scopes** → **Bot Token
 Scopes**, add all of these. Only `chat:write` + `files:write` are used today; the
-rest cover where we're going (the dock reading channels, replying in threads,
+rest cover where we're going (the bot reading channels, replying in threads,
 reacting with emoji, DMs, resolving user/channel names). Add them now — picking
 up a new scope later means **reinstalling** the app and copying a new token.
 
@@ -67,7 +67,7 @@ up a new scope later means **reinstalling** the app and copying a new token.
 | `commands` | Back a slash command (`/orbit …`) if we add one. |
 
 > **Receiving messages needs more than scopes.** To have Slack *push* messages
-> to the station (so the dock can respond), you'll also enable **Event
+> to the station (so the bot can respond), you'll also enable **Event
 > Subscriptions** (Events API) and subscribe to bot events like
 > `message.channels`, `message.im`, `app_mention`, `reaction_added`. That needs
 > a public HTTPS endpoint on the station for Slack's request-url verification —
@@ -116,7 +116,7 @@ The `.env` is read at boot, so restart the station:
 cd brain && npm run dev
 ```
 
-Then, from the Brain console or by talking to the dock:
+Then, from the Brain console or by talking to the bot:
 
 - "post *hello from orbit* to Slack"
 - "take a photo and send it to Slack"
@@ -124,7 +124,7 @@ Then, from the Brain console or by talking to the dock:
 
 ## Verify the setup (live)
 
-Before wiring it into the dock, prove the token + scopes + channel against your
+Before wiring it into the bot, prove the token + scopes + channel against your
 real workspace with the live check — it runs a numbered sequence (send a message,
 rich/Block Kit formatting, add + read an emoji reaction, read the channel back,
 list emoji, resolve a user, upload a file) and prints `1..N` with ok / FAIL / SKIP
@@ -142,10 +142,10 @@ app). No station needed — it reads `brain/.env` itself. Source:
 
 ---
 
-## Inbound — the dock *hearing* Slack (Socket Mode)
+## Inbound — the bot *hearing* Slack (Socket Mode)
 
-Everything above is **outbound** (the dock posting to Slack). To also let the
-dock *hear* Slack — messages, mentions, DMs — the station uses **Socket Mode**:
+Everything above is **outbound** (the bot posting to Slack). To also let the
+bot *hear* Slack — messages, mentions, DMs — the station uses **Socket Mode**:
 it opens an **outbound** WebSocket to Slack, so no public URL / tunnel is needed
 (the station is LAN-only). Implementation:
 [modules/slack/index.ts](../brain/server/src/modules/slack/index.ts) +

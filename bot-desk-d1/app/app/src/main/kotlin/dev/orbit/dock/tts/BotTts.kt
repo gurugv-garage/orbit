@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   - On utterance completion, if the queue is empty we call
  *     [FaceController.silence] so the face returns to idle naturally.
  */
-class DockTts(
+class BotTts(
     context: Context,
     private val face: FaceController,
     private val onSpeakingChanged: (Boolean) -> Unit = {},

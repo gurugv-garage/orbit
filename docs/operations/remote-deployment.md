@@ -1,7 +1,7 @@
 # Remote deployment — moving brain off the laptop (India)
 
 > The plan for running brain + its perception sidecars on an **always-on
-> remote VM** instead of the dev laptop, so the dock has **no laptop dependency**.
+> remote VM** instead of the dev laptop, so the bot has **no laptop dependency**.
 > Covers what breaks, the latency impact (laptop-LAN → remote VM), the cost model
 > with **India-accessible** hosting, the migration steps, and the **decisions you
 > still need to make**.
@@ -20,7 +20,7 @@
 - [1. Goal and the core finding](#1-goal-and-the-core-finding)
 - [2. What runs today, and where it assumes "local"](#2-what-runs-today-and-where-it-assumes-local)
 - [3. Latency — laptop (LAN) → remote VM](#3-latency--laptop-lan--remote-vm)
-  - [Link-by-link (dock at home, station on VM)](#link-by-link-dock-at-home-station-on-vm)
+  - [Link-by-link (bot at home, station on VM)](#link-by-link-bot-at-home-station-on-vm)
   - [Human-facing path](#human-facing-path)
   - [The two RTT caveats](#the-two-rtt-caveats)
 - [4. Cost model — India options (latency-weighted)](#4-cost-model--india-options-latency-weighted)
@@ -28,7 +28,7 @@
   - [4b. STT cost (cheap either way)](#4b-stt-cost-cheap-either-way)
   - [4c. Vision cost — the real driver, and why the gate matters](#4c-vision-cost--the-real-driver-and-why-the-gate-matters)
   - [4d. Which vision API](#4d-which-vision-api)
-  - [4e. Totals (1 dock, 24/7)](#4e-totals-1-dock-247)
+  - [4e. Totals (1 bot, 24/7)](#4e-totals-1-bot-247)
 - [5. The vision gate (the enabling build)](#5-the-vision-gate-the-enabling-build)
 - [6. The infrastructure work the move requires](#6-the-infrastructure-work-the-move-requires)
   - [6.1 Video bitrate policy — LAN vs cloud (⚠️ change at cutover)](#61-video-bitrate-policy--lan-vs-cloud--change-at-cutover)
@@ -61,7 +61,7 @@
 ## 1. Goal and the core finding
 
 **Goal:** brain (the brain + control plane) and everything it needs runs on
-a remote, always-on machine. The laptop can be closed; the dock keeps working 24/7.
+a remote, always-on machine. The laptop can be closed; the bot keeps working 24/7.
 
 **Core finding — it's deployable, and the latency is fine *if you host in
 India*.** The hard blockers are not latency; they are:
@@ -79,7 +79,7 @@ into a narrative; it never sees raw images. So the move's real vision question i
 **keep self-hosting Qwen on a GPU, or send frames to a cloud vision API instead?** The
 Gemini summarizer is unchanged either way (already cloud, text-only, cheap).
 
-Latency only "breaks" if the station is on a **different continent** from the dock.
+Latency only "breaks" if the station is on a **different continent** from the bot.
 An **in-India VM** is essentially as good as the laptop — region is the whole lever,
 and it points at the same in-country VM the cost analysis favors.
 
@@ -107,10 +107,10 @@ Cite map: sidecar engine + ports `models/perception-sidecar/sidecar.py`,
 
 The honest question: when the station leaves the laptop (~1ms LAN) for a VM
 (tens-to-hundreds of ms), **which links lengthen?** It depends on where each
-endpoint sits. In the real "no laptop" setup the **dock (phone + ESP32) stays in
+endpoint sits. In the real "no laptop" setup the **bot (phone + ESP32) stays in
 your house** and the **station + its sidecars move to the VM together**.
 
-### Link-by-link (dock at home, station on VM)
+### Link-by-link (bot at home, station on VM)
 
 | Link | LAN | On VM | Critical path? | Effect of the move |
 |---|---|---|---|---|
@@ -128,7 +128,7 @@ your house** and the **station + its sidecars move to the VM together**.
 always was cloud) → first speak frame one-way back`. Added latency ≈ **one
 geographic round-trip**, not several:
 
-| Station location (dock in India) | Added one-way | Felt delay | Verdict |
+| Station location (bot in India) | Added one-way | Felt delay | Verdict |
 |---|---|---|---|
 | **In-India VM** (e.g. E2E Chennai) | +10–30ms | +20–60ms | **Unnoticeable** ✅ |
 | Same continent (e.g. Singapore) | +40–80ms | +80–160ms | Slightly perceptible |
@@ -148,7 +148,7 @@ is the only one that hurts — and it's the one to avoid.
 
 ## 4. Cost model — India options (latency-weighted)
 
-One dock, **24/7**. Two strategies: **self-hosted GPU (flat)** vs **hybrid cloud
+One bot, **24/7**. Two strategies: **self-hosted GPU (flat)** vs **hybrid cloud
 (cheap CPU VM + APIs)**. Latency-weighted = prefer **in-India** so RTT stays low.
 
 ### 4a. The hosting box — concrete picks
@@ -177,7 +177,7 @@ not 60. So:
 
 - **Self-host on the CPU VM** (faster-whisper-small): **₹0 marginal**, and keeps
   audio off the wire. *Preferred* — also the only sidecar left to port.
-- Cloud STT (AssemblyAI async / gpt-4o-mini-transcribe): **~₹375–450/mo/dock**.
+- Cloud STT (AssemblyAI async / gpt-4o-mini-transcribe): **~₹375–450/mo/bot**.
   A rounding error.
 
 ### 4c. Vision cost — the real driver, and why the gate matters
@@ -188,7 +188,7 @@ Moving to a cloud API only makes sense *with* a cheap **activity gate** (§5) th
 cuts that 90–95% — otherwise per-call billing is brutal. Cost by regime,
 **Gemini 2.5 Flash-Lite** (the recommended vision API — §4d):
 
-| Regime | Calls/day | Calls/mo | Vision API/mo/dock |
+| Regime | Calls/day | Calls/mo | Vision API/mo/bot |
 |---|---|---|---|
 | **Gated low** | ~500 | ~15k | **~₹400** |
 | **Gated moderate** | ~2,000 | ~60k | ~₹1,500 |
@@ -210,7 +210,7 @@ that matters is how a provider tokenizes a 512px image:
 Free extra lever: **resize frames to ≤384px** → Gemini drops to a flat 258
 tok/image, ~halving vision cost again. A "room gist" doesn't need more.
 
-### 4e. Totals (1 dock, 24/7)
+### 4e. Totals (1 bot, 24/7)
 
 | Setup | Box | Vision | STT | **Total/mo** | MLX port? | Latency (in-India) |
 |---|---|---|---|---|---|---|
@@ -218,9 +218,9 @@ tok/image, ~halving vision cost again. A "room gist" doesn't need more.
 | Self-host GPU, gated | L4 ~₹30k | flat (on GPU) | local ₹0 | **~₹30,000** | vision + STT | unnoticeable |
 | Cloud, **ungated** | CPU VM ~₹3k | ~₹12k | ~₹0.4k | **~₹15,000** ❌ | unnoticeable | — |
 
-**Recommendation: hybrid + gated, in-India CPU VM. ~₹3.5–4.5k/mo per dock, no GPU,
+**Recommendation: hybrid + gated, in-India CPU VM. ~₹3.5–4.5k/mo per bot, no GPU,
 no Apple Silicon, lowest latency.** Self-hosted GPU only wins if "interesting hours"
-are so high that gated-cloud approaches the flat ₹30k — unlikely for a home dock.
+are so high that gated-cloud approaches the flat ₹30k — unlikely for a home bot.
 
 ## 5. The vision gate (the enabling build)
 
@@ -262,7 +262,7 @@ These — not RTT — are what actually decide whether the move works.
 3. **Security — the hub becomes internet-facing.** Add `wss://` (TLS; `npm run
    certs` exists, want a real cert) and **an auth token on the WS handshake**
    (does not exist today). **Non-optional before exposing the brain/body plane.**
-4. **Uplink bandwidth (the sleeper).** The dock continuously uploads camera+mic
+4. **Uplink bandwidth (the sleeper).** The bot continuously uploads camera+mic
    over WebRTC. Audio (~40kbps Opus) is fine anywhere; **continuous video upload**
    is real on a home uplink and jitter-prone — degrades *perception* before RTT
    bothers *conversation*. Size/measure home upload; the gate (§5) does **not**
@@ -275,7 +275,7 @@ On **2026-07-04** we set an explicit VP8 encoder ceiling on the phone to fix sof
 blocky keyframes: `MediaStreamer.kt` now sets `encodings[0]` `maxBitrateBps =
 2_500_000`, `minBitrateBps = 800_000`, `maxFramerate = 5` right after `addTrack`.
 Reason: libwebrtc's rate controller budgets bits **per second** assuming ~30 fps,
-so at the dock's real ~2–5 Hz push rate it starved each keyframe's quantizer. The
+so at the bot's real ~2–5 Hz push rate it starved each keyframe's quantizer. The
 fix tells the encoder the true framerate and gives it a rich per-frame budget. The
 station also re-encodes the decoded VP8→MJPEG at `-q:v 2` (`frame-grabber.ts`) so it
 doesn't add a second softening pass. Both are **tuned for LAN**, where uplink is free.
@@ -314,9 +314,9 @@ Cite: `bot-desk-d1/app/.../perception/MediaStreamer.kt` (VP8 encoding params),
 `.../perception/FaceTracker.kt` `encodeJpegBase64` (the on-demand JPEG path).
 5. **Env-var rewiring** (all already supported):
    `STATION_WS`, `PERCEPTION_SIDECAR_URL`/`TEMPORAL_SIDECAR_URL` (if any sidecar
-   off-box), `STUN_URL`, OTA artifact host reachable by the dock.
+   off-box), `STUN_URL`, OTA artifact host reachable by the bot.
 6. **OTA artifact host.** Served from the station's LAN IP today
-   (`modules/ota/index.ts`); the dock must be able to reach the VM's address for
+   (`modules/ota/index.ts`); the bot must be able to reach the VM's address for
    firmware/app updates.
 
 ## 7. Migration steps (suggested order)
@@ -328,11 +328,11 @@ Cite: `bot-desk-d1/app/.../perception/MediaStreamer.kt` (VP8 encoding params),
 3. **Switch vision to the cloud API** (Gemini Flash-Lite, frames ≤384px) behind the
    `TEMPORAL_*` seam; confirm grounding still reads well.
 4. **Stand up the in-India CPU VM**; deploy station + faster-whisper + face there.
-5. **Add wss + WS auth token**, then **STUN (+TURN if needed)**; point the dock's
+5. **Add wss + WS auth token**, then **STUN (+TURN if needed)**; point the bot's
    `STATION_URL` at the VM, verify WebRTC connects through NAT.
 6. **Revert the LAN video-bitrate setting to a cloud policy** (§6.1, D9): drop the
    flat 2.5 Mbps continuous ceiling to burst-on-demand (or on-demand JPEG +
-   gate-on-change) so the dock doesn't stream continuous HQ video over the WAN
+   gate-on-change) so the bot doesn't stream continuous HQ video over the WAN
    uplink. Measure home upload headroom first. Ships as an app OTA.
 7. **Verify the full chain** end-to-end (per [perception-runbook.md](perception-runbook.md)):
    conversation turn, STT, vision gate firing, body motion, OTA reach.
@@ -350,7 +350,7 @@ Cite: `bot-desk-d1/app/.../perception/MediaStreamer.kt` (VP8 encoding params),
 | D5 | **STT** | Local faster-whisper / cloud STT | **Local** (₹0, audio off-wire) |
 | D6 | **`set_face`** | Keep awaited / make fire-and-forget | Keep (in-India RTT is fine); revisit if cross-geo |
 | D7 | **TURN** | STUN-only / add coturn | Start STUN; add TURN if home NAT is symmetric/CGNAT |
-| D8 | **OTA host** | VM address reachable by dock / separate artifact host | Reuse VM address |
+| D8 | **OTA host** | VM address reachable by bot / separate artifact host | Reuse VM address |
 | D9 | **Video bitrate policy** (§6.1) | Flat 2.5 Mbps (LAN default) / burst-on-demand / on-demand JPEG + gate-on-change | **Burst-on-demand or on-demand JPEG** — revert the flat LAN setting; measure home uplink first |
 
 ## 9. Open items to re-verify before committing
@@ -378,7 +378,7 @@ locked: **E2E, IP-only (no TLS/domain yet), systemd**. ⚠️ IP-only is for an 
 | Series / plan | **C3 CPU-Intensive**, ~4 vCPU / 8GB |
 | Region | **Chennai** (only in-India DC) |
 | OS | **Ubuntu 22.04 LTS** |
-| Public IP | **Yes** (the dock connects from the public internet) |
+| Public IP | **Yes** (the bot connects from the public internet) |
 | Disk | **40–60 GB SSD** — OS + node_modules + faster-whisper model + `.data/` (see §10.5) |
 | SSH key | Upload your public key; you'll disable password login |
 | Backups | **Enable scheduled snapshots** (the recovery path, §10.7) |
@@ -390,24 +390,24 @@ Principle: expose the minimum. **Lock SSH + the app port to your own IP** while 
 | Rule | Port | Source | Why |
 |---|---|---|---|
 | SSH | 22/tcp | **your IP /32** | admin only |
-| Station | 8099/tcp | **your dock + your IP** (not 0.0.0.0/0 while unauthed) | dock + browser + WS hub `/ws` |
-| WebRTC media | **40000–40100/UDP** (pinned, see below) | your dock IP | A/V stream. Easy to miss → perception **fails silently** |
+| Station | 8099/tcp | **your bot + your IP** (not 0.0.0.0/0 while unauthed) | bot + browser + WS hub `/ws` |
+| WebRTC media | **40000–40100/UDP** (pinned, see below) | your bot IP | A/V stream. Easy to miss → perception **fails silently** |
 | Egress | all | — | outbound to Gemini/Slack/etc. |
 
 **Pinning the WebRTC UDP ports (important).** By default werift grabs a *random*
 ephemeral UDP port per peer connection — unfirewallable, and when media can't connect
-it **fails silently** (WS still up, dock looks online, but perception gets no A/V).
+it **fails silently** (WS still up, bot looks online, but perception gets no A/V).
 The fix is built in: set **`ICE_PORT_RANGE=40000-40100`** and the SFU pins all media to
 that range (`modules/media/sfu.ts`, env-gated — unset = ephemeral, LAN default). Open
 exactly that range in the firewall. **Size it to peak concurrency: one UDP port per
-peer connection = 1 per dock + 1 per browser viewer.** 100 ports is generous for one
-dock; widen if you run many viewers.
+peer connection = 1 per bot + 1 per browser viewer.** 100 ports is generous for one
+bot; widen if you run many viewers.
 
 **NAT traversal.** Dock-at-home + station-on-VM means both sides are behind NAT. Set
 **`STUN_URL=stun:stun.l.google.com:19302`** (lets each side discover its public
 address). If your **home ISP is CGNAT/symmetric NAT** (common on Indian IPv4 — Jio/
 Airtel), STUN alone won't punch through and **direct UDP won't work at all** → you must
-run a **TURN relay (coturn)** and point the dock/station at it. You can only tell by
+run a **TURN relay (coturn)** and point the bot/station at it. You can only tell by
 testing: pin ports + STUN first, verify media; add TURN only if it fails (§6, D7).
 
 The sidecar ports **8078** (STT) and **8080** (vision-if-self-hosted) stay
@@ -497,23 +497,23 @@ ensures spawned task processes die with the station rather than orphaning. If yo
 The server writes under the repo root — **survives restart, must survive node loss**:
 
 - `.data/orbit.db` (+ `-wal`/`-shm`) — sessions, config, observability (SQLite, WAL)
-- `.data/brain/<dock>/` — per-dock sessions, skills, task state/logs
+- `.data/brain/<bot>/` — per-bot sessions, skills, task state/logs
 - `.data/feedback/`, `data/face-gallery.json` — feedback dumps, trained faces
 - `data/recordings/`, `data/captures/` — clips/snapshots (large; transient-ish)
 
 Sizing: DB starts <100MB; snapshots ~10–50KB each, recordings 1–5MB/min. 40–60GB is
-ample for one dock; watch `data/recordings/` if you record a lot.
+ample for one bot; watch `data/recordings/` if you record a lot.
 
 ### 10.6 Security gap before 24/7-public (do NOT skip)
 
 Today the hub is **plain ws:// and accepts any connection** (no token — confirmed in
 `core/websocket-gateway.ts`). IP-allowlisting in §10.2 is the *only* thing protecting it now, which
-is fine for a private test but brittle (dock IP changes, you travel). Before genuinely
+is fine for a private test but brittle (bot IP changes, you travel). Before genuinely
 always-on/public, add **both**:
-1. **TLS** — `npm run certs` (self-signed; dock must trust it) **or** front it with
+1. **TLS** — `npm run certs` (self-signed; bot must trust it) **or** front it with
    Caddy/Nginx + Let's Encrypt once you have a domain → `wss://`.
 2. **A WS auth token** on the `hello` handshake (does not exist yet — small add in
-   `core/websocket-gateway.ts`; the dock sends it, the hub rejects without it).
+   `core/websocket-gateway.ts`; the bot sends it, the hub rejects without it).
 Until both exist, keep 8099 locked to known IPs.
 
 ### 10.7 Recovery
@@ -556,7 +556,7 @@ sudo systemctl enable --now coturn
 ```
 
 Firewall additions (on top of §10.2): **3478/UDP+TCP** (TURN control) and the relay
-range **49160–49200/UDP**, from your dock IP.
+range **49160–49200/UDP**, from your bot IP.
 
 **(b) Feed TURN creds to the SFU** — extend `ICE_SERVERS` in `sfu.ts` to also include a
 TURN entry when env is set, e.g.:
@@ -569,10 +569,10 @@ TURN_PASSWORD=<strong-secret>
 
 so `ICE_SERVERS` becomes `[{urls: STUN_URL}, {urls: TURN_URL, username, credential}]`.
 (For tighter security, switch coturn to **`use-auth-secret`** time-limited credentials
-and have the station mint short-lived TURN creds — overkill for a single private dock,
+and have the station mint short-lived TURN creds — overkill for a single private bot,
 note it as a hardening step.)
 
-**Verify** in `chrome://webrtc-internals` (or the dock logs): a working TURN path shows
+**Verify** in `chrome://webrtc-internals` (or the bot logs): a working TURN path shows
 ICE candidates of type **`relay`** being selected. If you only ever see `host`/`srflx`
 failing, TURN isn't being used — recheck creds and the relay-port firewall rule.
 
@@ -591,7 +591,7 @@ whatever API the platform exposes.
 |---|---|---|
 | Compute | ≥4 vCPU / 8GB, non-burstable (sustained STT) | C3 CPU-Intensive, ~4 vCPU/8GB |
 | OS | Ubuntu 22.04 LTS x86_64 | same |
-| Region | In-India (low RTT to dock) | **Chennai** (E2E's only India DC) |
+| Region | In-India (low RTT to bot) | **Chennai** (E2E's only India DC) |
 | Disk | 40–60GB SSD | same |
 | Public IP | one, static/reserved | reserved IP |
 | Network isolation | none needed (single box) | plain **Compute**, not VPC |
@@ -602,8 +602,8 @@ whatever API the platform exposes.
 | Port/proto | Source | Purpose |
 |---|---|---|
 | 22/tcp | admin IP /32 | SSH |
-| 8099/tcp | dock IP + admin IP (⚠ not `0.0.0.0/0` while hub is unauthed) | station WS/HTTP |
-| 40000–40100/UDP | dock IP | WebRTC media — **pinned** via `ICE_PORT_RANGE` (size to peak peer connections; +coturn ports if TURN) |
+| 8099/tcp | bot IP + admin IP (⚠ not `0.0.0.0/0` while hub is unauthed) | station WS/HTTP |
+| 40000–40100/UDP | bot IP | WebRTC media — **pinned** via `ICE_PORT_RANGE` (size to peak peer connections; +coturn ports if TURN) |
 | 8078, 8080/tcp | **localhost only — never expose** | sidecars |
 | egress | all | cloud APIs |
 
@@ -725,7 +725,7 @@ power-off:
   snapshot dance + IP re-point).
 - **Days / weeks** → **save a snapshot, then Terminate** to actually stop the bill.
   Restore = create a new node from the snapshot. Caveat: a restored node gets a **new
-  public IP** (unless you hold a **reserved IP**), so you'd re-point the dock's
+  public IP** (unless you hold a **reserved IP**), so you'd re-point the bot's
   `STATION_URL`. Restore takes a few minutes.
 - **Never** rely on bare power-off to save money — it's charged *and* offline.
 

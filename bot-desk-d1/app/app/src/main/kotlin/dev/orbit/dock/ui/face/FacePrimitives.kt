@@ -17,7 +17,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
  * reuse them. `internal` to the app — not a public API.
  *
  * The colour-dependent drawers take a [FacePalette] so each face renders in its
- * own colours (Aurora keeps the original DockPalette values via FacePalette's
+ * own colours (Aurora keeps the original BotPalette values via FacePalette's
  * defaults).
  */
 

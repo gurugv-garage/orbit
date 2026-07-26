@@ -106,7 +106,7 @@ class FaceController(
     /**
      * WHY the face looks the way it does — the dock's own account of its mood.
      *
-     * The dock already knew WHAT it was showing (DockTools ships "Current face:"
+     * The dock already knew WHAT it was showing (BotTools ships "Current face:"
      * every turn) but never WHY, so asked "why do you look sad?" it CONFABULATED
      * — inventing "my internal feelings sometimes show up automatically" when the
      * truth was that a camera copied the user's face onto it. A fact about
@@ -193,7 +193,7 @@ class FaceController(
     private val _privacy = MutableStateFlow(false)
     val privacy: StateFlow<Boolean> = _privacy.asStateFlow()
 
-    // Which face skin is showing. Drives FaceRegistry.byId in DockScreen + the
+    // Which face skin is showing. Drives FaceRegistry.byId in BotScreen + the
     // active voice profile. A live setFaceStyle (brain tool / dev picker) wins
     // over the pushed `faceStyle` config default until the next config push or
     // app restart — applyFaceStyleDefault yields to a sticky live choice.

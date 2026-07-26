@@ -1,6 +1,6 @@
 # orbit — TODO
 
-Progress tracker for the orbit platform. Pieces per `PLAN.md`: **node-rover** (mobile robot), **bot-desk-d1** (desk companion), **plat** (central agent + WebRTC SFU). Within each: sim → real hardware. Check items as they ship.
+Progress tracker for the orbit platform. Pieces per `PLAN.md`: **bot-desk-d1** (desk companion), **plat → brain** (the one central Brain), and the ROS2 **node-rover** (retired — folder deleted, git history + the sim record below remain; today's rover is the `bot-rover-r1/` sensory POC). Within each: sim → real hardware. Check items as they ship.
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open question/blocked
 
@@ -25,7 +25,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
   - [3.1 Audio pipeline — ▸ SUPERSEDED by the built perception/media stack](#31-audio-pipeline---superseded-by-the-built-perceptionmedia-stack)
   - [3.2 Vision pipeline — ▸ SUPERSEDED by the built perception pipeline](#32-vision-pipeline---superseded-by-the-built-perception-pipeline)
   - [3.3 LLM orchestration — ▸ BUILT as the server brain](#33-llm-orchestration---built-as-the-server-brain)
-  - [3.4 World model — ▸ PARTLY built (per-dock); cross-device still future](#34-world-model---partly-built-per-dock-cross-device-still-future)
+  - [3.4 World model — ▸ PARTLY built (per-Bot); cross-device still future](#34-world-model---partly-built-per-bot-cross-device-still-future)
   - [3.5 Cross-system bridge](#35-cross-system-bridge)
   - [3.6 Degradation modes](#36-degradation-modes)
 - [4 · Behaviors (end-user-visible)](#4--behaviors-end-user-visible)
@@ -208,7 +208,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 
 > **Renamed `plat` → `brain` + split (2026-06-02).** The **control
 > plane** is built (`brain/`, Node/TS): one WebSocket, browser UI, and
-> modules — brain (the dock's server-side LLM loop), observability, config push,
+> modules — brain (the Bot's server-side LLM loop), observability, config push,
 > bodylink, bench viewer, ota, **media** (WebRTC SFU + processing
 > tap) and **perception** (the on-device understanding pipeline). See
 > `brain/README.md` + `TESTING.md`.
@@ -301,26 +301,26 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 - [ ] On-demand object detection for "find the X" — *not built (the VLM covers describe)*
 
 ### 3.3 LLM orchestration — ▸ BUILT as the server brain
-> The dock's LLM loop runs in `brain/modules/brain/` (embedded TS pi); see
+> A Bot's LLM loop runs in `brain/modules/brain/` (embedded TS pi); see
 > [brain.md](brain.md). Model is config (`brainModel`, default
-> gemini-2.5-flash; any provider). Tools, per-dock sessions, autonomous/`self` turns,
+> gemini-2.5-flash; any provider). Tools, per-Bot sessions, autonomous/`self` turns,
 > grounding, memory, and the proactive gate are all wired
 > ([perception-to-brain.md](perception-to-brain.md)). Rover task tools (navigate/grab)
 > are still future — the rover isn't wired to the station yet.
 - [x] LLM choice — *config-driven (`brainModel`); per-turn provider/key resolution*
 - [x] System prompt + tool-use schema — *prompt.ts + schemas.ts; set_face/move/compute/memory/…*
-- [x] Conversation context per dock — *per-dock pi session, persisted + compacted*
+- [x] Conversation context per Bot — *per-Bot pi session, persisted + compacted*
 - [x] LLM decides: speak, act, or both — *and stay silent (self-thoughts)*
 - [x] Tool calls dispatched — *in-process (body/perception) or phone RPC (set_face)*
 - [ ] Rover task tools (navigate-to-room, grab-object) — *future; rover not wired in*
 
-### 3.4 World model — ▸ PARTLY built (per-dock); cross-device still future
-> Per-dock world-state (presence/identity) + the unified per-dock **memory store**
+### 3.4 World model — ▸ PARTLY built (per-Bot); cross-device still future
+> Per-Bot world-state (presence/identity) + the unified per-Bot **memory store**
 > (sqlite, lineage, semantic recall) are built (perception module). Multi-room user
-> location + rover pose fusion are still future (need >1 dock / the rover wired in).
-- [x] Conversation context — *per-dock session + the memory store*
-- [x] Per-dock presence/identity world-state — *perception `PerceptionState`*
-- [ ] User location: room + DoA + freshness — *future (multi-dock)*
+> location + rover pose fusion are still future (need >1 Bot / a driving rover wired in).
+- [x] Conversation context — *per-Bot session + the memory store*
+- [x] Per-Bot presence/identity world-state — *perception `PerceptionState`*
+- [ ] User location: room + DoA + freshness — *future (multi-Bot)*
 - [ ] Robot pose from `/odom` via ROS2 bridge — *future (rover not wired in)*
 - [ ] Room → map-coordinate map — *future*
 
@@ -384,8 +384,8 @@ or **shared**.
   [../bot-desk-d1/hardware/](../bot-desk-d1/hardware/); physical body assembly
   still pending.
 - [x] **(A) Persistent memory / conversation history** — DONE, server-side. The
-  per-dock **memory store** (sqlite via the perception module: type/subject/lineage +
-  confidence, supersede-not-delete, Gemini-embedded semantic recall) plus per-dock
+  per-Bot **memory store** (sqlite via the perception module: type/subject/lineage +
+  confidence, supersede-not-delete, Gemini-embedded semantic recall) plus per-Bot
   session persistence + cross-session compaction. Not "Koog recall" (the Kotlin brain
   was replaced); see [perception-to-brain.md](perception-to-brain.md) §4.
 - [ ] **(B) Wake word** — S. Now reframed as the station-side **attention gate**
@@ -425,9 +425,9 @@ or **shared**.
 
 ### Shared (dock ↔ rover, first feature that requires plat)
 
-- [ ] **(C) Cross-device awareness** — M. Rover publishes pose; dock
-  asks "where are you?". Simplest v0: rover → small HTTP endpoint on
-  plat → dock polls. No WebRTC SFU yet — pick that up when streaming
+- [ ] **(C) Cross-device awareness** — M. Rover publishes pose; the desk
+  Bot asks "where are you?". Simplest v0: rover → small HTTP endpoint on
+  plat → the Bot polls. No WebRTC SFU yet — pick that up when streaming
   audio/video is the actual need. First feature where plat earns its
   keep.
 
@@ -459,7 +459,7 @@ or **shared**.
 - [?] Build phasing — to be decided after architecture stable
 - [?] When to graduate from sim to real hardware for the robot
 
-> What already works end-to-end for the rover sim (container, Foxglove
-> layout, drive/SLAM/Nav2 with verified results) is documented in
-> [`../node-rover/README.md`](../node-rover/README.md) → "Sim verification".
+> What already worked end-to-end for the retired ROS2 rover sim (container,
+> Foxglove layout, drive/SLAM/Nav2 with verified results) was documented in
+> `node-rover/README.md` → "Sim verification" (folder deleted — git history only).
 

@@ -41,8 +41,8 @@ its own actions. A closed loop.
 |---|---|
 | [`docs/`](docs/) | Plan + TODO — read these first |
 | [`bot-desk-d1/`](bot-desk-d1/) | Stationary desk companion (phone + servo body). Active — the part under development. |
-| [`brain/`](brain/) | Central brain + control plane (agent sessions, perception, body motion, browser console). Active. |
-| [`node-rover/`](node-rover/) | Mobile floor robot (linorobot2-based, ROS2). Sim works through Nav2; hardware next. |
+| [`bot-rover-r1/`](bot-rover-r1/) | Sensory rover (camera + mic node streaming into the brain). POC — no wheels yet. |
+| [`brain/`](brain/) | The one central Brain (agent sessions, perception, body motion, browser console). Active. |
 
 ## Start here
 

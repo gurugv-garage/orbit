@@ -1,6 +1,6 @@
 # brain — central control & observability plane
 
-The hub the orbiting nodes (docks, rover, firmware) talk to. One Node/TypeScript
+The hub the orbiting components (bot phones, rover, firmware) talk to. One Node/TypeScript
 process: an HTTP(S) server (browser UI + REST), **one WebSocket** every firmware
 and app connects to, and an in-process event bus that ties a set of modules
 together. Space-themed, dark, responsive browser UI.
@@ -23,7 +23,7 @@ brain/
   web/           React + Vite + TS browser UI (space theme)
     src/lib/       station WS client + protocol mirror + hooks
     src/modules/   one view per backend module
-    public/modules/bench.html  the dock-LLM benchmark viewer (moved here)
+    public/modules/bench.html  the bot-LLM benchmark viewer (moved here)
 ```
 
 ## Modules
@@ -31,14 +31,15 @@ brain/
 | Module | Topic | What |
 |---|---|---|
 | **observability** | `obs` | Ingests agent-core's `AgentEvent` stream (Session ⊃ Turn ⊃ Step ⊃ LLM-call), reconstructs the tree, streams it live. Vocabulary mirrors `docs/brain.md`. |
-| **config** | `config` | Central config: in-code defaults + runtime overrides, **pushed on change** over WS to the ESP32 + dock app (no polling). Scopes: `station` / `dock` / `body`. |
-| **bodylink** | `bodylink` | Direct body-control console, bypassing the dock app. Speaks the BodyLink `set_target` protocol (`bot-desk-d1/bodylink/DESIGN.md`); profile-driven sliders, live reported state. |
+| **config** | `config` | Central config: in-code defaults + runtime overrides, **pushed on change** over WS to the ESP32 + bot app (no polling). Flat keys declared in a registry (`brain*` keys = the bot's agent profile). |
+| **bodylink** | `bodylink` | Direct body-control console, bypassing the phone app. Speaks the BodyLink `set_target` protocol (`bot-desk-d1/bodylink/DESIGN.md`); profile-driven sliders, live reported state. |
 | **media** | `media` | In-process WebRTC **SFU** + a **processing tap** (in-process or sidecar). `docs/media-processing.md`. |
 | **perception** | `perception` | On-device understanding on the media tap: five shared-format snapshot streams (👁 vision/🎙 speech/👤 identity/😮 emotion/🤖 bodymotion) → Gemini summarizer; the **Perception Studio** console (`/#perception`) is the playground. `../docs/perception-pipeline.md`. |
-| **bench** | — | Serves the dock-LLM benchmark snapshots; the viewer is embedded in the UI. |
+| **bench** | — | Serves the bot-LLM benchmark snapshots; the viewer is embedded in the UI. |
+| **bots** | `station` | The Bot directory: registry grouping peers by bot name, declaration registry, function routing (`resolveFunction`); `GET /api/bots`. |
 | **station** | `station` | Meta: health, module registry, live peer roster. |
 
-Planned: a **brain** module (`agent` topic) hosting the dock's LLM loop
+Built since: the **brain** module (`agent` topic) hosts each bot's LLM loop
 server-side (full cutover — the phone keeps no local loop). Design/risks:
 [`../docs/decision-traces/server-brain-design.md`](../docs/decision-traces/server-brain-design.md); implementation plan:
 [`../docs/decision-traces/server-brain-impl.md`](../docs/decision-traces/server-brain-impl.md).
@@ -47,8 +48,10 @@ server-side (full cutover — the phone keeps no local loop). Design/risks:
 
 Everything connects to `/ws` and speaks the JSON frame protocol in
 [`server/src/core/protocol.ts`](server/src/core/protocol.ts): `hello` →
-`subscribe` → `publish` / receive `event`. Peer roles: `browser`, `app`
-(dock), `firmware` (ESP32). Peers come and go freely; modules hold last-known
+`subscribe` → `publish` / receive `event`. Peer roles: `browser`, `device`
+(phone app, ESP32), `task`, `fake`. A device names its bot with the `bot`
+hello key (legacy `dock` accepted — see [PEER-CONTRACT.md](PEER-CONTRACT.md)).
+Peers come and go freely; modules hold last-known
 state, so the console tolerates anything being offline.
 
 The startup banner prints the LAN + Android-emulator URLs to point clients at.
@@ -73,7 +76,7 @@ npm run start          # → http://localhost:8099
 # optional: HTTPS (self-signed dev cert)
 npm run certs && npm run start   # → https://localhost:8099
 
-# manual end-to-end smoke (with the server up): fake dock + body peers
+# manual end-to-end smoke (with the server up): fake bot + body peers
 npm run smoke
 ```
 
@@ -93,11 +96,11 @@ lines; a real environment variable wins over the file). Read at boot by
 | `OPENROUTER_API_KEY` | OpenRouter key (for `openrouter/*` brain models). |
 | `SLACK_BOT_TOKEN` | Slack **bot** token (`xoxb-…`). Enables the brain's `send_to_slack` tool and Slack delivery for `take_photo` / `record_video`. Unset → those Slack paths are simply off (the `send_to_slack` tool isn't even offered). |
 | `SLACK_DEFAULT_CHANNEL` | optional channel id (`Cxxxx`) or `#name` used when a tool call doesn't name one. |
-| `SLACK_APP_TOKEN` | optional Slack **app-level** token (`xapp-…`) for **inbound** Socket Mode — the dock *hearing* Slack. Unset → outbound still works; only inbound is off. (Ingest only for now; auto-responding is parked.) |
+| `SLACK_APP_TOKEN` | optional Slack **app-level** token (`xapp-…`) for **inbound** Socket Mode — the bot *hearing* Slack. Unset → outbound still works; only inbound is off. (Ingest only for now; auto-responding is parked.) |
 
 ### Slack
 
-The dock can post to Slack with three tools: `send_to_slack` (rich text /
+The bot can post to Slack with three tools: `send_to_slack` (rich text /
 Block Kit), `take_photo` (uploads the photo), and `record_video` (uploads the
 clip when it's ready). All use the bot token above.
 
@@ -115,5 +118,5 @@ clip when it's ready). All use the bot token above.
    ```
 5. **Invite the bot to the channel** in Slack: `/invite @YourApp` (required
    unless you added `chat:write.public`).
-6. Restart the station (the `.env` is read at boot). Now ask the dock to "post
+6. Restart the station (the `.env` is read at boot). Now ask the bot to "post
    hello to Slack" / "take a photo and send it to Slack".
