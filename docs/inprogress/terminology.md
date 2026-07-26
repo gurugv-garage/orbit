@@ -198,11 +198,20 @@ Brain, one body, arbitrating within itself.
   folders (a d1 and a d2 side by side).
 - **"Model" is name-only.** No application logic is aware of models — it's a
   folder/product naming convention, not a domain concept.
-- **The wire `kind` is the component's type (its BotComponent definition) —
-  and it stays model-free.** Since no logic is model-aware, `r1`/`d1` never
-  appear in kinds; the `bot-<kind>-<model>` folder name is repo-side only.
-  Device kinds keep type-shaped names (today's `dock-body-fw-c3`,
-  `sense-node-poc`), renamed only if/when the *type* itself is renamed.
+- **Component type = `family` (arch-free); the wire `kind` is the arch-precise
+  BUILD identity and stays only as the OTA target key.** Executed 2026-07-26:
+  both body builds (S3 + C3) are one type, family `dock-body` — same streams,
+  same command surface, different silicon. Display, slot matching and routing
+  use family; only OTA needs the exact kind (wrong-arch binaries must never be
+  offered). Arch may also ride the instance (device id) when useful. Families:
+  `dock-face`, `dock-body`, `rover-sense`. Model (`r1`/`d1`) still appears in
+  NEITHER — folders only.
+- **Listener-only Bots (executed 2026-07-26):** a Bot with no declared voice
+  surface (the rover: camera+mic, no speaker) runs NO wake-triggered
+  conversation turns — its speech feeds records/grounding only. First live
+  arbitration rule for duplicate inputs: two mics hearing one utterance no
+  longer produce two answering turns. (Env escape:
+  `BRAIN_MUTE_BOTS_CONVERSE=1`. Full arbitration design remains open item 2.)
 - **Version is a first-class citizen everywhere.** Definitions, firmware
   builds (today's `BL_FW_BUILD` OTA gate), app builds, configs — everything
   that ships carries a version the system can read and gate on. (Model is a
