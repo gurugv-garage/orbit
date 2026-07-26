@@ -439,6 +439,17 @@ export function brainModule(w: BrainWiring): StationModule {
     });
   };
 
+  /** Bot pipeline layers (terminology.md): the AGENT layer is Bot config —
+   *  a Bot may have no agent at all. THE semantic is a lookup: `agentFor(bot)`
+   *  returns the Bot's agent or NULL (nothing to skip, nothing to gate — there
+   *  simply is no agent). Config: `BRAIN_AGENT_<BOT>=off` (uppercased, - → _);
+   *  default on. Senses + enrichment flow regardless. Distinct from
+   *  listener-only (agent present, wake gated on the voice surface). */
+  function agentFor(bot: string): BotBrainSession | null {
+    if (process.env[`BRAIN_AGENT_${bot.toUpperCase().replace(/-/g, '_')}`] === 'off') return null;
+    return session(bot);
+  }
+
   function session(bot: string): BotBrainSession {
     let s = sessions.get(bot);
     if (!s) {
@@ -527,7 +538,9 @@ export function brainModule(w: BrainWiring): StationModule {
         // under": complete it here — presence (an online voice peer) + a conducted start
         // is a legitimate reopen. The bot must still be genuinely present.
         if (!w.directory.resolveFunction(bot, 'voice')) return null;
-        session(bot).ensurePresenceSession();
+        const agent = agentFor(bot);
+        if (!agent) return null; // this bot has no agent layer
+        agent.ensurePresenceSession();
         parent = store.openSession(bot)?.sessionId;
         if (!parent) return null; // still nothing (shouldn't happen); reconcile retries
       }
@@ -800,6 +813,10 @@ export function brainModule(w: BrainWiring): StationModule {
         // phrase can't crack quiet either — the UI toggle / timed expiry / a
         // fresh keep_quiet is the only way in and out.
         if (session(t.botId).isQuiet()) { trace('skip:quiet'); return; }
+        // AGENT LAYER IS BOT CONFIG (terminology.md, Bot pipeline layers):
+        // a bot may have NO agent at all — the lookup says so, nothing else to
+        // decide. Senses/enrichment keep flowing upstream regardless.
+        if (agentFor(t.botId) == null) { trace('no-agent'); return; }
         // LISTENER-ONLY bots (single-brain refactor): a bot with NO declared
         // voice surface (e.g. the rover — camera+mic, no speaker) does not run
         // conversation turns off its mic. Its speech still lands in records/
@@ -1244,7 +1261,7 @@ export function brainModule(w: BrainWiring): StationModule {
           // conductor's faceFollow task, future proactive turns) have a session to
           // attach to without waiting for the user to speak. Gated on the `voice`
           // cap so the ESP32 body / browser joining does NOT open a session.
-          session(p.bot).ensurePresenceSession();
+          agentFor(p.bot)?.ensurePresenceSession();
           // best-effort (may race the peer's subscribe — the agent/hello
           // handler above is the guaranteed path)
           bus.publish({

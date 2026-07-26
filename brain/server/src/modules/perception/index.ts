@@ -520,19 +520,37 @@ export function getMemoryStore(): MemoryStore | undefined {
  *  call). A disabled path never arms, so no clip of that kind is produced. Pushed live to every
  *  detector via `applyEnrichPaths()`. */
 const enricher_ = { enabled: true, model: 'gemini-2.5-flash-lite', speech: true, nonSpeech: false };
+
+/** Per-Bot perception PROFILE (terminology.md: senses — STT + vision — are
+ *  Brain stream-health and always run; ENRICHMENT — Gemini re-transcribe,
+ *  auto-summary — is Bot policy). Default policy: bots with a voice surface
+ *  run 'full'; listener-only bots (the rover) run 'senses'. Per-bot override:
+ *  PERCEPTION_PROFILE_<BOT>=full|senses (bot name uppercased, - → _). */
+let hasVoiceProbe: ((bot: string) => boolean) | undefined;
+export function setVoiceProbe(probe: (bot: string) => boolean): void { hasVoiceProbe = probe; }
+export function perceptionProfile(botId: string): 'full' | 'senses' {
+  const env = process.env[`PERCEPTION_PROFILE_${botId.toUpperCase().replace(/-/g, '_')}`];
+  if (env === 'full' || env === 'senses') return env;
+  return hasVoiceProbe && !hasVoiceProbe(botId) ? 'senses' : 'full';
+}
 export function getEnricherState() { return { ...enricher_ }; }
 /** The model the live enricher should use right now (console-selectable). */
 export function currentEnrichModel(): string { return enricher_.model; }
 /** Live detectors that want the enrich-path gates pushed to them. speech-watch registers each
  *  UtteranceDetector's `setEnrichPaths` here so a console toggle applies without a restart. */
-const enrichPathSinks = new Set<(p: { speech: boolean; nonSpeech: boolean }) => void>();
-export function registerEnrichPathSink(apply: (p: { speech: boolean; nonSpeech: boolean }) => void): () => void {
-  apply({ speech: enricher_.speech, nonSpeech: enricher_.nonSpeech }); // seed the new detector with current state
-  enrichPathSinks.add(apply);
+const enrichPathSinks = new Map<(p: { speech: boolean; nonSpeech: boolean }) => void, string | undefined>();
+function pathsFor(botId?: string): { speech: boolean; nonSpeech: boolean } {
+  // a 'senses'-profile bot never arms the (paid) enricher, whatever the console toggles say.
+  if (botId && perceptionProfile(botId) === 'senses') return { speech: false, nonSpeech: false };
+  return { speech: enricher_.speech, nonSpeech: enricher_.nonSpeech };
+}
+export function registerEnrichPathSink(apply: (p: { speech: boolean; nonSpeech: boolean }) => void, botId?: string): () => void {
+  apply(pathsFor(botId)); // seed the new detector with current state
+  enrichPathSinks.set(apply, botId);
   return () => { enrichPathSinks.delete(apply); };
 }
 function applyEnrichPaths(): void {
-  for (const apply of enrichPathSinks) apply({ speech: enricher_.speech, nonSpeech: enricher_.nonSpeech });
+  for (const [apply, botId] of enrichPathSinks) apply(pathsFor(botId));
 }
 
 /** Bot-addressed OBSERVATIONS from the background audio interpreter — the brain
@@ -1123,6 +1141,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           if (countCache && now - countCache.at < 1_000) return countCache.map;
           const m = new Map<string, number>();
           for (const r of snapshots.list()) {
+            if (perceptionProfile(r.botId) === 'senses') continue; // enrichment is Bot policy
             if (r.source.kind === 'summary') continue; // the pulse must not feed its own trigger
             if ((r.payload as { gap?: boolean }).gap) continue; // frame-accounting gaps aren't new CONTENT — don't trigger a summary of "nothing happened"
             m.set(r.botId, (m.get(r.botId) ?? 0) + 1);

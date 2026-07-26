@@ -551,7 +551,7 @@ export function speechWatchProcessor(
    *  apply live. Called once per detector with its `setEnrichPaths`; returns an unregister fn the
    *  stream teardown calls. Undefined ⇒ paths stay at the detector's defaults (speech on/non-speech
    *  off). Wired to perception's enricher_ state by the caller. */
-  registerEnrichPaths?: (apply: (p: { speech: boolean; nonSpeech: boolean }) => void) => () => void,
+  registerEnrichPaths?: (apply: (p: { speech: boolean; nonSpeech: boolean }) => void, botId?: string) => () => void,
   /** VOICE FINGERPRINT (observe-only trial): when set + enabled, finals ≥ VOICE_MIN_S
    *  request a speaker embedding from the sidecar and the label lands on the snapshot
    *  as `voice: {name, score}`. voice/service.ts owns matching + the enroll ring. */
@@ -969,7 +969,7 @@ export function speechWatchProcessor(
       detector.start();
       // Live enrich-path gates (console speech / non-speech toggles). The registrar seeds the
       // detector with current state immediately and pushes future changes; keep the unregister.
-      const unregisterEnrichPaths = registerEnrichPaths?.((p) => detector.setEnrichPaths(p));
+      const unregisterEnrichPaths = registerEnrichPaths?.((p) => detector.setEnrichPaths(p), ctx.botId);
       streams.set(ctx.streamId, { ctx, detector, muted: false, unregisterEnrichPaths });
     },
 

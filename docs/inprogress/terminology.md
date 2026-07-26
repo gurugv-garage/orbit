@@ -30,6 +30,7 @@ against this model.
 - [Seam philosophy — streams & channels (agreed 2026-07-25)](#seam-philosophy--streams--channels-agreed-2026-07-25)
 - [Input streams (agreed 2026-07-25)](#input-streams-agreed-2026-07-25)
   - [Mapping today's streams onto the model](#mapping-todays-streams-onto-the-model)
+- [Bot pipeline layers (agreed + executed 2026-07-26)](#bot-pipeline-layers-agreed--executed-2026-07-26)
 - [Sessions (agreed 2026-07-25)](#sessions-agreed-2026-07-25)
 - [Open — next deep-dives](#open--next-deep-dives)
 - [What v1 got right / what died](#what-v1-got-right--what-died)
@@ -329,6 +330,25 @@ Notes from the mapping:
   component.** v2 says the source tag is the *component*; the Bot key is
   derivable from the binding. This is the concrete migration item the
   streams work implies.
+
+## Bot pipeline layers (agreed + executed 2026-07-26)
+
+What runs for a Bot is LAYERED, and every layer above the first is **Bot
+config** — pluggable without code. The structure exists so a new Bot can be
+anything from a dumb sensor to a full companion by configuration alone:
+
+| Layer | What | Who decides | Today's switch |
+|---|---|---|---|
+| 1 · **Senses** | raw + derived streams: STT, vision snapshots, frames | Brain stream-health — ALWAYS on for claimed components | none (always) |
+| 2 · **Enrichment** | paid/heavy interpretation: diarized re-transcribe, auto-summary | Bot policy | perception profile `full`/`senses` — default: voiceless bots get `senses`; override `PERCEPTION_PROFILE_<BOT>` |
+| 3 · **Agent** | the pi session (LLM, tools, turns) — MAY BE ABSENT entirely. The structural semantic is a LOOKUP: `agentFor(bot)` → agent \| null (absence is a miss, not a flag) | Bot policy | `BRAIN_AGENT_<BOT>=off` → `agentFor` returns null, no session ever opens; default on |
+| 3a · conversation | wake-triggered turns off the mic | Bot policy | listener-only: no voice surface ⇒ no wake turns (`BRAIN_MUTE_BOTS_CONVERSE=1` escape) |
+
+A Bot with layers 1-only is a pure sensor (senses feed records/grounding for
+everyone else). Agent config (persona/prompt/model — the `brain*` keys) is
+per-Bot: two Bots never share an agent config, per the model. The env switches
+are the interim config home (open item 3, config-home question — they move to
+the Bot instance config when that lands).
 
 ## Sessions (agreed 2026-07-25)
 

@@ -23,7 +23,7 @@ import { bodylinkModule } from './modules/bodylink/index.js';
 import { MotionExecutor } from './modules/bodylink/motion.js';
 import { mediaModule } from './modules/media/index.js';
 import { PerceptionProcessingHub } from './modules/perception/perception-processing-hub.js';
-import { perceptionModule, setCameraMoving, bodyCmdSink } from './modules/perception/index.js';
+import { perceptionModule, setVoiceProbe, setCameraMoving, bodyCmdSink } from './modules/perception/index.js';
 import { buildVideoRecorder } from './modules/perception/record/recorder.js';
 import { captureModule } from './modules/capture/index.js';
 import { slackModule } from './modules/slack/index.js';
@@ -143,6 +143,9 @@ async function main() {
   const captureDir = fileURLToPath(new URL('../data/captures', import.meta.url));
 
   modules.push(perceptionModule(() => perceptionProcessingHub!));
+  // Bot pipeline layers (terminology.md): senses always run; ENRICHMENT is Bot
+  // policy — default: voiceless (listener-only) bots run the 'senses' profile.
+  setVoiceProbe((bot) => directory.resolveFunction(bot, 'voice') != null);
   // Feed the body's "my head just moved" signal into perception (self-motion vs world
   // change) — the executor's lastMotionAt is the real signal; faceFollow's pans never
   // reach the bodymotion snapshot stream. Keeps perception decoupled from bodylink. The
