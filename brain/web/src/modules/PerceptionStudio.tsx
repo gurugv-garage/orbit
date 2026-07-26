@@ -564,9 +564,14 @@ export function PerceptionStudio() {
     ]).then(([m, live]) => {
       if (!alive) return;
       const prods = m.producers ?? [];
-      const have = new Set(prods.map((p) => p.streamId));
+      const haveId = new Set(prods.map((p) => p.streamId));
+      const haveLabel = new Set(prods.map((p) => p.label));
       for (const s of Array.isArray(live) ? live : []) {
-        if (have.has(s.streamId)) continue;
+        // skip: already known by stream, unresolved bot (would render a blank
+        // chip = the no-source sentinel), or a same-labeled SFU producer (one
+        // bot with both an SFU phone and a decoded node — one chip, not two).
+        if (haveId.has(s.streamId) || !s.botId || haveLabel.has(s.botId)) continue;
+        haveLabel.add(s.botId);
         prods.push({
           streamId: s.streamId,
           label: s.botId,

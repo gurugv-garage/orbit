@@ -111,14 +111,18 @@ class OtaUpdater(
     /** Belt-and-braces PULL: poke the station every minute (and the station
      *  pushes on its side too). OTA must not depend on catching one directed
      *  offer — a missed frame or a wedged apply self-heals within a minute. */
+    private var checkJob: kotlinx.coroutines.Job? = null
     fun startPeriodicChecks(intervalMs: Long = 60_000) {
-        scope.launch {
+        // idempotent: recompositions/activity recreations must not stack loops.
+        checkJob?.cancel()
+        checkJob = scope.launch {
             while (true) {
                 kotlinx.coroutines.delay(intervalMs)
                 runCatching { requestCheck() }
             }
         }
     }
+    fun stopPeriodicChecks() { checkJob?.cancel(); checkJob = null }
 
     /** User tapped the build number → ask the station to RE-CHECK for an update and
      *  re-offer if this dock is behind. The app is otherwise passive (it waits for the
@@ -141,11 +145,15 @@ class OtaUpdater(
         scope.launch {
             if (!installing.tryLock()) { Timber.i("OTA: already installing — ignoring tap"); return@launch }
             try {
+                lastProgressAt = System.currentTimeMillis()
                 _available.value = offer.copy(progress = "starting")
                 runUpdate(offer.build, offer.url, offer.sha256)
             } catch (t: Throwable) {
                 Timber.e(t, "OTA: update failed")
-                _available.value = offer.copy(progress = "failed: ${t.message ?: "error"}")
+                // only mark OUR offer failed — a newer offer may have replaced it mid-apply.
+                if (_available.value?.build == offer.build) {
+                    _available.value = offer.copy(progress = "failed: ${t.message ?: "error"}")
+                }
                 result(offer.build, ok = false, error = t.message ?: "update failed")
             } finally {
                 installing.unlock()
@@ -164,6 +172,9 @@ class OtaUpdater(
 
             progress("verifying", null)
             if (!gotSha.equals(wantSha, ignoreCase = true)) {
+                // leave a failed: marker — applyLooksStale() lets the next offer retry
+                // immediately instead of wedging behind a phantom "verifying".
+                _available.value = _available.value?.copy(progress = "failed: sha256 mismatch")
                 result(build, ok = false, error = "sha256 mismatch")
                 return
             }
@@ -198,13 +209,17 @@ class OtaUpdater(
                     var read: Int
                     var got = 0L
                     var lastPct = -1
+                    var lastBeat = System.currentTimeMillis()
                     while (input.read(buf).also { read = it } != -1) {
                         out.write(buf, 0, read)
                         got += read
+                        val nowMs = System.currentTimeMillis()
                         if (total > 0) {
                             val pct = (got * 100 / total).toInt()
-                            if (pct != lastPct && pct % 10 == 0) { lastPct = pct; progress("downloading", pct) }
-                        }
+                            if ((pct != lastPct && pct % 10 == 0) || nowMs - lastBeat > 5_000) {
+                                lastPct = pct; lastBeat = nowMs; progress("downloading", pct)
+                            }
+                        } else if (nowMs - lastBeat > 5_000) { lastBeat = nowMs; progress("downloading", null) }
                     }
                 }
             }

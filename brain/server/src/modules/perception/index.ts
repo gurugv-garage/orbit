@@ -552,6 +552,10 @@ export function registerEnrichPathSink(apply: (p: { speech: boolean; nonSpeech: 
 function applyEnrichPaths(): void {
   for (const [apply, botId] of enrichPathSinks) apply(pathsFor(botId));
 }
+/** Re-evaluate per-bot enrich gating NOW — call when the roster changes (a
+ *  voice surface appearing/disappearing flips a bot's profile; the gate was
+ *  otherwise frozen at detector attach time). Cheap: N sinks, no I/O. */
+export function reapplyEnrichPaths(): void { applyEnrichPaths(); }
 
 /** Bot-addressed OBSERVATIONS from the background audio interpreter — the brain
  *  registers a handler and DECIDES (wake fallback for the local STT mis-hearing the

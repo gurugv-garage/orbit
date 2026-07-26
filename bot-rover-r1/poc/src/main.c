@@ -271,12 +271,20 @@ void app_main(void) {
         // push — this link is binary media only). HTTP base derived from
         // SENSE_URL: ws://host:port/sense → http://host:port
         static char ota_base[128];
-        const char *rest = strncmp(SENSE_URL, "ws://", 5) == 0 ? SENSE_URL + 5 : NULL;
+        const char *rest = NULL;
+        const char *scheme = "http";
+        if (strncmp(SENSE_URL, "ws://", 5) == 0)  { rest = SENSE_URL + 5; }
+        else if (strncmp(SENSE_URL, "wss://", 6) == 0) { rest = SENSE_URL + 6; scheme = "https"; }
         if (rest) {
             const char *slash = strchr(rest, '/');
             int hostlen = slash ? (int)(slash - rest) : (int)strlen(rest);
-            snprintf(ota_base, sizeof(ota_base), "http://%.*s", hostlen, rest);
+            if (!memchr(rest, ':', hostlen)) {
+                ESP_LOGW(TAG, "SENSE_URL has no explicit port — OTA polls %s://host on the default port", scheme);
+            }
+            snprintf(ota_base, sizeof(ota_base), "%s://%.*s", scheme, hostlen, rest);
             station_ota_start(ota_base);
+        } else {
+            ESP_LOGW(TAG, "SENSE_URL scheme not ws://|wss:// — self-update DISABLED");
         }
     } else {
         ESP_LOGW(TAG, "SENSE_URL empty — offline mode, nothing streams");

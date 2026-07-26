@@ -194,11 +194,22 @@ export class PerceptionProcessingHub implements MediaTap {
     if (this.#decoded.has(streamId)) this.onProducerGone(streamId);
   }
 
+  /** Media arriving for a stream the hub no longer tracks (reconnect race: a
+   *  node's OLD socket's delayed close detached the id the NEW socket had just
+   *  re-attached) — re-register it so activeSources()/late registration see it. */
+  #ensureDecodedActive(streamId: string, kind: MediaKind): void {
+    if (this.#active.get(streamId)?.has(kind)) return;
+    this.attachDecodedSource(streamId, [kind]);
+  }
+
   pushJpeg(streamId: string, jpeg: Buffer): void {
+    this.#ensureDecodedActive(streamId, 'video');
     for (const reg of this.#procs) {
       if (!reg.ctx.has(streamId)) {
         // late claim: the source was gated while unclaimed — try starting now.
-        if (wantsSource(reg.p, streamId) && (reg.p.mediaKinds.includes('video') || reg.p.mediaKinds.length === 0)) {
+        // (media-less processors start via attachDecodedSource's video path,
+        // not here — an audio-only source must never spin vision's loop.)
+        if (wantsSource(reg.p, streamId) && reg.p.mediaKinds.includes('video')) {
           this.#startOn(reg, streamId);
         }
         if (!reg.ctx.has(streamId)) continue;
@@ -208,9 +219,10 @@ export class PerceptionProcessingHub implements MediaTap {
   }
 
   pushPcm(streamId: string, pcm: Int16Array): void {
+    this.#ensureDecodedActive(streamId, 'audio');
     for (const reg of this.#procs) {
       if (!reg.ctx.has(streamId)) {
-        if (wantsSource(reg.p, streamId) && (reg.p.mediaKinds.includes('audio') || reg.p.mediaKinds.length === 0)) {
+        if (wantsSource(reg.p, streamId) && reg.p.mediaKinds.includes('audio')) {
           this.#startOn(reg, streamId);
         }
         if (!reg.ctx.has(streamId)) continue;

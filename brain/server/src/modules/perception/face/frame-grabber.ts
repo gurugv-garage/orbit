@@ -76,7 +76,17 @@ export class FrameGrabber {
     ]);
     this.#ff.stdout?.on('data', (c: Buffer) => this.#collect(c));
     this.#ff.stderr?.on('data', () => {/* swallow */});
-    this.#ff.on('exit', () => { this.#started = false; });
+    this.#ff.on('exit', () => {
+      // Full decode-state reset: the next feed() lazily respawns ffmpeg and
+      // MUST re-write the IVF file header — leaving #wroteHeader true fed
+      // headerless frames into a fresh `-f ivf` demuxer, which errored and
+      // died again (permanent decode loss + respawn churn after one crash).
+      this.#started = false;
+      this.#wroteHeader = false;
+      this.#pktBuf = [];
+      this.#curTs = null;
+      this.#out = [];
+    });
   }
 
   /**

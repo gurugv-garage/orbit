@@ -7,11 +7,22 @@ function Uptime() {
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [, tick] = useState(0);
   useEffect(() => {
-    fetch('/api/bots/uptime').then((r) => r.json())
-      .then((j: { startedAt?: number }) => { if (j.startedAt) setStartedAt(j.startedAt); })
+    let alive = true;
+    let got = false;
+    const load = () => fetch('/api/bots/uptime').then((r) => r.json())
+      .then((j: { startedAt?: number; now?: number }) => {
+        if (!alive || !j.startedAt) return;
+        got = true;
+        // anchor to the SERVER clock: skew-corrected startedAt in local time.
+        const skew = j.now ? Date.now() - j.now : 0;
+        setStartedAt(j.startedAt + skew);
+      })
       .catch(() => {});
-    const t = setInterval(() => tick((n) => n + 1), 30_000);
-    return () => clearInterval(t);
+    load();
+    const t = setInterval(() => { tick((n) => n + 1); }, 30_000);
+    // retry until the first fetch lands (brain may be mid-restart at mount).
+    const r = setInterval(() => { if (got) clearInterval(r); else load(); }, 15_000);
+    return () => { alive = false; clearInterval(t); clearInterval(r); };
   }, []);
   if (!startedAt) return null;
   let s = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));

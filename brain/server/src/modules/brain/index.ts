@@ -335,7 +335,9 @@ export function brainModule(w: BrainWiring): StationModule {
     // + keyframes; screen/motion are garnish nobody is usually looking at).
     const streamId = w.directory.resolveFunction(bot, 'camera')?.id;
     const frame = streamId ? getFaceTools()?.frame(streamId) : undefined;
-    session(bot).enqueueAutonomousTurn({
+    const agent = conversableAgentFor(bot);
+    if (!agent) return; // no agent / listener-only: self-thoughts have no mouth
+    agent.enqueueAutonomousTurn({
       turnId: `${opts.idPrefix ?? 'self'}-${randomUUID()}`,
       // `via` = WHICH source raised this (mood bit / gate key / greet / console) —
       // surfaced in the observability trace so a self turn is attributable at a glance.
@@ -363,7 +365,8 @@ export function brainModule(w: BrainWiring): StationModule {
     // first turn), but the bot has running tasks + an open session in the store.
     // Without this the task notify was silently dropped → "the reminder didn't
     // speak". The factory creates/returns the live session so the turn injects.
-    const s = session(bot);
+    const s = conversableAgentFor(bot);
+    if (!s) return; // no agent / listener-only: nothing can voice the notify
     const label = kind === 'finish' ? 'finished' : kind === 'errored' ? 'failed' : kind === 'stuck' ? 'needs input' : 'update';
     const text = `[background task ${info.name} (${info.instanceId}) ${label}] ${ev.text}`
       + (kind === 'stuck' ? ` — call provide_input("${info.instanceId}", <answer>) once the user answers.` : '');
@@ -450,6 +453,18 @@ export function brainModule(w: BrainWiring): StationModule {
     return session(bot);
   }
 
+  /** The bot's agent, only if it can CONVERSE (speak): agent layer on AND a
+   *  declared voice surface (listener-only bots return null). Every lane that
+   *  ends in a spoken turn — wake (in-band + enricher fallback), self-thoughts,
+   *  task notifies, replay — must resolve through this, not session(). */
+  function conversableAgentFor(bot: string): BotBrainSession | null {
+    const agent = agentFor(bot);
+    if (!agent) return null;
+    if (!w.directory.resolveFunction(bot, 'voice')
+        && process.env.BRAIN_MUTE_BOTS_CONVERSE !== '1') return null;
+    return agent;
+  }
+
   function session(bot: string): BotBrainSession {
     let s = sessions.get(bot);
     if (!s) {
@@ -529,6 +544,9 @@ export function brainModule(w: BrainWiring): StationModule {
       // speech (review finding 2026-07-05). Non-zero values only cap the brain's run_task
       // tool; standing tasks don't compete for those slots.
       if (Number(w.config('brainTaskMax') ?? 1) === 0) return null;
+      // agent layer off ⇒ no tasks under this bot — checked BEFORE the persisted
+      // parent shortcut (a disk-open session survives restarts and would bypass).
+      if (agentFor(bot) == null) return null;
       let parent = store.openSession(bot)?.sessionId;
       if (!parent) {
         // The session idle-CLOSED while the phone stayed connected — ensurePresenceSession
@@ -592,7 +610,8 @@ export function brainModule(w: BrainWiring): StationModule {
           console.log(`[wake] enricher fallback SKIPPED, no name (conf ${e.conf.toFixed(2)}): ${e.directive || e.transcript}`);
           return;
         }
-        const s2 = session(e.botId);
+        const s2 = conversableAgentFor(e.botId);
+        if (!s2) return; // no agent / listener-only bot — fallback wake has no mouth
         if (s2.conversation().mode !== 'idle') return; // already engaged
         console.log(`[wake] audio-enricher fallback FIRED (conf ${e.conf.toFixed(2)}): ${e.directive || e.transcript}`);
         s2.wake(cfg.prompt);
@@ -1138,7 +1157,9 @@ export function brainModule(w: BrainWiring): StationModule {
             // via gets one, so NO turn ever reaches obs unexplained.
             const treq = p as unknown as TurnRequest;
             if (treq?.trigger && !treq.trigger.via) treq.trigger.via = 'phone:turn-request';
-            void session(bot).handleTurnRequest(treq).catch((err) => {
+            const agent = agentFor(bot);
+            if (!agent) { console.log(`[brain] ${bot}: turn-request dropped — no agent layer`); break; }
+            void agent.handleTurnRequest(treq).catch((err) => {
               console.error(`[brain] ${bot}: turn crashed`, err);
             });
             break;
@@ -1454,6 +1475,7 @@ export function brainModule(w: BrainWiring): StationModule {
           json(res, 409, { error: 'bot voice offline — connect the phone (or run the fake phone: SMOKE_HOLD=1 npm run smoke)' });
           return true;
         }
+        if (agentFor(bot) == null) { json(res, 409, { error: 'this bot has no agent layer (BRAIN_AGENT off)' }); return true; }
         const script = buildReplayScript(turn, store.messages(bot, body.sessionId!), body.paced !== false);
         const replayTurnId = `replay-${randomUUID().slice(0, 8)}`;
         // fire and forget — a paced replay runs as long as the original turn did
@@ -1612,7 +1634,8 @@ export function brainModule(w: BrainWiring): StationModule {
       if (m && req.method === 'POST') {
         const bot = decodeURIComponent(m[1]!);
         const b = JSON.parse((await readBody(req)) || '{}') as { event?: string; text?: string; endedAt?: number };
-        const s = session(bot);
+        const s = agentFor(bot);
+        if (!s) { json(res, 409, { error: 'this bot has no agent layer (BRAIN_AGENT off)' }); return true; }
         switch (b.event) {
           case 'tap': s.tap(); break;
           case 'vad': s.vadActivity(); break;

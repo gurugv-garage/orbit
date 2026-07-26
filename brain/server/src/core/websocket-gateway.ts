@@ -256,6 +256,9 @@ export class WebSocketGateway {
       this.#bindings?.bind(deviceId, bot);
       ext.bot = bot;
       ext.component = componentForKind(ext.kind) ?? ext.component;
+      // hardware swap: another live device (either transport) holding this
+      // (bot, component) slot is displaced — same invariant as the /ws path.
+      if (ext.component) this.#displaceFromSlot(bot, ext.component, deviceId);
       this.#announce('peer-updated', {
         role: ext.role, id: ext.id, label: ext.label, bot: ext.bot,
         component: ext.component, kind: ext.kind, caps: ext.caps, build: ext.build,
@@ -335,6 +338,14 @@ export class WebSocketGateway {
       this.#bindings?.unbind(other.id);
       this.#send(other.ws, { t: 'welcome', id: other.id, serverTime: Date.now(), bot: null, dock: null, component: null });
       try { other.ws.terminate(); } catch { /* already gone */ }
+    }
+    // EXTERNAL entries hold slots too (the rover) — a swapped-in board must
+    // displace the old one here as well, or two live peers share one address.
+    for (const [id, e] of this.#external) {
+      if (id === exceptId) continue;
+      if (e.bot !== bot || e.component !== component) continue;
+      this.#bindings?.unbind(id);
+      this.detachExternal(id);
     }
   }
 

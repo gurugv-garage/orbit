@@ -48,6 +48,9 @@ const GAIN = Number(process.env.SENSE_MIC_GAIN ?? 6);
 
 interface SenseNode {
   id: string;
+  /** the CURRENT owning socket — a stale socket's close must not tear down a
+   *  live reconnection (same node id, fresh socket). */
+  ws?: WebSocket;
   label?: string;
   kind?: string;
   online: boolean;
@@ -114,6 +117,7 @@ export function senseModule(server: Server, gateway?: {
             node.kind = f.kind ?? node.kind;
             node.online = true;
             node.connectedAt = Date.now();
+            node.ws = ws;
             nodes.set(f.id, node);
             // Register as a BotComponent on the station roster: same claiming/
             // binding machinery as a /ws device; this socket stays media-only.
@@ -168,14 +172,32 @@ export function senseModule(server: Server, gateway?: {
       }
     });
     ws.on('close', () => {
-      if (node) {
+      // only the CURRENT owning socket may tear the node down — a stale
+      // socket's delayed close after a reconnect must not detach the live one.
+      if (node && node.ws === ws) {
         node.online = false;
+        node.ws = undefined;
         gateway?.detachExternal(node.id);
         getSink?.()?.detachDecodedSource(node.id);
         console.log(`[sense] node ${node.id} disconnected`);
       }
     });
   });
+
+  // LIVENESS REAPER: /sense sockets get no ping sweep (unlike /ws peers), so a
+  // power-cycled board's half-open TCP would sit "online" forever. The node
+  // streams continuously (~5 fps + 128 ms audio), so a silent 20 s = dead:
+  // terminate the socket — its close handler does the detach.
+  const reaper = setInterval(() => {
+    const now = Date.now();
+    for (const n of nodes.values()) {
+      if (n.online && n.ws && now - n.lastSeen > 20_000) {
+        console.warn(`[sense] node ${n.id} silent ${Math.round((now - n.lastSeen) / 1000)}s — reaping`);
+        try { n.ws.terminate(); } catch { /* already gone */ }
+      }
+    }
+  }, 5_000);
+  (reaper as { unref?: () => void }).unref?.();
 
   return {
     name: 'sense',

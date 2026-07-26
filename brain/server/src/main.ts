@@ -23,7 +23,7 @@ import { bodylinkModule } from './modules/bodylink/index.js';
 import { MotionExecutor } from './modules/bodylink/motion.js';
 import { mediaModule } from './modules/media/index.js';
 import { PerceptionProcessingHub } from './modules/perception/perception-processing-hub.js';
-import { perceptionModule, setVoiceProbe, setCameraMoving, bodyCmdSink } from './modules/perception/index.js';
+import { perceptionModule, setVoiceProbe, reapplyEnrichPaths, setCameraMoving, bodyCmdSink } from './modules/perception/index.js';
 import { buildVideoRecorder } from './modules/perception/record/recorder.js';
 import { captureModule } from './modules/capture/index.js';
 import { slackModule } from './modules/slack/index.js';
@@ -146,6 +146,14 @@ async function main() {
   // Bot pipeline layers (terminology.md): senses always run; ENRICHMENT is Bot
   // policy — default: voiceless (listener-only) bots run the 'senses' profile.
   setVoiceProbe((bot) => directory.resolveFunction(bot, 'voice') != null);
+  // profile inputs are live (voice surface = roster) — re-gate attached
+  // detectors whenever peers come/go so 'senses' bots can't keep arming the
+  // paid enricher after their voice surface drops (and vice versa).
+  bus.on('station', (m) => {
+    if (m.source === 'station' && (m.kind === 'peer-joined' || m.kind === 'peer-left' || m.kind === 'peer-updated')) {
+      reapplyEnrichPaths();
+    }
+  });
   // Feed the body's "my head just moved" signal into perception (self-motion vs world
   // change) — the executor's lastMotionAt is the real signal; faceFollow's pans never
   // reach the bodymotion snapshot stream. Keeps perception decoupled from bodylink. The

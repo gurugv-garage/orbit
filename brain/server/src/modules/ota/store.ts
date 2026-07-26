@@ -56,9 +56,11 @@ const OTA_DIR = join(STATION_ROOT, 'var', 'ota');
 
 export class OtaStore {
   constructor(private readonly root = OTA_DIR) {
-    mkdirSync(join(root, 'body'), { recursive: true });
-    mkdirSync(join(root, 'body-c3'), { recursive: true });
-    mkdirSync(join(root, 'app'), { recursive: true });
+    // every target dir, driven by the target map — a missing dir made the
+    // FIRST rover build report failed (tee couldn't open its log).
+    for (const t of Object.keys(ARTIFACT_FILE) as OtaTarget[]) {
+      mkdirSync(join(root, t), { recursive: true });
+    }
   }
 
   dir(target: OtaTarget): string {
