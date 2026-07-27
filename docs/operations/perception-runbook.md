@@ -14,6 +14,7 @@
 - [1. The processes — what runs, and why](#1-the-processes--what-runs-and-why)
 - [2. Start everything (in order)](#2-start-everything-in-order)
   - [2a. The two MLX sidecars (Apple Silicon)](#2a-the-two-mlx-sidecars-apple-silicon)
+  - [2a1. Vision engine — `gemini` (default) or `qwen`](#2a1-vision-engine--gemini-default-or-qwen)
   - [2b. The station](#2b-the-station)
   - [2c. The phone (a real bot, optional)](#2c-the-phone-a-real-bot-optional)
   - [Env knobs (all optional, sane defaults)](#env-knobs-all-optional-sane-defaults)
@@ -35,7 +36,7 @@ and optionally the rover):
 
 | # | Process | Port | What it is | Needed for |
 |---|---|---|---|---|
-| 1 | **vision sidecar** (Python/MLX) | `:8080` | Qwen2.5-VL temporal — `/temporal` | 👁 vision snapshots |
+| 1 | **vision sidecar** (Python/MLX) — OPTIONAL, only for `VISION_ENGINE=qwen` | `:8080` | Qwen2.5-VL temporal — `/temporal` | 👁 vision snapshots *when the engine is `qwen`*. The default engine is `gemini`, an in-process API call needing **no sidecar at all** — see §2a1 |
 | 2 | **STT sidecar** (Python/MLX) | `:8078` | Parakeet-TDT (default) / Whisper — `/transcribe` | 🎙 speech snapshots |
 | 2b | **addressed sidecar** (Python/MLX) — OPTIONAL, observe-only | `:8081` | Qwen3-0.6B + linear head — `/addressed` | `payload.addressedP` on speech records (shadow tap, not a gate — docs/findings/should-respond-gate) |
 | 3 | **brain** (Node/TS) | `:8099` | WS hub + SFU + all modules (brain, perception, memory, gate) + browser UI | everything |
@@ -92,6 +93,8 @@ python3 sidecar.py --port 8078 &
 
 # Vision (qwen temporal) on :8080, STT disabled on this one (one model per process —
 # MLX/Metal is not thread-safe; never load two models in one process).
+# ONLY NEEDED when VISION_ENGINE=qwen — the default `gemini` engine calls the API
+# in-process and needs no sidecar (§2a1).
 python3 sidecar.py --port 8080 --temporal --no-stt &
 
 # OPTIONAL — addressed classifier on :8081 (observe-only shadow tap; stamps
@@ -113,6 +116,56 @@ override it only when you also change `--engine`. Other defaults: `--host 127.0.
 curl -s localhost:8078/health   # {ok, stt_model, vision_model}
 curl -s localhost:8080/health
 ```
+
+### 2a1. Vision engine — `gemini` (default) or `qwen`
+
+👁 vision has **two interchangeable engines**, both fully supported. This decides
+whether you need the `:8080` sidecar at all.
+
+| | `gemini` (default) | `qwen` |
+|---|---|---|
+| How | in-process Gemini API call — **no sidecar, no port** | the MLX sidecar on `:8080` |
+| Runs on | anywhere (incl. a Linux VM) | **Apple Silicon only** |
+| RAM | none | ~3.6 GB resident |
+| Latency | ~2.3 s/window | ~3.0 s/window |
+| Cost | ~₹76/month at the measured 481 calls/day | ₹0 |
+
+**Accuracy is the same.** Measured 2026-07-27 by replaying 20 recorded windows
+(5 with a person, 15 empty) through both with the exact same frames and prompt:
+both score **100%** on person present/absent with the shipped instruction. (With
+the *older* prompt qwen scored 95% and Gemini 80% — the fix was giving the model
+an explicit "No one visible" phrase; see `vision-instruction.ts`.) So the choice
+is a capacity trade, not a quality one.
+
+Switch it live from the **Perception Studio toolbar** (👁 vision · gemini | qwen),
+or via the API — no restart, and the change applies to running streams:
+
+```bash
+curl -s localhost:8099/api/perception/vision-engine                  # current state
+curl -s -X POST localhost:8099/api/perception/vision-engine \
+  -H 'content-type: application/json' -d '{"engine":"qwen"}'
+curl -s -X POST localhost:8099/api/perception/vision-engine \
+  -H 'content-type: application/json' -d '{"engine":"gemini","geminiModel":"gemini-2.5-flash"}'
+```
+
+Boot defaults come from `VISION_ENGINE` / `VISION_GEMINI_MODEL` in `brain/.env`.
+Tier prices at the measured rate: `gemini-2.5-flash-lite` ~₹76/mo (default,
+cheapest), `gemini-2.5-flash` ~₹291/mo (richer detail). The 3.x tiers are **not**
+cheaper — they bill images at ~4× the tokens.
+
+Two behaviours worth knowing:
+
+- **Selecting `gemini` with no API key falls back to the sidecar**, rather than
+  going blind. `GET /vision-engine` reports `effective` and a `degraded` reason,
+  and the Studio shows an amber ⚠ — a silent vision outage looks exactly like a
+  quiet room, so it must never be silent.
+- **The gates are unchanged.** The engine sits *downstream* of the change gate,
+  embedding gate and reuse cache, so it changes **who** interprets a window, never
+  how many windows are interpreted (~98% of probes are still suppressed).
+
+Gemini spend lands in the Cost tab tagged `<model> (vision-snapshot)`, separate
+from the summarizer — verify with
+`curl -s 'localhost:8099/api/observability/cost/summary?groupBy=model'`.
 
 ### 2b. The station
 

@@ -17,6 +17,7 @@ is the repo root; all paths in these docs are relative to it.
 | `bot-desk-d1/` | Desk companion hardware, model d1: an Android phone (face UI, camera/mic, TTS) + an ESP32 servo body. **All intelligence lives in the Brain** ([docs/decision-traces/server-brain-impl.md](docs/decision-traces/server-brain-impl.md)); phone and ESP32 are both Brain WS clients and never talk to each other | **active** |
 | `bot-rover-r1/` | Sensory rover hardware, model r1 (no wheels yet): XIAO ESP32-S3 Sense camera+mic board streaming to the Brain over a binary WS; OTA-capable (poll model). [bot-rover-r1/README.md](bot-rover-r1/README.md). (The old ROS2 `node-rover/` is retired — git history only) | **active** |
 | `brain/` | The **Brain** — central intelligence + control plane (renamed from `orbit-station`): Node/TS, one WebSocket for all firmware/apps, browser console. See module list below | **active** |
+| `ops/` | Deployment: **`orbit.sh`** (`bootstrap`/`verify`/`update`/`reset`/`firewall`/`remote`) takes a bare Ubuntu box to a tested, running Brain; `systemd/` units, `test/` container harness. Per-path guides: [ops-local.md](ops/ops-local.md), [ops-docker.md](ops/ops-docker.md), [ops-remote.md](ops/ops-remote.md) | **active** |
 
 ## Domain words (used everywhere below)
 
@@ -124,9 +125,11 @@ Wall" fans it out; a **processing tap** lets STT/vision/recording observe each
 stream — [docs/media-processing.md](docs/media-processing.md)), **sense** (the
 rover's binary ingest → roster + perception seam), **perception** (the
 understanding pipeline on the media tap + decoded-source seam: shared-format
-snapshot streams — 👁 vision (qwen2.5-VL via MLX sidecar), 🎙 speech
-(parakeet-tdt MLX default, whisper fallback; + optional diarized Gemini
-re-transcribe), 👤 identity + 😮 emotion (face-api), 🤖 bodymotion
+snapshot streams — 👁 vision (**two live-switchable engines**: Gemini in-process,
+or qwen2.5-VL via the MLX sidecar), 🎙 speech (**live-switchable** parakeet-tdt /
+whisper, both MLX; faster-whisper `sidecar_fw.py` is the Linux port; + optional
+diarized Gemini re-transcribe), 👤 identity + 😮 emotion (face-api — also fed into
+the vision prompt so the describer can name who it sees), 🤖 bodymotion
 (proprioception), plus enriched/sound/summary — eight kinds total, fused on
 demand by a Gemini summarizer; the **Perception Studio** console
 (`/#perception`) is the iterate-and-review playground with takes (A/B replay) —

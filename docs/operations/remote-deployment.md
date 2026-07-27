@@ -6,9 +6,13 @@
 > with **India-accessible** hosting, the migration steps, and the **decisions you
 > still need to make**.
 >
-> Status: **analysis / plan** — not yet executed. Numbers are 2026-06 estimates;
-> re-verify provider pricing before committing (rates move, and one Indian provider
-> has a price hike dated 2026-07-01).
+> Status: **executed** — first bring-up ran on E2E Chennai 2026-06-29, and the
+> whole provisioning path is now automated as **[`ops/orbit.sh`](../../ops/README.md)**
+> (`bootstrap` / `verify` / `update` / `reset` / `firewall` / `remote`), exercised
+> against a bare Ubuntu 24.04 container by `ops/test/run.sh`. §13's scp drift is
+> resolved. Cost numbers remain 2026-06 estimates; re-verify provider pricing
+> before committing (rates move, and one Indian provider has a price hike dated
+> 2026-07-01).
 >
 > Companion docs: the as-built transport ([../decision-traces/server-brain-impl.md](../decision-traces/server-brain-impl.md)),
 > the perception pipeline ([../perception-pipeline.md](../perception-pipeline.md)),
@@ -54,7 +58,8 @@
   - [12.1 Options weighed](#121-options-weighed)
   - [12.2 Chosen path — SSH deploy key](#122-chosen-path--ssh-deploy-key)
   - [12.3 Secrets never travel with the code](#123-secrets-never-travel-with-the-code)
-- [13. As-deployed state (E2E Chennai, 2026-06-29) — REVISIT](#13-as-deployed-state-e2e-chennai-2026-06-29--revisit)
+- [13. As-deployed state — drift RESOLVED (2026-07-26)](#13-as-deployed-state--drift-resolved-2026-07-26)
+  - [13.1 Two repo bugs this work surfaced (both fixed)](#131-two-repo-bugs-this-work-surfaced-both-fixed)
 - [14. Stopping to save cost — snapshot, don't power-off ⚠️](#14-stopping-to-save-cost--snapshot-dont-power-off-)
 <!-- /TOC -->
 
@@ -669,7 +674,11 @@ cd ~/code && git clone git@github.com:gurugv-garage/orbit.git
 
 - **Read-only** deploy key (default) — the box pulls, never pushes. Don't enable write.
 - **Scoped to orbit** only (least privilege).
-- **Update flow:** `cd ~/code/orbit && git pull && (cd brain && npm install && npm run build) && sudo systemctl restart brain`.
+- **Update flow:** `ops/orbit.sh update` — fetch, hard-reset to origin, rebuild,
+  **run the test suite, and restart only if it passes**. `--rollback` returns to
+  the previous commit. The old manual chain (`git pull && npm install && npm run
+  build && systemctl restart brain`) restarts onto an unverified build and should
+  no longer be used.
 
 ### 12.3 Secrets never travel with the code
 
@@ -683,28 +692,46 @@ cd ~/code && git clone git@github.com:gurugv-garage/orbit.git
 - If you ever `rsync` code (the escape hatch), **exclude** `node_modules`, `.data/`,
   `data/`, `.env` — `rsync -a --exclude node_modules --exclude .data --exclude .env …`.
 
-## 13. As-deployed state (E2E Chennai, 2026-06-29) — REVISIT
+## 13. As-deployed state — drift RESOLVED (2026-07-26)
 
-The first bring-up is live on the VM (`$VM_IP`). **Two files were `scp`'d to the VM
-that are committed locally but not yet pushed to GitHub** — so the VM is running
-ahead of its `git` HEAD (`73567ff`). A future `git pull` on the VM would clobber the
-scp'd `main.ts` unless these are pushed first. Revisit:
+The 2026-06-29 bring-up left the VM running **ahead of its git HEAD**: two files
+were `scp`'d because their commits were local-only, and the systemd units existed
+nowhere but the box. Both gaps are now closed.
 
-| Item | State on VM | Source of truth | To reconcile |
-|---|---|---|---|
-| `server/src/main.ts` (parent-exit fix) | scp'd | commit `2cc2549` (local, **unpushed**) | `git push`, then `git pull` on VM |
-| `models/perception-sidecar/sidecar_fw.py` (Linux STT) | scp'd | commit `b04e6cf` (local, **unpushed**) | same |
-| systemd units `brain.service`, `orbit-stt.service` | on VM `/etc/systemd/system/` | **not in repo** | capture into repo (see below) |
-| `.venv-fw/` (faster-whisper venv) | on VM only | n/a (built on box) | rebuild via §10.3 on restore |
-| faster-whisper `small.en` model | `~/.cache/huggingface` (464MB) | HF download | re-downloads if cache lost |
+| Item | Then | Now |
+|---|---|---|
+| `server/src/main.ts` (parent-exit fix) | scp'd; commit `2cc2549` unpushed | **on `origin/main`** — no scp needed |
+| `models/perception-sidecar/sidecar_fw.py` (Linux STT) | scp'd; commit `b04e6cf` unpushed | **on `origin/main`** |
+| systemd units | live on the box only, as heredocs in `provision.sh` | **committed** at [`ops/systemd/`](../../ops/systemd/), installed by `ops/orbit.sh` with `@REPO_DIR@`/`@USER@` substituted |
+| `.venv-fw/` (faster-whisper venv) | built by hand | rebuilt by bootstrap stage 5 |
+| faster-whisper `small.en` | `~/.cache/huggingface` (464 MB) | **pre-downloaded** by stage 5 so the first request isn't a silent stall |
 
-**To revisit:** (a) `git push` the two commits so the VM can track `git` again; (b)
-commit the two systemd unit files into the repo (e.g. `deploy/systemd/`) so they're
-version-controlled, not just live on the box. Until then, this section IS their record.
+Consequently the VM no longer needs anything copied from a laptop except
+`brain/.env`. `ops/orbit.sh` stage 2 **hard-resets to `origin/$GIT_BRANCH`** — the
+box tracks git exactly, and local drift can never block a deploy. `ops/orbit.sh
+remote bootstrap` refuses to deploy while you have unpushed commits, rather than
+silently deploying something different from what you are testing.
 
 Running services (both `enabled` on boot, `Restart=always`):
 - `brain.service` → `npm run start` (port 8099)
 - `orbit-stt.service` → `.venv-fw/bin/python sidecar_fw.py --port 8078 --model small.en --device cpu --compute-type int8`
+
+### 13.1 Two repo bugs this work surfaced (both fixed)
+
+Found by bootstrapping a genuinely bare Ubuntu 24.04 container — neither is
+visible on a machine that already has a populated `node_modules`:
+
+1. **`package-lock.json` was stale.** The orbit-station→brain rename (`c96334b`)
+   updated both workspace `package.json` names but never regenerated the lock, so
+   it still declared `@orbit-station/server` and `@orbit-station/web`. **`npm ci`
+   failed on every fresh clone** (macOS included) with "Missing: @brain/web@0.1.0
+   from lock file". Regenerated with `npm install --package-lock-only`; zero
+   third-party versions changed. Bootstrap now also falls back to `npm install`
+   and warns loudly rather than dying if a lock ever drifts again.
+2. **`@tensorflow/tfjs-node` installs "successfully" but cannot load.** Its
+   postinstall swallows a `node-pre-gyp` failure and leaves a `tfjs_binding.node`
+   that fails `dlopen`. Bootstrap now *requires each native module to actually
+   `require()`* and rebuilds it from source when it doesn't.
 
 ## 14. Stopping to save cost — snapshot, don't power-off ⚠️
 
