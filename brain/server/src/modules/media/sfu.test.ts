@@ -48,6 +48,22 @@ async function botOffer(withTracks = true): Promise<string> {
 
 const tick = () => new Promise((r) => setTimeout(r, 30));
 
+/** Wait for a condition instead of guessing how long SDP negotiation takes.
+ *
+ *  `tick()`'s fixed 30ms is enough on a fast dev box but NOT on a loaded or
+ *  CPU-limited one: the same fan-out assertion passed or failed at random in a
+ *  container (2 of 3 runs failed, same code, same box). A fixed sleep encodes the
+ *  developer's machine speed into the test, so it fails where it matters most —
+ *  CI and provisioning. Polls to a generous ceiling and returns as soon as the
+ *  condition holds, so the happy path stays as fast as `tick()` was. */
+async function until(cond: () => boolean, ms = 3000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > deadline) return;   // let the assertion report the real failure
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 test('producer offer → answer is sent back, directed to the bot', async () => {
   const h = harness();
   await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await botOffer() });
@@ -98,7 +114,7 @@ test('viewer joining BEFORE a producer is queued, then offered when tracks arriv
 
   // producer arrives with tracks
   await h.sfu.onProducerOffer('anne-app', { label: 'anne-bot', sdp: await botOffer() });
-  await tick(); // let onTrack fire + admitWaiting run
+  await until(() => !!h.last('viewer-offer', 'ui-1')); // onTrack fires + admitWaiting runs
 
   assert.ok(h.last('viewer-offer', 'ui-1'), 'waiting viewer got an offer once tracks arrived');
   const st = h.sfu.status();
@@ -113,7 +129,7 @@ test('viewer joining AFTER a producer gets an offer immediately', async () => {
   h.clear();
 
   h.sfu.onViewerReady('ui-2', { streamId: 'anne-app' });
-  await tick();
+  await until(() => !!h.last('viewer-offer', 'ui-2'));
   const offer = h.last('viewer-offer', 'ui-2');
   assert.ok(offer, 'viewer-offer emitted to the browser');
   assert.equal(offer!.payload.streamId, 'anne-app');
@@ -139,7 +155,8 @@ test('two viewers can watch the same stream independently (fan-out)', async () =
 
   h.sfu.onViewerReady('ui-a', { streamId: 'anne-app' });
   h.sfu.onViewerReady('ui-b', { streamId: 'anne-app' });
-  await tick();
+  // Two negotiations in flight — the slowest, not a fixed 30ms, decides when this is ready.
+  await until(() => !!h.last('viewer-offer', 'ui-a') && !!h.last('viewer-offer', 'ui-b'));
 
   assert.ok(h.last('viewer-offer', 'ui-a'), 'ui-a offered');
   assert.ok(h.last('viewer-offer', 'ui-b'), 'ui-b offered');
@@ -155,7 +172,7 @@ test('one browser can watch multiple bots at once (grid)', async () => {
 
   h.sfu.onViewerReady('ui-1', { streamId: 'alpha' });
   h.sfu.onViewerReady('ui-1', { streamId: 'beta' });
-  await tick();
+  await until(() => h.sfu.status().viewers.length >= 2);
 
   const st = h.sfu.status();
   assert.ok(st.viewers.includes('ui-1|alpha'));
