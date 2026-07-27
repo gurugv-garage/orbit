@@ -39,11 +39,14 @@ import { MemoryStore, type MemoryRow, type MemoryType, type RecallFilter, type L
 import { geminiEmbedder } from './memory/embedder.js';
 import { startGateWatcher, type RaisedThought } from './attention/gate-watcher.js';
 import { startAutoSummarizer } from './auto-summarizer.js';
+import { summarySchedule, setSummarySchedule } from './auto-summarizer.js';
 import { selfCompressAndTrim, recordsSince, spanSummariesSince,
   recordsInWindow, spanSummariesInWindow, listBotHistory, botHistory } from './retention.js';
 import { DEFAULT_GATE_CONFIG, type GateConfig, type GateOutcome } from './attention/gate.js';
 import { orbitDb } from '../../core/db.js';
 import { setVisionExtra, getVisionExtra, visionBase } from './vision-instruction.js';
+import { visionEngineStatus, setVisionEngine } from './processors/vision-snapshot.js';
+import { sttEngineStatus, setSttEngine } from './sidecars.js';
 import { Gallery } from './face/gallery.js';
 import { describeFace, describeAllFaces, type DetectedFace } from './face/recognizer.js';
 
@@ -893,7 +896,8 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   // its lastMotionAt/recentlyMoved is the real "my head just moved" signal (the single source
   // of truth for self-motion, now that the old moving/stationary bodymotion flag is gone).
   const vision = visionSnapshotProcessor(snapshots, (sid) => face.currentFrame(sid),
-    (botId) => cameraMovingRef.current?.(botId) ?? false); // 👁 vision + self-motion tag
+    (botId) => cameraMovingRef.current?.(botId) ?? false, // 👁 vision + self-motion tag
+    gallery); // names the faces in a window so the describer can say WHO, not "the person"
 
   /** Publish a result directed to its bot + an undirected copy (state/console). */
   function fanResult(r: PerceptionResult): void {
@@ -1135,7 +1139,9 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       // /summarize. Per active bot (those with recent records), on a debounced
       // cadence, fuse the recent window + cache it. Cheap: skips idle bots +
       // throttles busy ones (shouldSummarize). OFF if PERCEPTION_AUTO_SUMMARY=0.
-      if (process.env.PERCEPTION_AUTO_SUMMARY !== '0') {
+      // Always START the timer; `enabled` is checked per tick inside it (and is
+      // live-settable), so the Studio can turn auto-summary back on without a restart.
+      {
         // Count records per bot from one store scan, memoized for a beat so the
         // auto-summarizer's activeBots()+countFor(d)×N calls in a single tick
         // share ONE pass over snapshots (instead of rescanning per bot).
@@ -1695,6 +1701,38 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         json(res, 200, { base: visionBase(), extra: getVisionExtra() });
         return true;
       }
+      /** GET → current config; POST → validate, apply, return the RESOLVED config.
+       *  Three live-config surfaces (vision engine, stt engine, summary schedule) had
+       *  the identical try/catch-400/echo-status block; this is that block, once.
+       *  `after` runs only on a successful write (e.g. restarting a sidecar). */
+      const liveConfigRoute = async <T>(
+        path: string, status: () => T, apply: (b: Record<string, unknown>) => void,
+        after?: (b: Record<string, unknown>) => Promise<void>,
+      ): Promise<boolean> => {
+        if (subPath !== path) return false;
+        if (req.method === 'GET') { json(res, 200, status()); return true; }
+        if (req.method !== 'POST') return false;
+        const body = await parseBody<Record<string, unknown>>(req);
+        try { apply(body); } catch (e) {
+          json(res, 400, { error: (e as Error).message });
+          return true;
+        }
+        if (after) { try { await after(body); } catch { /* surfaced by the health poll */ } }
+        json(res, 200, status());
+        return true;
+      };
+
+      // VISION ENGINE. GET → live config; POST {engine?, geminiModel?} switches the running
+      // pipeline. `effective` differs from `engine` when gemini is picked with no API key.
+      if (await liveConfigRoute('/vision-engine', visionEngineStatus, setVisionEngine)) return true;
+      // STT ENGINE — lands on the NEXT sidecar start (one model per process, no hot-swap).
+      // Restart by default: the old engine still running while the console shows the new
+      // one is exactly the mislabelling this endpoint exists to avoid.
+      if (await liveConfigRoute('/stt-engine', sttEngineStatus, setSttEngine,
+        async (b) => { if (b.restart !== false) await sidecars.restart('speech'); })) return true;
+      // AUTO-SUMMARY schedule. GET → {enabled, intervalMs, minNewRecords}; POST edits it
+      // on the running timer (the cadence at which grounding's summary is refreshed).
+      if (await liveConfigRoute('/summary-schedule', summarySchedule, setSummarySchedule)) return true;
       // AUDIO ENRICHER state. GET → {enabled, model, speech, nonSpeech}; POST {model?, speech?,
       // nonSpeech?} picks the live Gemini model + which trigger paths are live (no restart). The
       // enricher is always ON now, so `enabled` is retained for API back-compat only. The route is
@@ -1805,6 +1843,34 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         return true;
       }
       // Reassign ONE sample to another person ("this photo is actually X").
+      // Enroll from a SPECIFIC frame (base64 JPEG) rather than the live stream — this is
+      // what lets a snapshot row in the Studio tag the face it is actually showing, including
+      // for a window that has already scrolled past. /enroll needs a live streamId and so
+      // cannot answer "that person, in that row, was Shwetha".
+      if (req.method === 'POST' && subPath === '/gallery/enroll-frame') {
+        const body = await parseBody<{ name?: string; frameB64?: string }>(req);
+        const name = body.name?.trim();
+        if (!name || !body.frameB64) {
+          json(res, 400, { error: 'enroll-frame needs name + frameB64' });
+          return true;
+        }
+        try {
+          const buf = Buffer.from(body.frameB64, 'base64');
+          const d = await describeFace(buf);
+          if (!d) {
+            // The honest failure: no face was DETECTED, so there is no descriptor to store.
+            // Saying so beats silently enrolling nothing (the exact confusion this UI fixes).
+            json(res, 422, { ok: false, reason: 'no face detected in that frame' });
+            return true;
+          }
+          gallery.enroll(name, d, body.frameB64, gallery.has(name));
+          bus.publish({ topic: 'perception', kind: 'enroll-result', payload: { name, ok: true }, source: 'station' });
+          json(res, 200, { ok: true, name });
+        } catch (e) {
+          json(res, 500, { ok: false, reason: (e as Error).message });
+        }
+        return true;
+      }
       if (req.method === 'POST' && subPath === '/gallery/sample/reassign') {
         const body = await parseBody<{ from?: string; index?: number; to?: string }>(req);
         const r = body.from && body.to && typeof body.index === 'number'

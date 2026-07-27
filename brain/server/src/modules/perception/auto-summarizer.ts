@@ -22,6 +22,35 @@ export const AUTO_MIN_INTERVAL_MS = Number(process.env.PERCEPTION_AUTO_SUMMARY_M
 /** Don't summarize until at least this many new records have landed since last. */
 export const AUTO_MIN_NEW_RECORDS = Number(process.env.PERCEPTION_AUTO_SUMMARY_MIN_RECS ?? 3);
 
+/** LIVE schedule — env is the boot default, the Studio edits it without a restart.
+ *  Read through `schedule()` on every tick so a change applies to the running timer. */
+const sched = {
+  enabled: process.env.PERCEPTION_AUTO_SUMMARY !== '0',
+  intervalMs: AUTO_MIN_INTERVAL_MS,
+  minNewRecords: AUTO_MIN_NEW_RECORDS,
+};
+
+export const summarySchedule = () => ({ ...sched });
+
+/** Rejects nonsense so a console typo cannot stop summaries or start a spend loop. */
+export function setSummarySchedule(next: {
+  enabled?: boolean; intervalMs?: number; minNewRecords?: number;
+}): void {
+  if (next.enabled != null) sched.enabled = !!next.enabled;
+  if (next.intervalMs != null) {
+    const ms = Number(next.intervalMs);
+    // floor at 10s: each summary is a paid Gemini call, and the pyramid only works
+    // if T2 stays much cheaper than the T1 records feeding it.
+    if (!Number.isFinite(ms) || ms < 10_000) throw new Error('intervalMs must be >= 10000');
+    sched.intervalMs = ms;
+  }
+  if (next.minNewRecords != null) {
+    const n = Number(next.minNewRecords);
+    if (!Number.isFinite(n) || n < 1) throw new Error('minNewRecords must be >= 1');
+    sched.minNewRecords = n;
+  }
+}
+
 export interface AutoState {
   /** wall-clock ms of the last auto-summary for this bot (0 = never). */
   lastAt: number;
@@ -79,9 +108,12 @@ export function startAutoSummarizer(args: {
     if (running) return; // never overlap summarize calls
     running = true;
     try {
+      // Read the schedule per tick, not per start, so a Studio edit applies immediately.
+      const { enabled, intervalMs, minNewRecords } = sched;
+      if (!enabled) return;
       for (const bot of activeBots()) {
         const count = countFor(bot);
-        if (!shouldSummarize(stateOf(bot), count, atMs)) continue;
+        if (!shouldSummarize(stateOf(bot), count, atMs, intervalMs, minNewRecords)) continue;
         try {
           await summarizeAndCache(bot);
           states.set(bot, { lastAt: atMs, lastCount: count });

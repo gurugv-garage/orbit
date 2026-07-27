@@ -2,7 +2,7 @@
  * PerceptionStudio — the single console for the WebRTC perception pipeline.
  *
  * ONE path: this console publishes the laptop's mic+cam to the station SFU over
- * WebRTC; the perception processors tap that stream — vision (qwen, scene+action,
+ * WebRTC; the perception processors tap that stream — vision (gemini or qwen, scene+action,
  * latency-bound windows) and speech (whisper utterances) — and emit shared-format
  * SNAPSHOT records. This panel:
  *   • publishes/stops the mic+cam stream (resolution toggle changes what the model
@@ -244,6 +244,34 @@ interface SidecarHealth {
  *  Path B (an acoustic/ambient event). Each gates whether that kind of audio reaches Gemini at
  *  all. Default speech on / nonSpeech off. */
 interface EnricherState { enabled: boolean; model: string; speech: boolean; nonSpeech: boolean }
+/** GET/POST /api/perception/vision-engine — which model interprets a vision window.
+ *  `engine` is what was asked for; `effective` is what will actually run (they differ
+ *  when gemini is selected without an API key, and `degraded` says why). */
+/** What face recognition contributed to a vision window (perception/face-context.ts).
+ *  Absent when the detector found nothing — which is itself the answer to "why is there
+ *  no name?", so the row must say so rather than staying silent. */
+interface FaceContextPayload {
+  count: number;
+  frames: { frame: number; faces: { name?: string; side: string; nearest?: { name: string; distance: number } }[] }[];
+}
+
+interface VisionEngineState {
+  engine: 'qwen' | 'gemini'; effective: 'qwen' | 'gemini'; geminiModel: string;
+  geminiKey: boolean; sidecarUrl: string; degraded?: string;
+}
+/** GET/POST /api/perception/summary-schedule — the auto-summary cadence. */
+interface SummarySchedule { enabled: boolean; intervalMs: number; minNewRecords: number }
+/** GET/POST /api/perception/stt-engine — which model the speech sidecar loads.
+ *  parakeet: faster, better on Indian-accented English, NO confidence metrics.
+ *  whisper:  the only engine whose avg_logprob/no_speech_prob feed the gates. */
+interface SttEngineState { engine: 'parakeet' | 'whisper'; whisperModel: string }
+
+/** Gemini tiers worth offering, cheapest first. Prices measured 2026-07-27 at the
+ *  observed ~481 calls/day; the 3.x tiers bill images ~4x more per frame. */
+const GEMINI_VISION_MODELS = [
+  { id: 'gemini-2.5-flash-lite', label: 'flash-lite', note: '~Rs 76/mo · cheapest' },
+  { id: 'gemini-2.5-flash', label: 'flash', note: '~Rs 291/mo · richer detail' },
+];
 
 export function PerceptionStudio() {
   const client = useStationClient();
@@ -366,6 +394,18 @@ export function PerceptionStudio() {
   // transcript; off = local Whisper only.
   const [enricher, setEnricher] = useState<EnricherState>({ enabled: false, model: 'gemini-2.5-flash-lite', speech: true, nonSpeech: false });
   const [enricherBusy, setEnricherBusy] = useState(false);
+  // VISION ENGINE — which model interprets a window. Both are first-class; switching is
+  // live (no restart). `effective` differs from `engine` when gemini is picked with no
+  // API key, in which case the pipeline falls back to the sidecar rather than going blind.
+  const [vision, setVision] = useState<VisionEngineState>({
+    engine: 'gemini', effective: 'gemini', geminiModel: 'gemini-2.5-flash-lite', geminiKey: false, sidecarUrl: '',
+  });
+  const [visionBusy, setVisionBusy] = useState(false);
+  // AUTO-SUMMARY cadence — how often grounding's summary is refreshed on its own.
+  const [sched, setSched] = useState<SummarySchedule>({ enabled: true, intervalMs: 60_000, minNewRecords: 3 });
+  const [schedBusy, setSchedBusy] = useState(false);
+  const [stt, setStt] = useState<SttEngineState>({ engine: 'parakeet', whisperModel: '' });
+  const [sttBusy, setSttBusy] = useState(false);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const mediaRef = useRef<MediaStream | null>(null);
@@ -379,6 +419,12 @@ export function PerceptionStudio() {
       .then((r) => { setBase(r.base); setExtra(r.extra); }).catch(() => {});
     api.get<EnricherState>('/perception/enricher')
       .then(setEnricher).catch(() => {});
+    api.get<VisionEngineState>('/perception/vision-engine')
+      .then(setVision).catch(() => {});
+    api.get<SummarySchedule>('/perception/summary-schedule')
+      .then(setSched).catch(() => {});
+    api.get<SttEngineState>('/perception/stt-engine')
+      .then(setStt).catch(() => {});
   }, []);
 
   // LIVE on-device face-track for the selected bot (the `perceive` stream): poll ~1 Hz
@@ -637,6 +683,41 @@ export function PerceptionStudio() {
     }
   }, []);
 
+  // Switch the vision engine (or the Gemini tier) on the RUNNING pipeline. The server
+  // answers with the resolved state, so a fallback (gemini asked for, no key) shows up
+  // immediately rather than looking like it took effect.
+  // Switching restarts the speech sidecar (one model per process — no hot-swap), so
+  // refresh health afterwards or the panel shows the pre-restart state.
+  /** POST a live-config change, then adopt whatever the server says the state now IS.
+   *  On failure we re-GET rather than keep the optimistic value: the three config
+   *  surfaces can all resolve differently from what was asked (a no-key fallback, a
+   *  rejected value), and a UI showing the request instead of the result is how you
+   *  end up debugging the wrong engine. */
+  const postConfig = useCallback(async <T,>(
+    path: string, body: unknown, setter: (v: T) => void, setBusy: (b: boolean) => void,
+    after?: () => Promise<void>,
+  ) => {
+    setBusy(true);
+    try {
+      setter(await api.post<T>(path, body));
+      if (after) await after();
+    } catch {
+      try { setter(await api.get<T>(path)); } catch { /* next poll will correct it */ }
+    } finally { setBusy(false); }
+  }, []);
+
+  // Switching restarts the speech sidecar (one model per process), so refresh health too.
+  const setSttCfg = useCallback((engine: string) => postConfig<SttEngineState>(
+    '/perception/stt-engine', { engine }, setStt, setSttBusy,
+    async () => setSidecars(await api.get<SidecarHealth[]>('/perception/sidecars')),
+  ), [postConfig]);
+
+  const setSchedCfg = useCallback((next: Partial<SummarySchedule>) => postConfig<SummarySchedule>(
+    '/perception/summary-schedule', next, setSched, setSchedBusy), [postConfig]);
+
+  const setVisionCfg = useCallback((next: { engine?: string; geminiModel?: string }) => postConfig<VisionEngineState>(
+    '/perception/vision-engine', next, setVision, setVisionBusy), [postConfig]);
+
   // The list no longer has its own scroll — the page (<main>) scrolls. Auto-scroll follows the
   // "new" end by scrolling main: newest-first → to the top of the list; chronological → bottom.
   const scroller = () => feedRef.current?.closest('main') ?? null;
@@ -770,7 +851,10 @@ export function PerceptionStudio() {
   }, []);
   useEffect(() => { void refreshTakes(); }, [refreshTakes]);
 
-  const runSummary = useCallback(async () => {
+  // `windowMs` overrides the selected window for a one-click "summarize last N" — the
+  // state setter from the same click hasn't landed yet, so we cannot read sumWindow here.
+  const runSummary = useCallback(async (windowMs?: number) => {
+    const win = windowMs ?? sumWindow;
     setSumBusy(true); setSumResult(null);
     try {
       let r: SummaryResult;
@@ -784,7 +868,7 @@ export function PerceptionStudio() {
         // bot's full retained span). The server's summarize route falls back to on-disk records
         // for an offline bot, so this re-narrates persisted history through the same summarizer.
         setSumPhase('thinking');
-        const from = histWindow?.from ?? selectedHist?.from ?? istIso(sumWindow);
+        const from = histWindow?.from ?? selectedHist?.from ?? istIso(win);
         const to = histWindow?.to ?? selectedHist?.to ?? istIso(0);
         setPinnedWindow({ from, to });
         r = await api.post<SummaryResult>('/perception/snapshots/summarize',
@@ -800,7 +884,7 @@ export function PerceptionStudio() {
         // 2) Pin the window NOW (after the flush committed) and summarize that exact
         //    range — the log freezes to the same window the server filtered.
         setSumPhase('thinking');
-        const to = istIso(0), from = istIso(sumWindow);
+        const to = istIso(0), from = istIso(win);
         setPinnedWindow({ from, to });
         r = await api.post<SummaryResult>('/perception/snapshots/summarize',
           { fromIso: from, toIso: to, withKeyframes: sumKeyframes, maxKeyframes: 6, model: sumModel, bot: source });
@@ -962,7 +1046,10 @@ export function PerceptionStudio() {
   // (matches the row timestamps, which are the server's isoIst()).
   const istClockMs = (ms: number, full = false) =>
     new Date(ms + 5.5 * 3600_000).toISOString().slice(11, full ? 23 : 19);
-  const visionModel = latestVision?.model.name ?? snaps.find((s) => s.source.kind === 'vision')?.model.name ?? 'qwen2.5-vl';
+  // Falls back to the CONFIGURED engine, not a hardcoded model: with two switchable
+  // engines, guessing 'qwen' mislabels every gemini record before the first one lands.
+  const visionModel = latestVision?.model.name ?? snaps.find((s) => s.source.kind === 'vision')?.model.name
+    ?? (vision.effective === 'gemini' ? vision.geminiModel : 'qwen2.5-vl');
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -1045,6 +1132,38 @@ export function PerceptionStudio() {
             <span style={{ width: 7, height: 7, borderRadius: '50%', background: (enricher.speech || enricher.nonSpeech) ? '#3ad29f' : '#5a6478' }} />
             👂 enricher {enricherBusy ? '…' : (enricher.speech || enricher.nonSpeech) ? (enricher.model.includes('lite') ? '(lite)' : '(flash)') : '(off)'} {showEnricher ? '▾' : '▸'}
           </button>
+          {/* VISION ENGINE — who interprets a window. Both engines are first-class; this
+              switches the LIVE pipeline with no restart. The gates upstream are unchanged,
+              so this changes WHO interprets, never how often. */}
+          <div title={vision.degraded ?? `vision engine — gemini: no local RAM, ~Rs 76/mo · qwen: free, needs the ~3.6GB MLX sidecar (${vision.sidecarUrl})`}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 8, fontSize: 11,
+              background: '#10141f', color: '#9ab', border: `1px solid ${vision.degraded ? '#5a4020' : '#161c2b'}` }}>
+            <span style={{ width: 7, height: 7, borderRadius: '50%',
+              background: vision.degraded ? '#e0a03a' : '#3ad29f' }} />
+            👁 vision
+            {/* ONE dropdown for the whole choice — the engine and the Gemini tier are a
+                single decision ("which model reads the frames"), so splitting them into
+                buttons plus a second select made the user assemble it from two controls. */}
+            <select
+              value={vision.engine === 'qwen' ? 'qwen' : `gemini:${vision.geminiModel}`}
+              disabled={visionBusy}
+              onChange={(ev) => void (ev.target.value === 'qwen'
+                ? setVisionCfg({ engine: 'qwen' })
+                : setVisionCfg({ engine: 'gemini', geminiModel: ev.target.value.slice('gemini:'.length) }))}
+              title="which model interprets a vision window"
+              style={{ background: '#10182a', color: '#cfe3ff', border: '1px solid #1c2233',
+                borderRadius: 6, fontSize: 11, padding: '1px 4px', cursor: visionBusy ? 'default' : 'pointer' }}>
+              {GEMINI_VISION_MODELS.map((m) => (
+                <option key={m.id} value={`gemini:${m.id}`}>{m.id} — {m.note}</option>
+              ))}
+              {/* a tier set via env that isn't listed still shows, rather than silently resetting */}
+              {!GEMINI_VISION_MODELS.some((m) => m.id === vision.geminiModel) && (
+                <option value={`gemini:${vision.geminiModel}`}>{vision.geminiModel}</option>
+              )}
+              <option value="qwen">qwen2.5-vl-3b (local sidecar) — free, 3.6GB RAM</option>
+            </select>
+            {vision.degraded && <span style={{ color: '#e0a03a' }} title={vision.degraded}>⚠ no key → qwen</span>}
+          </div>
           {/* SIDECARS — status dots + label; click for the full panel */}
           <button onClick={() => setShowSidecars((v) => !v)} title="sidecar health (vision / speech) — click for controls"
             style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 8, fontSize: 11,
@@ -1064,6 +1183,33 @@ export function PerceptionStudio() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
           padding: '8px 12px', background: '#0b0e16', border: '1px solid #1c2233', borderRadius: 10 }}>
           <span style={{ fontSize: 11, letterSpacing: '.12em', textTransform: 'uppercase', opacity: 0.6 }}>⚙ Sidecars</span>
+          {/* STT ENGINE — the speech sidecar loads ONE model per process, so this takes
+              effect on restart (which the POST does for you). Was previously hardcoded
+              in sidecars.ts with a "swap it in code" comment. */}
+          <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#9ab' }}>
+            🎙 stt
+            {(['parakeet', 'whisper'] as const).map((e) => (
+              <button key={e} disabled={sttBusy} onClick={() => void setSttCfg(e)}
+                title={e === 'parakeet'
+                  ? 'faster, better on Indian-accented English. Gated on its OWN per-token confidence (calibrated on n=75 real utterances) + the repetition-loop check — but not on Whisper\'s logprob/no-speech rule.'
+                  : 'gated on Whisper\'s own tells: avg_logprob + no_speech_prob (combined rule) and compression ratio, plus the repetition-loop check.'}
+                style={{ padding: '2px 7px', borderRadius: 6, fontSize: 11,
+                  cursor: sttBusy ? 'default' : 'pointer', opacity: sttBusy ? 0.5 : 1,
+                  background: stt.engine === e ? '#1e3a5f' : '#10182a',
+                  color: stt.engine === e ? '#cfe3ff' : '#7a8ca8',
+                  border: '1px solid #1c2233' }}>{e}</button>
+            ))}
+            <span style={{ color: '#6a7a8a', fontSize: 10.5 }}
+              title={stt.engine === 'parakeet'
+                ? 'confidenceTier() uses parakeet\'s per-token confidence here (STT_CONF_GARBAGE/SHAKY). Whisper\'s logprob + no-speech rule is unavailable — those metrics come back null.'
+                : 'confidenceTier() uses Whisper\'s combined logprob + no-speech rule and the compression ratio (STT_GARBAGE_*).'}>
+              {stt.engine === 'parakeet' ? 'gate: token-conf' : 'gate: logprob+no-speech'}
+            </span>
+          </span>
+          <span style={{ fontSize: 10.5, color: '#6a7a8a' }}>
+            local model PROCESSES — not the active vision engine
+            {vision.effective === 'gemini' && <> (vision is on <b style={{ color: '#9ab' }}>{vision.geminiModel}</b>, which needs no sidecar)</>}
+          </span>
           {sidecars.map((s) => {
             const busy = sidecarBusy?.startsWith(`${s.name}:`);
             const btn = (op: 'start' | 'stop' | 'restart', label: string, color: string) => (
@@ -1150,10 +1296,17 @@ export function PerceptionStudio() {
       <div style={{ border: '1px solid #1c2233', borderRadius: 10, padding: '8px 12px', background: '#0a0d14' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           {showSummarizer && <>
+          {/* ONE-CLICK: pick the window AND run it. The old buttons only *selected* a
+              window, so the common case ("summarize the last 5 minutes") took two clicks
+              and read like a passive setting. Shift-click still selects without running,
+              for when you want to change the model or add keyframes first. */}
           <div style={{ display: 'flex', gap: 2, background: '#0b0e16', borderRadius: 8, padding: 2 }}>
             {WINDOWS.map(([ms, lbl]) => (
-              <button key={ms} onClick={() => pickWindow(ms)}
-                style={{ padding: '4px 12px', borderRadius: 6, fontSize: 12, border: 'none', cursor: 'pointer',
+              <button key={ms} disabled={sumBusy}
+                title={`Summarize the last ${lbl} (shift-click to just select the window)`}
+                onClick={(e) => { pickWindow(ms); if (!e.shiftKey) void runSummary(ms); }}
+                style={{ padding: '4px 12px', borderRadius: 6, fontSize: 12, border: 'none',
+                  cursor: sumBusy ? 'default' : 'pointer', opacity: sumBusy ? 0.5 : 1,
                   background: sumWindow === ms ? '#2563eb' : 'transparent', color: sumWindow === ms ? '#fff' : '#9ab' }}>
                 {lbl}
               </button>
@@ -1169,7 +1322,7 @@ export function PerceptionStudio() {
           <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
             <input type="checkbox" checked={sumKeyframes} onChange={(e) => setSumKeyframes(e.target.checked)} /> + keyframes
           </label>
-          <button onClick={runSummary} disabled={sumBusy}
+          <button onClick={() => void runSummary()} disabled={sumBusy}
             style={{ padding: '6px 16px', borderRadius: 8, background: sumBusy ? '#1c2233' : '#1e3a5f', color: '#cfe', border: '1px solid #2c4a6f', cursor: sumBusy ? 'default' : 'pointer' }}>
             {sumBusy ? '…' : activeTake ? `Summarize take` : 'Summarize'}
           </button>
@@ -1177,6 +1330,32 @@ export function PerceptionStudio() {
             style={{ padding: '6px 12px', borderRadius: 8, background: 'transparent', color: '#9cb', border: '1px solid #1c3322', cursor: sumBusy ? 'default' : 'pointer', fontSize: 12, opacity: sumBusy ? 0.4 : 1 }}>
             💾 Save take
           </button>
+          {/* SCHEDULE — the summaries that run on their own. Previously env-only, so the
+              cadence that actually produces most summaries was invisible here. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', fontSize: 11.5, color: '#9ab' }}>
+            <label title="Auto-summarize on a cadence, keeping the brain's grounding fresh without a click"
+              style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: schedBusy ? 'default' : 'pointer' }}>
+              <input type="checkbox" checked={sched.enabled} disabled={schedBusy}
+                onChange={(e) => void setSchedCfg({ enabled: e.target.checked })} />
+              ⏱ auto
+            </label>
+            <select value={sched.intervalMs} disabled={schedBusy || !sched.enabled}
+              onChange={(e) => void setSchedCfg({ intervalMs: Number(e.target.value) })}
+              title="How often, at most, a bot is auto-summarized. Each summary is a paid call."
+              style={{ background: '#0b0e16', color: '#cfe', border: '1px solid #1c2233', borderRadius: 6,
+                padding: '2px 6px', fontSize: 11.5, opacity: sched.enabled ? 1 : 0.4 }}>
+              {[[30_000, 'every 30s'], [60_000, 'every 1m'], [300_000, 'every 5m'],
+                [900_000, 'every 15m'], [1_800_000, 'every 30m']].map(([ms, lbl]) => (
+                <option key={ms} value={ms}>{lbl}</option>
+              ))}
+              {![30_000, 60_000, 300_000, 900_000, 1_800_000].includes(sched.intervalMs) && (
+                <option value={sched.intervalMs}>every {Math.round(sched.intervalMs / 1000)}s</option>
+              )}
+            </select>
+            <span style={{ color: '#6a7a8a' }} title="Also requires this many NEW records since the last summary — an idle bot costs nothing">
+              after {sched.minNewRecords} new
+            </span>
+          </div>
           </>}
           {/* PROGRESS indicator — which phase the summarize is in (so it's never a
               silent wait). Animated dot + label + indeterminate bar. */}
@@ -1851,13 +2030,21 @@ export function PerceptionStudio() {
                         </div>
                       </details>
                     )}
-                    {/* vision LEAK-HUNT: the EXACT frame qwen saw + the prompt it got, so a
+                    {/* vision LEAK-HUNT: the EXACT frames the model saw + the prompt it got, so a
                         hallucinated description is diagnosable ("was it in the image?"). Not on
-                        reused rows — those get the current-vs-original comparison above. */}
+                        reused rows — those get the current-vs-original comparison above.
+                        Names the ENGINE THAT RAN (from the record, not a hardcoded model): with
+                        two switchable engines a fixed label would mislabel half the feed. */}
                     {viewKind === 'vision' && !p.reused && ((p.inputImages && p.inputImages.length) || p.inputPrompt) && (
                       <details style={{ marginTop: 4 }}>
                         <summary style={{ cursor: 'pointer', fontSize: 10, color: '#7a8ca8' }}>
-                          🖼 what qwen saw{p.inputImages?.length ? ` (${p.inputImages.length} frame${p.inputImages.length === 1 ? '' : 's'})` : ''} + prompt
+                          🖼 what {s.model?.name ?? 'the model'} saw{p.inputImages?.length ? ` (${p.inputImages.length} frame${p.inputImages.length === 1 ? '' : 's'})` : ''} + prompt
+                          {/* FACE RECOGNITION for this window — and the place to FIX it.
+                              Shown even when nothing was found: "no name in the description"
+                              has two very different causes (no face detected vs detected and
+                              ignored), and without this they are indistinguishable. Clicking
+                              tags/corrects the person from the very frame you are looking at. */}
+                          <FaceChip snap={s} known={gallery.map((g) => g.name)} onChanged={loadGallery} />
                           {p.sampledFrames != null && p.sampledFrames > (p.inputImages?.length ?? p.sampledFrames) && (
                             <span title={`window dedup: sampled ${p.sampledFrames} frames, sent ${p.inputImages?.length} distinct (consecutive near-identical frames collapsed → fewer visual tokens)`}
                               style={{ marginLeft: 6, color: '#7ee0a0' }}>
@@ -2775,3 +2962,94 @@ function Toggle({ label, value, options, onChange }: {
     </div>
   );
 }
+
+/**
+ * FaceChip — what face recognition found for a vision window, and the place to correct it.
+ *
+ * The diagnostic value is in showing the EMPTY case too: a description that says "a person"
+ * instead of a name has two very different causes — the detector found no face at all, or it
+ * found one and the model ignored the name — and from the row alone they look identical.
+ *
+ * Clicking opens the fix: tag an unrecognised face, or rename/remove a wrong one, enrolling
+ * from the exact frame on screen (POST /perception/gallery/enroll-frame) rather than from the
+ * live camera, so it works on a window that has already scrolled past.
+ */
+function FaceChip({ snap, known, onChanged }: {
+  snap: Snapshot; known: string[]; onChanged: () => void;
+}) {
+  const p = snap.payload as { faceContext?: FaceContextPayload; inputImages?: string[] };
+  const fc = p.faceContext;
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const named = [...new Set(fc?.frames.flatMap((f) => f.faces.map((x) => x.name).filter(Boolean)) ?? [])] as string[];
+  const unknown = fc?.frames.flatMap((f) => f.faces.filter((x) => !x.name)).length ?? 0;
+  // Enrol from the frame the recognition actually fired on, not just the first in the window.
+  const frameIdx = (fc?.frames.find((f) => f.faces.length)?.frame ?? 1) - 1;
+  const frameB64 = p.inputImages?.[frameIdx] ?? p.inputImages?.[0];
+
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    setBusy(true); setMsg('');
+    try { await fn(); setMsg(ok); onChanged(); setTimeout(() => setOpen(false), 900); }
+    catch (e) { setMsg((e as Error).message || 'failed'); }
+    finally { setBusy(false); }
+  };
+
+  const label = fc?.count
+    ? `👤 ${named.join(', ')}${unknown ? `${named.length ? ' + ' : ''}${unknown} unrecognised` : ''}`
+    : '👤 no face';
+
+  return (
+    <span style={{ marginLeft: 6, position: 'relative' }} onClick={(e) => e.preventDefault()}>
+      <span onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        title={fc?.count
+          ? `${fc.frames.map((f) => `frame ${f.frame}: ${f.faces.map((x) => x.name
+            ?? `unrecognised${x.nearest ? ` (nearest ${x.nearest.name} d=${x.nearest.distance})` : ''}`).join(', ')}`).join('\n')}\n\nclick to correct`
+          : 'face recognition detected NO face in these frames, so no name could be given to the model.\nUsual causes: the face is cut off by the frame edge, or backlit.\nclick to tag it anyway'}
+        style={{ cursor: 'pointer', color: fc?.count ? '#7ee0a0' : '#6a7a8a', borderBottom: '1px dotted currentColor' }}>
+        {label}
+      </span>
+      {open && (
+        <span onClick={(e) => e.stopPropagation()} style={{ position: 'absolute', top: 18, left: 0, zIndex: 20,
+          background: '#0b0e16', border: '1px solid #1c2233', borderRadius: 8, padding: 8, minWidth: 250,
+          display: 'flex', flexDirection: 'column', gap: 6, boxShadow: '0 6px 20px #0008' }}>
+          {named.length === 1 && (
+            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+              <span style={{ color: '#9ab', fontSize: 11 }}>{named[0]} —</span>
+              <button disabled={busy} onClick={() => void act(() =>
+                api.post('/perception/gallery/rename', { from: named[0], to: name.trim() }), 'renamed')}
+                style={btnS} title="rename this person everywhere in the gallery">rename→</button>
+              <button disabled={busy} onClick={() => void act(() =>
+                api.post('/perception/gallery/remove', { name: named[0] }), 'removed')}
+                style={{ ...btnS, color: '#f6959a' }} title="forget this person entirely">forget</button>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 4 }}>
+            <input value={name} onChange={(e) => setName(e.target.value)} list="face-known-names"
+              placeholder={named.length ? 'correct name…' : 'who is this?'}
+              style={{ flex: 1, background: '#10182a', color: '#cfe', border: '1px solid #1c2233',
+                borderRadius: 6, padding: '3px 6px', fontSize: 11 }} />
+            <datalist id="face-known-names">{known.map((n) => <option key={n} value={n} />)}</datalist>
+            <button disabled={busy || !name.trim() || !frameB64} style={btnS}
+              title="enrol this frame under that name"
+              onClick={() => void act(() =>
+                api.post('/perception/gallery/enroll-frame', { name: name.trim(), frameB64 }), 'tagged')}>
+              {busy ? '…' : 'tag'}
+            </button>
+          </div>
+          {msg && <span style={{ fontSize: 10.5, color: /fail|no face/i.test(msg) ? '#f6959a' : '#7ee0a0' }}>{msg}</span>}
+          {!fc?.count && <span style={{ fontSize: 10, color: '#6a7a8a' }}>
+            No face was detected here — tagging will only work if the face is actually detectable in this frame.
+          </span>}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const btnS: React.CSSProperties = {
+  padding: '2px 8px', borderRadius: 6, fontSize: 11, cursor: 'pointer',
+  background: '#10182a', color: '#9cb', border: '1px solid #1c2233',
+};
