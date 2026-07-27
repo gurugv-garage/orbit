@@ -6,6 +6,10 @@ dist/
 build/
 .venv/
 venv/
+# any venv variant — ops/orbit.sh creates .venv-fw on the box, and ad-hoc
+# .venv-test dirs are ~300MB of platform binaries that must never be committed.
+.venv-*/
+*/.venv-*/
 env/
 
 # --- macOS ---

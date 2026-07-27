@@ -1,0 +1,35 @@
+# The Brain — Node/TS hub, REST + /ws + /sense, on :8099.
+#
+# Installed by `ops/orbit.sh bootstrap`, which substitutes @REPO_DIR@ and @USER@.
+# Do not edit the installed copy under /etc/systemd/system — edit this file and
+# re-run bootstrap, or the next run overwrites your change.
+#
+# `npm run start` is `tsx src/main.ts` — there is NO server compile step, so the
+# node_modules install must include devDependencies (tsx/typescript live there).
+
+[Unit]
+Description=orbit Brain
+Documentation=https://github.com/gurugv-garage/orbit/blob/main/docs/operations/remote-deployment.md
+After=network-online.target orbit-stt.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@REPO_DIR@/brain
+ExecStart=/usr/bin/npm run start
+Environment=NODE_ENV=production
+Restart=always
+RestartSec=3
+
+# The Brain spawns background task processes that dial back over the WS. Without
+# control-group kill they survive a restart and orphan (docs/tasks.md).
+KillMode=control-group
+TimeoutStopSec=20
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=brain
+
+[Install]
+WantedBy=multi-user.target

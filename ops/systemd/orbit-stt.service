@@ -1,0 +1,36 @@
+# STT sidecar — faster-whisper / CTranslate2 on :8078 (the LINUX speech engine).
+#
+# Installed by `ops/orbit.sh bootstrap`, which substitutes @REPO_DIR@, @USER@,
+# @STT_PORT@, @STT_MODEL@ and @EMBED_MODEL@.
+#
+# --embed-model is voice fingerprinting (sherpa-onnx, CPU, engine-independent). Without
+# it speech-watch.ts's {"embed": true} returns nothing and speaker recognition silently
+# stops working; a missing model file soft-disables it without affecting STT.
+#
+# This runs sidecar_fw.py, NOT sidecar.py — the latter is Apple-MLX only and will
+# fail to import on Linux. Both speak the same HTTP contract (/health,
+# /transcribe) so the Brain needs no change. Note the Perception Studio's sidecar
+# start/stop buttons hardcode sidecar.py and therefore do NOT work on Linux;
+# manage this sidecar with systemctl instead.
+
+[Unit]
+Description=orbit STT sidecar (faster-whisper)
+Documentation=https://github.com/gurugv-garage/orbit/blob/main/docs/operations/perception-runbook.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@REPO_DIR@/models/perception-sidecar
+ExecStart=@REPO_DIR@/models/perception-sidecar/.venv-fw/bin/python sidecar_fw.py --port @STT_PORT@ --model @STT_MODEL@ --device cpu --compute-type int8 --embed-model @EMBED_MODEL@
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=orbit-stt
+
+[Install]
+WantedBy=multi-user.target
