@@ -72,20 +72,56 @@ export interface SidecarSpec {
   args: string[];
 }
 
-export const SIDECAR_SPECS: Record<'vision' | 'speech', SidecarSpec> = {
+/** LIVE STT engine choice. Was hardcoded to parakeet with a "swap it in code" comment —
+ *  but the two engines differ in ways worth changing without an edit+restart:
+ *    parakeet (default since 2026-06-22) — a live bot test beat whisper on speed AND
+ *               WER including Indian loanwords. English/European only. Gated on its OWN
+ *               per-token confidence (STT_CONF_*, calibrated on n=75 real utterances)
+ *               plus the repetition-loop check.
+ *    whisper  — slower here, but the only engine exposing avg_logprob / no_speech_prob /
+ *               compression_ratio, so it is the only one where Whisper's combined
+ *               logprob+no-speech rule can fire. Both engines are gated; differently.
+ *  Env sets the boot default; the Perception Studio flips it and restarts the sidecar. */
+export type SttEngine = 'parakeet' | 'whisper';
+const sttState = {
+  engine: ((process.env.PERCEPTION_STT_ENGINE ?? 'parakeet').toLowerCase() === 'whisper'
+    ? 'whisper' : 'parakeet') as SttEngine,
+  /** whisper needs its own model id — the parakeet default is not a whisper repo. */
+  whisperModel: process.env.PERCEPTION_STT_WHISPER_MODEL ?? 'mlx-community/whisper-small.en-mlx',
+};
+
+export const sttEngineStatus = () => ({ ...sttState });
+
+export function setSttEngine(next: { engine?: string; whisperModel?: string }): void {
+  if (next.engine != null) {
+    const e = String(next.engine).toLowerCase();
+    if (e !== 'parakeet' && e !== 'whisper') {
+      throw new Error(`unknown stt engine '${next.engine}' (want parakeet|whisper)`);
+    }
+    sttState.engine = e;
+  }
+  if (next.whisperModel != null) {
+    const m = String(next.whisperModel).trim();
+    if (!m) throw new Error('whisperModel cannot be empty');
+    sttState.whisperModel = m;
+  }
+}
+
+/** Built per spawn so an engine switch takes effect on the next start/restart. */
+export const sidecarSpecs = (): Record<'vision' | 'speech', SidecarSpec> => ({
   // one model per process (MLX/Metal isn't thread-safe); --no-stt on vision.
   vision: { name: 'vision', port: 8080, args: ['sidecar.py', '--port', '8080', '--temporal', '--no-stt'] },
-  // STT engine = parakeet (changed from whisper-small.en 2026-06-22). Live test on
-  // the bot beat whisper on speed + WER, incl. Indian loanwords; see the --engine
-  // note in sidecar.py for the trade-offs (English-only; no Whisper confidence tells).
-  // Swap '--engine', 'parakeet' → '--engine', 'whisper' to fall back.
   // --embed-model = voice fingerprinting (sherpa-onnx, CPU): /transcribe embed:true
   // also returns a speaker embedding. Model file is gitignored — wget from the
   // sherpa-onnx release tag 'speaker-recongition-models' if missing; a missing file
   // soft-disables embeddings at boot (STT unaffected).
-  speech: { name: 'speech', port: 8078, args: ['sidecar.py', '--port', '8078', '--engine', 'parakeet',
-    '--embed-model', 'nemo_en_titanet_small.onnx'] },
-};
+  speech: {
+    name: 'speech', port: 8078,
+    args: ['sidecar.py', '--port', '8078', '--engine', sttState.engine,
+      ...(sttState.engine === 'whisper' ? ['--model', sttState.whisperModel] : []),
+      '--embed-model', 'nemo_en_titanet_small.onnx'],
+  },
+});
 
 /** A child this supervisor spawned (so we can stop/restart what we own). */
 interface Tracked { pid: number; startedAt: number }
@@ -105,7 +141,7 @@ export class SidecarSupervisor {
    *  errors next tick). Returns {ok, pid?} with the REAL error when it fails. */
   start(name: 'vision' | 'speech'): Promise<{ ok: boolean; pid?: number; py?: string; error?: string }> {
     if (this.#children.has(name)) return Promise.resolve({ ok: true, pid: this.#children.get(name)!.pid });
-    const spec = SIDECAR_SPECS[name];
+    const spec = sidecarSpecs()[name];
     return new Promise((resolve) => {
       let child;
       try {
@@ -140,7 +176,7 @@ export class SidecarSupervisor {
       return { ok: true, method: 'tracked-pid' };
     }
     // not ours — kill by port (lsof -ti tcp:PORT)
-    const port = SIDECAR_SPECS[name].port;
+    const port = sidecarSpecs()[name].port;
     try {
       const pids = await pidsOnPort(port);
       if (pids.length === 0) return { ok: true, method: 'already-down' };

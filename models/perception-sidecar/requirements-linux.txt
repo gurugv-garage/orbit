@@ -1,0 +1,28 @@
+# perception-sidecar Python deps — LINUX / CPU (sidecar_fw.py).
+#
+# The sibling requirements.txt is Apple-Silicon only (MLX wheels) and will not install
+# here. This file is what a Linux VM needs, and what ops/orbit.sh installs.
+#
+#   pip install -r requirements-linux.txt
+#
+# Pinned so a box built today and one built next month run the SAME stack — an
+# unpinned install is how "it worked on the old VM" starts.
+
+# STT: faster-whisper / CTranslate2. The default engine, and the only one that
+# returns Whisper's confidence tells (avg_logprob, no_speech_prob, compression_ratio)
+# that speech-watch.ts's hallucination gates read.
+# NOTE: faster-whisper is intentionally unpinned until a version is verified on a
+# real Linux box — a guessed pin is worse than none, because it fails at install time
+# on a machine you cannot see. Pin it after the first successful VM bootstrap.
+faster-whisper
+numpy==2.2.6
+
+# Voice fingerprinting (speaker ID) — sherpa-onnx TitaNet, CPU ONNX, and INDEPENDENT
+# of the STT engine. Without it /transcribe {"embed": true} returns nothing and the
+# bot silently stops recognising voices. Same pin as the Apple requirements.txt.
+sherpa-onnx==1.13.4
+
+# OPTIONAL — only for `--engine parakeet` (NVIDIA Parakeet-TDT as INT8 ONNX on CPU,
+# ~16-26x real-time). Not installed by default: whisper is the better VM choice
+# because parakeet returns no confidence metrics. Uncomment to enable it.
+# onnx-asr==0.7.0
