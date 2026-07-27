@@ -7,38 +7,42 @@
  * processor read/write the same value without a bus round-trip.
  */
 
-// qwen follows instructions (unlike moondream), so the BASE actively suppresses
-// hallucination: describe only what's clearly visible, do NOT guess gender /
-// identity / details. Identity (names) is supplied separately by face recognition
-// and fused in by the processor — qwen must NOT invent it.
-// Sweet spot (tested): captures the actual ACTION + any held object — the "who did
-// what" signal — without the fabricated rooms/people/clothing the loose prompt
-// produced. Too-strict prompts collapse to "the person is present" (useless).
-// The old BASE PRESUPPOSED a person ("describe what the person is doing") — shown an
-// empty room, the 3B model obliged the presupposition and INVENTED one ("the person is
-// standing holding a black object", every window, from a hanging strap; seen live
-// 2026-07-05 with identity simultaneously reporting "no one in view"). The prompt must
-// first allow "nobody here".
-// SIMPLE by hard-won lesson (2026-07-09): an elaborate multi-rule prompt (forced "No one
-// visible —" opener + a two-line DESCRIPTION/CHANGE format + a fed-back previous
-// description) POISONED the 3B model — it echoed a stale "None visible" while a person was
-// plainly on the stairs. The SAME frames with this short prompt caught "a person ascending
-// a staircase" 3/3. A small model needs a small ask: describe what you see, don't invent.
+// PROMPT RULES, each one paid for by a live failure:
+//  · Allow "nobody here" FIRST. A prompt that presupposes a person ("describe what the
+//    person is doing") makes a small model invent one from a hanging strap (2026-07-05).
+//  · Keep the ask SMALL. An elaborate multi-rule prompt with a fed-back previous
+//    description poisoned qwen — it echoed a stale "None visible" over a visible person
+//    (2026-07-09). A small model needs a small ask.
+//  · Hand it the words for absence. Adding the explicit "No one visible" phrase took
+//    person-present/absent accuracy from 95%→100% (qwen) and 80%→100% (gemini-flash-lite)
+//    over 20 recorded windows. Asking for "BOTH the person AND the setting" instead
+//    hallucinated a person in 100% of empty scenes.
+//  · Forbid INVENTION, not detail — but the two engines need DIFFERENT amounts of rope.
+//    The old "do not guess gender, age, or name" clause predates face recognition, so it
+//    also suppressed names that were correctly SUPPLIED. Measured 2026-07-27 on 3 windows
+//    with a recognised face:
+//                          gemini names     qwen self-contradictions
+//      with the clause       0/3              1/3
+//      without it            3/3              3/3  ← "No one visible. …shows a person…"
+//    So gemini gains names by dropping it and qwen falls apart without it. One shared
+//    prompt cannot serve both; the clause is therefore applied PER ENGINE below.
+const NAME_RULE = ' Use a person\'s name only if face recognition above supplied it; '
+  + 'otherwise say "the person", and never guess gender or age.';
+
 const BASE =
-  'In one short sentence, say what is happening across these frames. If a person is ' +
-  'visible, describe what they are doing (use "they"/"the person"; do not guess gender, ' +
-  'age, or name). If truly no person is present, briefly describe the scene. Name objects ' +
-  'as what they actually are; if unsure, say "an object". Describe only what is clearly ' +
-  'visible — do not invent people, actions, or details.';
+  'In one short sentence, say what is happening across these frames. Lead with any person ' +
+  'and what they are doing, then the setting in a few words. If nobody is visible, say ' +
+  '"No one visible" and then briefly describe the scene. Name objects as what they actually ' +
+  'are; if unsure, say "an object". Describe only what is clearly visible — do not invent ' +
+  'people, actions, or details.';
 // SINGLE-frame variant: the window-dedup collapsed a static window to one frame (nothing
 // moved), so asking "what is happening ACROSS these frames" about one still image is an odd
 // ask. Same anti-hallucination rules, phrased for a single image. (2026-07-10)
 const BASE_SINGLE =
-  'In one short sentence, describe this single frame. If a person is visible, describe what ' +
-  'they are doing (use "they"/"the person"; do not guess gender, age, or name). If truly no ' +
-  'person is present, briefly describe the scene. Name objects as what they actually are; if ' +
-  'unsure, say "an object". Describe only what is clearly visible — do not invent people, ' +
-  'actions, or details.';
+  'In one short sentence, describe this single frame. Lead with any person and what they are ' +
+  'doing, then the setting in a few words. If nobody is visible, say "No one visible" and then ' +
+  'briefly describe the scene. Name objects as what they actually are; if unsure, say "an ' +
+  'object". Describe only what is clearly visible — do not invent people, actions, or details.';
 // NOTE: the examples ("typing on a laptop"…) were removed deliberately. qwen2.5-VL is
 // small and ANCHORS on the first in-prompt example when a 320×240 frame is ambiguous —
 // it was reading a held-up mug/cup as "typing on a laptop" (the seeded example) because
@@ -55,8 +59,13 @@ let extra = '';
  *  into the open describe request as a focus hint, which keeps moondream answering
  *  while biasing its description toward what you care about. The downstream code can
  *  then match the steer terms against the prose. */
-export function visionInstruction(mode: 'window' | 'single' = 'window'): string {
-  const base = mode === 'single' ? BASE_SINGLE : BASE;
+export function visionInstruction(
+  mode: 'window' | 'single' = 'window',
+  /** the engine that will run it — small local models need the extra naming constraint
+   *  (see NAME_RULE); omit for the permissive default. */
+  engine: 'gemini' | 'qwen' = 'gemini',
+): string {
+  const base = (mode === 'single' ? BASE_SINGLE : BASE) + (engine === 'qwen' ? NAME_RULE : '');
   if (!extra) return base;
   // Weave the steer into the describe request as an "including …" clause — tested
   // to keep moondream answering where "Pay attention to: <steer>" makes it emit

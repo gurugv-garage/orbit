@@ -1,14 +1,17 @@
 /**
  * VisionSnapshotProcessor — the WebRTC vision pipeline. Taps a bot's video
  * stream from the SFU, decodes frames (FrameGrabber), and runs LATENCY-BOUND
- * temporal analysis (qwen2.5-VL via the perception-sidecar): each analysis runs
- * back-to-back, and the window it covers is exactly however long it took. So at
- * ~4 s inference you get ~4 s windows with no fixed clock.
+ * temporal analysis: each analysis runs back-to-back, and the window it covers is
+ * exactly however long it took. So at ~2-4 s inference you get ~2-4 s windows with
+ * no fixed clock.
  *
- * Emits a shared-format SnapshotRecord per window (IST from/to/durationMs +
- * source provenance) into the SnapshotStore, AND a `scene` PerceptionResult so the
- * bot brain / world-state still see it. One model: qwen (scene + action in one
- * pass). The old per-frame moondream/md3 path is gone.
+ * Two interchangeable engines (VISION_ENGINE, live-switchable from the Studio):
+ * `gemini` in-process, or the local `qwen` MLX sidecar. The gates sit UPSTREAM of the
+ * engine, so switching changes who interprets a window, not how many are interpreted.
+ *
+ * Emits a shared-format SnapshotRecord per window (IST from/to/durationMs + provenance
+ * naming the engine that ran) into the SnapshotStore, AND a `scene` PerceptionResult so
+ * the bot brain / world-state still see it. The old moondream/md3 path is gone.
  */
 
 import * as tf from '@tensorflow/tfjs-node';
@@ -16,12 +19,70 @@ import type { StreamContext, StreamProcessor } from '../processor.js';
 import { makeSnapshot, isoIst, type SnapshotStore } from '../snapshots.js';
 import { visionInstruction } from '../vision-instruction.js';
 import { embedFrame, embedDistance, embedderReady, embedGateStatus } from '../embed.js';
+import { reportGeminiCost, type GeminiUsage } from '../cost-report.js';
+import { detectFaces, type FaceContext } from '../face-context.js';
+import type { Gallery } from '../face/gallery.js';
 
 const TEMPORAL_URL = process.env.TEMPORAL_SIDECAR_URL ?? 'http://127.0.0.1:8080';
 /** Frames per analysis window, spread over the capture span for temporal signal. */
 const WINDOW_FRAMES = Number(process.env.VISION_WINDOW_FRAMES ?? 5);
 const FRAME_GAP_MS = Number(process.env.VISION_FRAME_GAP_MS ?? 700);
-const MODEL_NAME = 'qwen2.5-vl-3b-mlx-4bit';
+
+/** Which model interprets a window: `gemini` (in-process API call, no sidecar, no local
+ *  RAM, runs on Linux) or `qwen` (the local MLX sidecar — free and offline, Apple Silicon
+ *  only, ~3.6GB resident). Accuracy-equivalent on the shipped prompt, so it is a capacity
+ *  choice; numbers and method in docs/operations/perception-runbook.md §2a1.
+ *  Env sets the boot default; the Perception Studio flips it live via the REST route. */
+export type VisionEngine = 'qwen' | 'gemini';
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const geminiKey = (): string | undefined =>
+  process.env.GEMINI_API_KEY_PAID_ACC || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+
+/** Prepend "who is in these frames" (face-api names) to the prompt, so the describer can
+ *  say "guru is walking up the stairs" instead of "the person". Runs ONLY after the gates
+ *  pass — never on a probe. Works on both engines (no tool-calling needed). */
+const FACE_CONTEXT = process.env.VISION_FACE_CONTEXT !== '0';
+
+const state = {
+  engine: ((process.env.VISION_ENGINE ?? 'gemini').toLowerCase() === 'qwen' ? 'qwen' : 'gemini') as VisionEngine,
+  geminiModel: process.env.VISION_GEMINI_MODEL ?? 'gemini-2.5-flash-lite',
+};
+
+/** The engine that will actually run — gemini degrades to the sidecar with no API key,
+ *  because going blind is worse than falling back. */
+export function visionEngine(): VisionEngine {
+  return state.engine === 'gemini' && !geminiKey() ? 'qwen' : state.engine;
+}
+
+/** Live config for the console: what was asked for, what will run, and why they differ. */
+export function visionEngineStatus() {
+  const effective = visionEngine();
+  return {
+    engine: state.engine, effective, geminiModel: state.geminiModel,
+    geminiKey: !!geminiKey(), sidecarUrl: TEMPORAL_URL,
+    degraded: effective !== state.engine
+      ? 'gemini selected but no GEMINI_API_KEY — falling back to the local sidecar' : undefined,
+  };
+}
+
+/** Runtime setter. Rejects unknown values so a console typo cannot blind vision. */
+export function setVisionEngine(next: { engine?: string; geminiModel?: string }): void {
+  if (next.engine != null) {
+    const e = String(next.engine).toLowerCase();
+    if (e !== 'qwen' && e !== 'gemini') throw new Error(`unknown vision engine '${next.engine}' (want qwen|gemini)`);
+    state.engine = e;
+  }
+  if (next.geminiModel != null) {
+    const m = String(next.geminiModel).trim();
+    if (!m) throw new Error('geminiModel cannot be empty');
+    state.geminiModel = m;
+  }
+}
+
+/** The model id recorded on each snapshot — provenance for "which engine produced this?". */
+const modelName = (e: VisionEngine) => (e === 'gemini' ? state.geminiModel : 'qwen2.5-vl-3b-mlx-4bit');
+const modelEndpoint = (e: VisionEngine) =>
+  (e === 'gemini' ? `${GEMINI_BASE}/${state.geminiModel}` : `${TEMPORAL_URL}/temporal`);
 
 /** Pull the latest decoded JPEG for a stream. Vision does NOT run its own ffmpeg
  *  grabber — it reuses the face processor's (one decode per bot, not two). */
@@ -161,22 +222,75 @@ function frameSignature(jpeg: Buffer): Float32Array | null {
   } catch { return null; }
 }
 
-/** Run one inference; return the text + the sidecar round-trip latency (inferMs). */
-async function analyze(frames: string[], prompt: string): Promise<{ text: string; inferMs: number } | null> {
+/** The local qwen2.5-VL MLX sidecar. */
+async function analyzeQwen(frames: string[], prompt: string): Promise<string | null> {
+  const r = await fetch(`${TEMPORAL_URL}/temporal`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    // SEND the steerable instruction — otherwise the sidecar uses its verbose
+    // default prompt and ignores our anti-hallucination instruction entirely.
+    body: JSON.stringify({ frames, prompt }), signal: AbortSignal.timeout(60_000),
+  });
+  if (!r.ok) return null;
+  return ((await r.json()) as { response?: string }).response?.trim() ?? null;
+}
+
+/** Gemini, in-process — a plain API call, no sidecar. `botId` is threaded in only so the
+ *  spend is attributed in the Cost tab (raw fetches are invisible to the rollup otherwise). */
+async function analyzeGemini(
+  frames: string[], prompt: string, botId: string,
+): Promise<string | null> {
+  const key = geminiKey();
+  if (!key) return null;
+  const parts = [
+    ...frames.map((data) => ({ inline_data: { mime_type: 'image/jpeg', data } })),
+    { text: prompt },
+  ];
+  const r = await fetch(`${GEMINI_BASE}/${state.geminiModel}:generateContent?key=${key}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts }],
+      // thinkingBudget 0 is a COST control: thinking tokens bill at the OUTPUT rate and are
+      // reported separately, which silently multiplied perception spend once before.
+      generationConfig: {
+        temperature: 0, maxOutputTokens: 120, thinkingConfig: { thinkingBudget: 0 },
+      },
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const j = await r.json() as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+    usageMetadata?: GeminiUsage; error?: { message?: string };
+  };
+  if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`);
+  reportGeminiCost(botId, state.geminiModel, 'vision-snapshot', j.usageMetadata, Date.now());
+  return j.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? null;
+}
+
+/** One inference on the active engine. Runs only AFTER every gate has decided the window
+ *  is worth interpreting, so the engine changes WHO interprets, never how often.
+ *  Returns null on any failure — the caller skips the window. */
+async function analyze(
+  frames: string[], prompt: string, botId: string,
+): Promise<{ text: string; inferMs: number; engine: VisionEngine } | null> {
+  const engine = visionEngine();
   const t0 = Date.now();
   try {
-    const r = await fetch(`${TEMPORAL_URL}/temporal`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      // SEND the steerable instruction — otherwise the sidecar uses its verbose
-      // default prompt and ignores our anti-hallucination instruction entirely.
-      body: JSON.stringify({ frames, prompt }), signal: AbortSignal.timeout(60_000),
-    });
-    if (!r.ok) return null;
-    const text = ((await r.json()) as { response?: string }).response?.trim();
+    const text = engine === 'gemini'
+      ? await analyzeGemini(frames, prompt, botId)
+      : await analyzeQwen(frames, prompt);
     if (!text) return null;
-    return { text, inferMs: Date.now() - t0 };
-  } catch { return null; }
+    return { text, inferMs: Date.now() - t0, engine };
+  } catch (e) {
+    // Warn once per engine: a silent vision outage looks exactly like a quiet room.
+    if (!warned.has(engine)) {
+      warned.add(engine);
+      console.warn(`[vision] ${engine} inference failed: ${(e as Error).message}`);
+    }
+    return null;
+  }
 }
+const warned = new Set<VisionEngine>();
+
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -188,6 +302,8 @@ export function visionSnapshotProcessor(
    *  change-gate trigger while moving is likely self-motion, same scene. Sourced from the
    *  MotionExecutor's lastMotionAt (faceFollow's pans never reach the bodymotion stream). */
   cameraMoving?: (botId: string) => boolean,
+  /** the face gallery, for naming who is in the window (omit → no face context). */
+  gallery?: Gallery,
 ): StreamProcessor & {
   /** Capture + analyze the CURRENT frames right now and commit, awaiting the
    *  result. Used by the Summarize flush so the freshest visual moment is in the
@@ -266,11 +382,22 @@ export function visionSnapshotProcessor(
     // When the window collapsed to a single still frame (nothing moved), ask the still-image
     // question — a "what is happening ACROSS these frames" prompt about one frame is an odd
     // ask for the model. The steer (if any) still rides along via visionInstruction().
-    const prompt = singleFrame ? visionInstruction('single') : visionInstruction();
-    const res = await analyze(frames, prompt);
+    // The prompt is engine-specific: qwen needs an explicit naming constraint that gemini
+    // does not (and that measurably costs gemini the names).
+    const eng = visionEngine();
+    const prompt = visionInstruction(singleFrame ? 'single' : 'window', eng);
+    // FACE CONTEXT — deliberately here and nowhere earlier: every gate has already
+    // decided this window is worth a VLM call, so the ~50-100ms/frame detection cost is
+    // paid at most once per real inference, never per probe.
+    let faceCtx: FaceContext | undefined;
+    if (FACE_CONTEXT && gallery) {
+      try { faceCtx = await detectFaces(frames, gallery); } catch { /* enrichment only */ }
+    }
+    const finalPrompt = faceCtx?.line ? `${faceCtx.line}\n\n${prompt}` : prompt;
+    const res = await analyze(frames, finalPrompt, s.ctx.botId);
     const to = new Date();
     if (!res) return false;
-    const { inferMs } = res;
+    const { inferMs, engine } = res;
     // First non-empty line, first sentence — strip any stray markdown/label the model adds.
     let text = res.text.replace(/^```(?:json)?\s*|\s*```\s*$/g, '').replace(/^(DESCRIPTION|SCENE):\s*/i, '').trim();
     text = (text.split(/\n/).find((l) => l.trim())?.trim() ?? text);
@@ -283,7 +410,9 @@ export function visionSnapshotProcessor(
       botId: s.ctx.botId,
       component: s.ctx.component,
       source: { id: s.ctx.streamId, kind: 'vision', device: 'bot-webrtc', host: 'station' },
-      model: { name: MODEL_NAME, endpoint: `${TEMPORAL_URL}/temporal` },
+      // the engine that ACTUALLY ran — with a live switch + no-key fallback it can differ
+      // from the configured one, and mislabelled records make later A/Bs untrustworthy.
+      model: { name: modelName(engine), endpoint: modelEndpoint(engine) },
       from, to,
       // gatedProbes = how many cheap change-checks concluded "nothing moved" since the
       // previous analysis (Studio observability for the GPU savings). `change` = the
@@ -302,7 +431,11 @@ export function visionSnapshotProcessor(
         // the real per-frame spacing + exact window start/end. frameFrom/frameTo = the sampled
         // window's true bounds (first sampled → last), independent of commit time.
         frameTimes, frameFrom: sampled[0]?.at, frameTo: sampled[sampled.length - 1]?.at,
-        inputImages: frames, inputPrompt: prompt },
+        inputImages: frames, inputPrompt: finalPrompt,
+        // what face-api contributed to THIS window (names + the distance for unknowns).
+        // Kept so the Studio can answer "did the name come from recognition or did the
+        // model invent it?" — the whole point of the leak-hunt panel.
+        ...(faceCtx?.count ? { faceContext: { frames: faceCtx.frames, count: faceCtx.count } } : {}) },
     }));
     store.addKeyframe({ ts: isoIst(to), from: isoIst(from), jpegB64: lastKept.b64 });
     s.ctx.emit({ kind: 'scene', source: 'vision-snapshot', payload: { description: text }, confidence: 0.7 });
@@ -345,7 +478,8 @@ export function visionSnapshotProcessor(
       botId: s.ctx.botId,
       component: s.ctx.component,
       source: { id: s.ctx.streamId, kind: 'vision', device: 'bot-webrtc', host: 'station' },
-      model: { name: MODEL_NAME, endpoint: `${TEMPORAL_URL}/temporal` },
+      // no model ran here (cache reuse / accounted gap) — attribute to the live engine.
+      model: { name: modelName(visionEngine()), endpoint: modelEndpoint(visionEngine()) },
       from: now, to: now,
       payload: { text: hit.entry.text, frames: 0, latencyMs: 0, inferMs: 0, gatedProbes: s.skippedProbes,
         gateTrigger: 'reused', reused: true, reusedDist: hit.dist, camMoving: cameraMoving?.(s.ctx.botId) ?? false,
@@ -387,7 +521,8 @@ export function visionSnapshotProcessor(
       botId: s.ctx.botId,
       component: s.ctx.component,
       source: { id: s.ctx.streamId, kind: 'vision', device: 'bot-webrtc', host: 'station' },
-      model: { name: MODEL_NAME, endpoint: `${TEMPORAL_URL}/temporal` },
+      // no model ran here (cache reuse / accounted gap) — attribute to the live engine.
+      model: { name: modelName(visionEngine()), endpoint: modelEndpoint(visionEngine()) },
       from: new Date(g.from), to: new Date(g.to),
       // gapKind = why the camera's frames in [from,to] were NOT sent to the VLM. The Studio
       // renders this as a collapsed span row (one thumbnail + the time range + probe count),
