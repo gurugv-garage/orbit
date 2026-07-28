@@ -312,7 +312,7 @@ export function brainModule(w: BrainWiring): StationModule {
   // here — the isRecording guard is a privacy invariant ("recording → bot stays silent")
   // and must never be copy-pasted per call site (a copy that forgets it speaks during a
   // recording). `session()` is the factory, so a cold bot is safe.
-  const raiseSelfThought = (bot: string, text: string, opts: { key?: string; ttlMs?: number; idPrefix?: string; via?: string } = {}) => {
+  const raiseSelfThought = (bot: string, text: string, opts: { key?: string; ttlMs?: number; idPrefix?: string; via?: string; frame?: string } = {}) => {
     if (isRecording(bot)) return;
     // QUIET MODE (🤐): a quiet bot makes NO unprompted remarks — this suppresses
     // self-thought (gate raises, greetings, console poke) AND idle-moods' spoken
@@ -333,8 +333,11 @@ export function brainModule(w: BrainWiring): StationModule {
     // speech is the bot's one channel that reaches people who aren't watching it,
     // so the words carry the visual grounding (2026-07-06 direction: rely on speech
     // + keyframes; screen/motion are garnish nobody is usually looking at).
-    const streamId = w.directory.resolveFunction(bot, 'camera')?.id;
-    const frame = streamId ? getFaceTools()?.frame(streamId) : undefined;
+    // opts.frame = a frame the CALLER already grabbed (greet-arrival ran recognition on
+    // it) — reuse it so the attached image is the exact frame the prompt's claims were
+    // formed from, rather than a fresh grab a few hundred ms later.
+    const streamId = opts.frame ? undefined : w.directory.resolveFunction(bot, 'camera')?.id;
+    const frame = opts.frame ?? (streamId ? getFaceTools()?.frame(streamId) : undefined);
     const agent = conversableAgentFor(bot);
     if (!agent) return; // no agent / listener-only: self-thoughts have no mouth
     agent.enqueueAutonomousTurn({
@@ -346,6 +349,59 @@ export function brainModule(w: BrainWiring): StationModule {
       expiresAt: Date.now() + (opts.ttlMs ?? 60_000),
       ...(opts.key ? { coalesceKey: opts.key } : {}),
     });
+  };
+
+  /**
+   * The long-absence proactive greeting (`face-arrival` after GREET_ABSENCE_MS).
+   *
+   * Runs recognition on the arrival frame BEFORE raising the thought, and puts the
+   * verdict in the prompt as a settled fact. The model is told who arrived (or that
+   * it can't tell) instead of being asked to name someone it hasn't identified yet —
+   * which is what produced the greet-then-retract in turn-f10772f5.
+   *
+   * The frame is grabbed once and reused for BOTH recognition and the attached image,
+   * so the verdict and the picture the model reasons over are the same instant (no
+   * provenance drift). Recognition failing is non-fatal: we fall back to the
+   * can't-tell wording and still greet.
+   */
+  const greetArrival = async (bot: string) => {
+    const streamId = w.directory.resolveFunction(bot, 'camera')?.id;
+    const frame = streamId ? getFaceTools()?.frame(streamId) : undefined;
+    let verdict = '';
+    if (frame) {
+      try {
+        const r = await getFaceTools()?.recognize({ photo: frame });
+        if (r) {
+          if (r.noFace) {
+            // Motion tripped the arrival but no usable face is in the frame — the
+            // honest state, and the one the bot must NOT paper over with a name.
+            verdict = 'You sensed someone arrive, but you cannot make out a face in your view '
+              + 'right now — they may be moving past or turned away. Do NOT guess who it is or '
+              + 'use a name, and do NOT apologise for your vision or call it broken (nothing is '
+              + 'wrong — a person can simply be out of frame).';
+          } else if (r.name) {
+            verdict = `You can see ${r.name} — recognised with confidence. Greet them warmly BY NAME `
+              + 'and note it has been a while.';
+          } else if (r.tentative) {
+            verdict = `You can see someone who might be ${r.tentative}, but you are NOT sure. `
+              + 'Greet them warmly without committing to the name — you may ask if it is them.';
+          } else {
+            verdict = 'You can see someone, but you do not recognise them. Give a friendly hello '
+              + 'without using any name.';
+          }
+        }
+      } catch (err) {
+        // best-effort: an unavailable recognizer must not swallow the greeting.
+        console.log(`[brain] ${bot}: greet-arrival recognition failed (ignored): ${String(err)}`);
+      }
+    }
+    if (!verdict) {
+      verdict = 'You sensed someone arrive but could not check who it is. Give a friendly hello '
+        + 'without using any name.';
+    }
+    raiseSelfThought(bot,
+      `[Someone just came into view after a long absence. ${verdict} Keep it to one short sentence.]`,
+      { key: 'greet-arrival', ttlMs: 30_000, idPrefix: 'greet', via: 'greet-arrival', frame });
   };
 
   // A task's parent signal (notify / finish / errored / stuck) → an autonomous
@@ -1211,10 +1267,19 @@ export function brainModule(w: BrainWiring): StationModule {
             const prev = lastFaceArrival.get(bot);
             lastFaceArrival.set(bot, nowMs);
             if (prev != null && nowMs - prev >= GREET_ABSENCE_MS) {
-              // recording guard rides in raiseSelfThought (this path previously lacked it).
-              raiseSelfThought(bot,
-                '[Someone just came into view after a long absence. If you recognise them, greet them warmly by name and note it\'s been a while; otherwise a friendly hello. Keep it to one short sentence.]',
-                { key: 'greet-arrival', ttlMs: 30_000, idPrefix: 'greet', via: 'greet-arrival' });
+              // IDENTIFY FIRST, THEN GREET (live turn-f10772f5). The old prompt asked the
+              // model to "greet them warmly BY NAME if you recognise them" while giving it
+              // no verdict — so it named the person from durable beliefs + session history
+              // (every prior message was Guru) in the SAME step as its recollect_face call.
+              // The tool then answered "No one is in front of you right now" (a body crossing
+              // the frame is not a frontal face), and the next step had to retract a greeting
+              // it had already spoken: "Oh, wait! … My vision is still being a bit shifty" —
+              // the bot apologising for a pipeline that worked correctly. Resolve the face on
+              // the ARRIVAL frame first and state the verdict as a fact, so there is nothing
+              // left to guess and no tool call needed to confirm it.
+              void greetArrival(bot).catch((err) => {
+                console.error(`[brain] ${bot}: greet-arrival failed`, err);
+              });
             }
             break;
           }
