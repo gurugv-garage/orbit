@@ -183,6 +183,7 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     id: 'voiceid', label: 'voice id', icon: '🗣', order: 3, defaultProvider: 'titanet',
+    envKey: 'PERCEPTION_VOICE_ID', prefKey: 'voiceid.enabled', toggleable: true,
     purpose: 'Fingerprints the speaker so an utterance can be attributed to a person.',
     detail: 'Produces a 192-dim voice embedding per utterance, matched against the voice '
       + 'gallery to answer "who said that". Runs only on final commits, never on interims.',
@@ -251,6 +252,20 @@ export const CAPABILITIES: Capability[] = [
 
 export const capability = (id: string): Capability | undefined =>
   CAPABILITIES.find((c) => c.id === id);
+
+/** The registry's declared prefs key for a capability, so implementations READ the
+ *  declaration instead of re-typing the same string. They were two unlinked copies:
+ *  the registry said `prefKey: 'vision.engine'` while vision-snapshot.ts hardcoded
+ *  'vision.engine' independently — nothing kept them in step, and a typo in either
+ *  would have silently split the setting in two. */
+export function prefKeyOf(capId: string, suffix?: string): string {
+  const c = capability(capId);
+  const base = c?.prefKey ?? `${capId}.provider`;
+  return suffix ? `${base.split('.')[0]}.${suffix}` : base;
+}
+
+/** The registry's declared env var for a capability's boot default. */
+export const envKeyOf = (capId: string): string | undefined => capability(capId)?.envKey;
 
 export const provider = (capId: string, provId: string): Provider | undefined =>
   capability(capId)?.providers.find((p) => p.id === provId);

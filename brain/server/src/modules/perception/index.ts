@@ -33,6 +33,7 @@ import { SnapshotStore, isoIst, sampleEvenly, makeSnapshot, type SnapshotRecord 
 import { PerceiveStore, type PerceivePayload } from './perceive.js';
 import { TakeStore } from './takes.js';
 import { summarize, geminiText, stitch, summaryModelId, setSummaryModel } from './summarizer.js';
+import { pref, setPref } from './prefs.js';
 import { buildGrounding, memoryGroundingSlice, type LastSummary, isSalient } from './grounding.js';
 import { SidecarSupervisor } from './sidecars.js';
 import { MemoryStore, type MemoryRow, type MemoryType, type RecallFilter, type LineageEdge } from './memory/store.js';
@@ -525,7 +526,16 @@ export function getMemoryStore(): MemoryStore | undefined {
  *  nonSpeech OFF — only real speech reaches Gemini; ambient sound is ignored (no value + costs a
  *  call). A disabled path never arms, so no clip of that kind is produced. Pushed live to every
  *  detector via `applyEnrichPaths()`. */
-const enricher_ = { enabled: true, model: 'gemini-2.5-flash-lite', speech: true, nonSpeech: false };
+// Prefs-backed, like the vision/STT/summary choices: this was the last live-settable
+// knob held in a bare module object, so every console change to the enricher's model or
+// trigger paths was lost on the next restart — silently, with the console showing the
+// value you picked right up until the process died.
+const enricher_ = {
+  enabled: true,
+  model: pref('enricher.model', process.env.PERCEPTION_ENRICH_MODEL || 'gemini-2.5-flash-lite'),
+  speech: pref('enricher.speech', !!process.env.PERCEPTION_ENRICH_MODEL),
+  nonSpeech: pref('enricher.nonSpeech', false),
+};
 
 /** Per-Bot perception PROFILE (terminology.md: senses — STT + vision — are
  *  Brain stream-health and always run; ENRICHMENT — Gemini re-transcribe,
@@ -542,6 +552,24 @@ export function perceptionProfile(botId: string): 'full' | 'senses' {
 export function getEnricherState() { return { ...enricher_ }; }
 /** The model the live enricher should use right now (console-selectable). */
 export function currentEnrichModel(): string { return enricher_.model; }
+
+/** The ONE way to change enricher config, so a write can never land in memory without
+ *  also landing in prefs — three separate assignment sites is exactly how the old bare
+ *  module object drifted out of sync with what the console displayed. */
+export function setEnricherConfig(next: { model?: string; speech?: boolean; nonSpeech?: boolean }): void {
+  if (typeof next.model === 'string' && next.model.trim()) {
+    enricher_.model = next.model.trim();
+    setPref('enricher.model', enricher_.model);
+  }
+  if (typeof next.speech === 'boolean') {
+    enricher_.speech = next.speech;
+    setPref('enricher.speech', next.speech);
+  }
+  if (typeof next.nonSpeech === 'boolean') {
+    enricher_.nonSpeech = next.nonSpeech;
+    setPref('enricher.nonSpeech', next.nonSpeech);
+  }
+}
 /** Live detectors that want the enrich-path gates pushed to them. speech-watch registers each
  *  UtteranceDetector's `setEnrichPaths` here so a console toggle applies without a restart. */
 const enrichPathSinks = new Map<(p: { speech: boolean; nonSpeech: boolean }) => void, string | undefined>();
@@ -834,9 +862,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   // console". Set the env to re-enable at boot. (2026-07-14: unset — the voice-
   // fingerprint stage replaces the enricher; parakeet records are the durable
   // truth via dropSupersededSpeech's no-enricher fallback.)
-  enricher_.model = process.env.PERCEPTION_ENRICH_MODEL
-    || 'gemini-2.5-flash-lite';
-  if (!process.env.PERCEPTION_ENRICH_MODEL) { enricher_.speech = false; enricher_.nonSpeech = false; }
+  // (model + trigger paths are seeded above from prefs-over-env; nothing to re-seed here.)
   // CONTEXT-AWARE: assemble the recent-discussion context for a bot (rolling summary
   // + who's present) so Gemini disambiguates names/topic/homophones. Cheap (a few
   // hundred chars; audio dominates the cost).
@@ -1749,6 +1775,10 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
             // The LIVE value, not process.env — reading env back was what made the
             // console display a summary-model change that never took effect.
             summarizer: { selected: 'gemini', model: summaryModelId() },
+            // Reported, not assumed: voiceid and face used to fall through to the
+            // registry's declared default, so their rows showed config that was never
+            // observed. voiceid at least has an on/off worth telling the truth about.
+            voiceid: { selected: 'titanet', enabled: voiceId?.enabled() ?? false },
           };
           const selected = live[c.id]?.selected ?? c.defaultProvider;
           // The model must ride along: without it the console keeps its own copy, and a
@@ -1799,7 +1829,13 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
             // is not the one actually running.
             await sidecars.restart('speech').catch(() => {});
           } else if (capId === 'enricher') {
-            if (body.model) enricher_.model = body.model;
+            if (body.model) setEnricherConfig({ model: body.model });
+            if (typeof (body as { speech?: boolean }).speech === 'boolean') {
+              setEnricherConfig({ speech: (body as { speech?: boolean }).speech });
+            }
+          } else if (capId === 'voiceid') {
+            const on = (body as { enabled?: boolean }).enabled;
+            if (typeof on === 'boolean') voiceId?.setEnabled(on);
           } else if (capId === 'summarizer') {
             if (body.model) setSummaryModel(body.model);
           } else {
@@ -1832,10 +1868,10 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       }
       if (req.method === 'POST' && subPath === '/enricher') {
         const body = await parseBody<{ enabled?: boolean; model?: string; speech?: boolean; nonSpeech?: boolean }>(req);
-        if (typeof body.model === 'string' && body.model) enricher_.model = body.model;
+        if (typeof body.model === 'string' && body.model) setEnricherConfig({ model: body.model });
         let pathsChanged = false;
-        if (typeof body.speech === 'boolean') { enricher_.speech = body.speech; pathsChanged = true; }
-        if (typeof body.nonSpeech === 'boolean') { enricher_.nonSpeech = body.nonSpeech; pathsChanged = true; }
+        if (typeof body.speech === 'boolean') { setEnricherConfig({ speech: body.speech }); pathsChanged = true; }
+        if (typeof body.nonSpeech === 'boolean') { setEnricherConfig({ nonSpeech: body.nonSpeech }); pathsChanged = true; }
         if (pathsChanged) applyEnrichPaths(); // push the gate change to every live detector
         json(res, 200, getEnricherState()); // `enabled` ignored — enricher is always on
         return true;

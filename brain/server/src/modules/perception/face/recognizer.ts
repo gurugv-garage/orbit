@@ -11,6 +11,12 @@
 
 import * as tf from '@tensorflow/tfjs-node';
 import * as faceapi from '@vladmandic/face-api';
+
+/** Detector confidence floor. Deliberately LOW (0.2): these frames are 320-640px webcam
+ *  stills, often motion-blurred, and a miss costs more than a weak box the matcher will
+ *  reject anyway. Was the same magic number written inline twice, which is how two code
+ *  paths silently drift apart. */
+const MIN_FACE_CONFIDENCE = Number(process.env.FACE_MIN_CONFIDENCE ?? 0.2);
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -46,7 +52,7 @@ export async function describeFace(input: tf.Tensor3D | Buffer): Promise<number[
     const det = await faceapi
       .detectSingleFace(
         tensor as unknown as faceapi.TNetInput,
-        new faceapi.SsdMobilenetv1Options({ minConfidence: 0.2 }),
+        new faceapi.SsdMobilenetv1Options({ minConfidence: MIN_FACE_CONFIDENCE }),
       )
       .withFaceLandmarks()
       .withFaceDescriptor();
@@ -96,7 +102,7 @@ export async function describeAllFaces(input: tf.Tensor3D | Buffer): Promise<Det
     const dets = await faceapi
       .detectAllFaces(
         tensor as unknown as faceapi.TNetInput,
-        new faceapi.SsdMobilenetv1Options({ minConfidence: 0.2 }),
+        new faceapi.SsdMobilenetv1Options({ minConfidence: MIN_FACE_CONFIDENCE }),
       )
       .withFaceLandmarks()
       .withFaceExpressions()

@@ -15,6 +15,7 @@ import { copyFileSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { utteranceWavPath } from '../processors/speech-watch.js';
 import { VoiceGallery, RESERVED_DECOY, classifyScore } from './gallery.js';
+import { pref, setPref } from '../prefs.js';
 
 export interface RecentUtterance {
   /** utterance start (ms epoch) — doubles as the enroll-selection id. */
@@ -54,7 +55,13 @@ export class VoiceIdService {
     try { unlinkSync(join(this.clipsDir, clip)); } catch { /* already gone */ }
   }
 
-  enabled(): boolean { return process.env.PERCEPTION_VOICE_ID !== '0'; }
+  /** Prefs-over-env, read live. Was env-only, so the capability's POST route had nothing
+   *  to set and 404'd while the console still offered the row. */
+  enabled(): boolean {
+    return pref('voiceid.enabled', process.env.PERCEPTION_VOICE_ID !== '0');
+  }
+
+  setEnabled(on: boolean): void { setPref('voiceid.enabled', !!on); }
 
   /**
    * One final utterance's embedding → remember it (enrollment ring) + label it.
