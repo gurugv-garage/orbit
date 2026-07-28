@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldSummarize, startAutoSummarizer, type AutoState } from './auto-summarizer.js';
+import {
+  shouldSummarize, startAutoSummarizer, summarySchedule, setSummarySchedule, type AutoState,
+} from './auto-summarizer.js';
 
 const fresh = (): AutoState => ({ lastAt: 0, lastCount: 0 });
 
@@ -85,5 +87,31 @@ describe('startAutoSummarizer (orchestration)', () => {
     await Promise.all([h.tick(), h.tick(), h.tick()]);
     assert.equal(maxActive, 1, 'summarize never ran concurrently');
     h.stop();
+  });
+
+  // `sched.enabled` IS the ◇ summarizer's on/off — the capabilities pill drives this one
+  // flag. It is read PER TICK, so the pill applies to the already-running timer.
+  it('the schedule flag stops the timer, and flipping it back on resumes it', async () => {
+    const calls: string[] = [];
+    const before = summarySchedule().enabled;
+    const h = startAutoSummarizer({
+      store: {} as never,
+      activeBots: () => ['bot-a'],
+      countFor: () => 99,
+      summarizeAndCache: async (d) => { calls.push(d); },
+      now: () => 500_000,
+    });
+    try {
+      setSummarySchedule({ enabled: false });
+      await h.tick();
+      assert.deepEqual(calls, [], 'nothing summarized while the switch is off');
+
+      setSummarySchedule({ enabled: true });
+      await h.tick();
+      assert.deepEqual(calls, ['bot-a'], 'the SAME timer resumes — no restart needed');
+    } finally {
+      setSummarySchedule({ enabled: before });
+      h.stop();
+    }
   });
 });

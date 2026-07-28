@@ -48,6 +48,7 @@ const FACE_CONTEXT = process.env.VISION_FACE_CONTEXT !== '0';
 // Key and env var come from the REGISTRY, not a second copy of the same strings.
 const K_ENGINE = prefKeyOf('vision');                  // 'vision.engine'
 const K_MODEL = prefKeyOf('vision', 'geminiModel');    // 'vision.geminiModel'
+const K_ENABLED = prefKeyOf('vision', 'enabled');      // 'vision.enabled'
 const envEngine: VisionEngine =
   (process.env[envKeyOf('vision') ?? 'VISION_ENGINE'] ?? 'gemini').toLowerCase() === 'qwen'
     ? 'qwen' : 'gemini';
@@ -57,7 +58,18 @@ const state = {
   // in the Studio silently reverted on the next restart.
   engine: pref<VisionEngine>(K_ENGINE, envEngine),
   geminiModel: pref(K_MODEL, process.env.VISION_GEMINI_MODEL ?? 'gemini-2.5-flash-lite'),
+  // The KILL SWITCH — off means no frame ever reaches a model: no steady loop, and no
+  // on-demand capture either. Distinct from picking an engine: "which model describes a
+  // window" and "should windows be described at all" are different questions, and the
+  // only previous way to answer the second was to unset the API key and hope the
+  // fallback engine also failed. `VISION_ENABLED=0` sets the boot default; a saved
+  // console click beats it, same rule as the engine above.
+  enabled: pref(K_ENABLED, process.env.VISION_ENABLED !== '0'),
 };
+
+/** Is the 👁 vision capability switched on? Read by the loop AND by captureNow, so an
+ *  on-demand "look now" cannot sneak past a switch the user set to off. */
+export const visionEnabled = (): boolean => state.enabled;
 
 /** The engine that will actually run — gemini degrades to the sidecar with no API key,
  *  because going blind is worse than falling back. */
@@ -69,7 +81,7 @@ export function visionEngine(): VisionEngine {
 export function visionEngineStatus() {
   const effective = visionEngine();
   return {
-    engine: state.engine, effective, geminiModel: state.geminiModel,
+    engine: state.engine, effective, geminiModel: state.geminiModel, enabled: state.enabled,
     geminiKey: !!geminiKey(), sidecarUrl: TEMPORAL_URL,
     degraded: effective !== state.engine
       ? 'gemini selected but no GEMINI_API_KEY — falling back to the local sidecar' : undefined,
@@ -77,7 +89,12 @@ export function visionEngineStatus() {
 }
 
 /** Runtime setter. Rejects unknown values so a console typo cannot blind vision. */
-export function setVisionEngine(next: { engine?: string; geminiModel?: string }): void {
+export function setVisionEngine(next: { engine?: string; geminiModel?: string; enabled?: boolean }): void {
+  if (typeof next.enabled === 'boolean') {
+    state.enabled = next.enabled;
+    setPref(K_ENABLED, next.enabled);
+    console.log(`[vision] capability ${next.enabled ? 'ENABLED' : 'DISABLED'} (no captures while off)`);
+  }
   if (next.engine != null) {
     const e = String(next.engine).toLowerCase();
     if (e !== 'qwen' && e !== 'gemini') throw new Error(`unknown vision engine '${next.engine}' (want qwen|gemini)`);
@@ -645,6 +662,22 @@ export function visionSnapshotProcessor(
       else console.error(`[vision] ${s.ctx.botId}: change-gate = PIXEL (DEGRADED — embed model unavailable)`);
     });
     while (streams.has(streamId)) {
+      // OFF ⇒ idle, don't exit. The loop stays parked on the live stream so switching
+      // vision back on resumes within one probe tick — tearing the loop down instead
+      // would need a stream restart (i.e. the phone re-publishing) to come back.
+      // Parked means parked: no probe, no embed, no frame grab, no gap accounting —
+      // the cost of "off" should be a sleeping timer, nothing else. The stale anchors
+      // are dropped so the first look after re-enabling is a genuine `first-look`
+      // rather than a diff against however the room looked before it was switched off.
+      if (!state.enabled) {
+        if (s.lastEmb || s.lastSig) {
+          flushGap(s);
+          s.lastEmb = undefined; s.lastSig = undefined; s.prevProbeSig = undefined;
+          s.recent = undefined;
+        }
+        await sleep(PROBE_MS);
+        continue;
+      }
       // BUSY ⇒ an on-demand captureNow (force_get_current / Summarize flush) is mid-inference on the
       // single-threaded sidecar. Skip this tick entirely — do NOT fall through to the gate: the
       // `first-look` default below would leak through as a full un-gated, un-cached inference that
@@ -763,6 +796,10 @@ export function visionSnapshotProcessor(
     captureNow: async (streamId: string) => {
       const s = streams.get(streamId);
       if (!s) return false;
+      // The switch binds the on-demand path too. force_get_current / the Summarize flush
+      // are the paths that would otherwise keep calling the VLM with the capability off —
+      // a switch that only stops the background loop is not a switch, it is a rate limit.
+      if (!state.enabled) return false;
       // An explicit "look right now" (force_get_current) MUST deliver a genuinely fresh
       // frame. captureOnce serializes on the single-threaded sidecar — so this chains
       // AFTER any in-flight steady-loop cycle, then samples NEW frames. Previously this

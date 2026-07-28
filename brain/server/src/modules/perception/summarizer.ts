@@ -34,6 +34,15 @@ export function setSummaryModel(m: string): void {
   setPref('summary.model', v);
 }
 
+// NOTE — there is deliberately no "summarizer enabled" flag here, and `summarize()` is
+// deliberately never gated on one. The summarizer's only AUTOMATIC behaviour is the
+// background timer, so its single on/off is the schedule's `enabled` in
+// auto-summarizer.ts (surfaced as the ◇ pill in the capabilities panel). A second flag
+// layered over that would strictly outrank it — two controls for one question, which is
+// how you get a ⏱ auto checkbox still ticked while nothing can run.
+// A summary you asked for by clicking Summarize is not automatic behaviour: you pressed
+// the button, that IS the intent, and it must not be blockable from a settings panel.
+
 // NOTE: there is deliberately no `DEFAULT_MODEL` const any more. A const captured the
 // model at import, which is precisely how the stale-model bug worked — the console set a
 // new model, the background summarizer kept the old one, and the UI reported success.

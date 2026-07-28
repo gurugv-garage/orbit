@@ -125,11 +125,13 @@ export interface Capability {
 
 export const CAPABILITIES: Capability[] = [
   {
-    id: 'vision', label: 'vision', icon: '👁', order: 1, switchable: true,
+    id: 'vision', label: 'vision', icon: '👁', order: 1, switchable: true, toggleable: true,
     purpose: 'Describes what is happening in a window of camera frames.',
     detail: 'Samples a few frames from the live video, and writes one sentence about what '
       + 'changed. Runs behind gates — a change detector, an embedding compare and a reuse '
-      + 'cache — so a static scene costs nothing: roughly 98% of probes never reach a model.',
+      + 'cache — so a static scene costs nothing: roughly 98% of probes never reach a model. '
+      + 'Switch it OFF to blind the pipeline entirely: no steady loop and no on-demand look, '
+      + 'so no 👁 records are produced and the summarizer fuses speech/faces alone.',
     prefKey: 'vision.engine', envKey: 'VISION_ENGINE', defaultProvider: 'gemini',
     providers: [
       {
@@ -216,7 +218,9 @@ export const CAPABILITIES: Capability[] = [
     purpose: 'Re-reads significant audio for a cleaner transcript, diarization and an acoustic read.',
     detail: 'A second pass over audio the live path already transcribed: a cleaner '
       + 'transcript with speaker labels, plus a read of non-speech sound. Costs an API call '
-      + 'per window, so it is switchable per trigger path (speech / ambient).',
+      + 'per window, so the trigger paths are switchable: speech is the real-words path, '
+      + 'non-speech also enriches ambient sound (off by default — it rarely carries value '
+      + 'and every window is a paid call).',
     toggleable: true,
     providers: [
       {
@@ -232,9 +236,13 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     id: 'summarizer', label: 'summarizer', icon: '◇', order: 6, defaultProvider: 'gemini',
+    toggleable: true,
     purpose: 'Fuses the other nodes\' records into one narrative for a window.',
     detail: 'Reads the records the other nodes produced for a span and writes the paragraph '
-      + 'the bot actually remembers. Text only — it never sees raw frames or audio.',
+      + 'the bot actually remembers. Text only — it never sees raw frames or audio. '
+      + 'The switch here is the AUTOMATIC one: off stops the background timer, so no '
+      + 'summary is produced (and no call paid for) unless you ask. Clicking Summarize in '
+      + 'the Studio always works — that is a manual trigger, not automatic behaviour.',
     providers: [
       {
         id: 'gemini', label: 'gemini',

@@ -1763,18 +1763,62 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           // Where each node's live choice actually lives. Nodes with one implementation
           // report their default — the row still shows what runs and what it costs.
           const vs = visionEngineStatus(); const ss = sttEngineStatus();
-          const live: Record<string, { selected: string; model?: string; enabled?: boolean }> = {
-            vision: { selected: vs.engine, model: vs.geminiModel },
+          const sch = summarySchedule();
+          // `auto` = the knobs that govern what this capability does ON ITS OWN, carried
+          // so ONE panel can own every automatic behaviour. They used to be scattered —
+          // the summarizer's cadence lived in the Summarize section, the enricher's
+          // trigger paths in the enricher panel — which is how the ⏱ auto checkbox ended
+          // up in a different part of the page from the switch that outranked it.
+          // Declared as a list of typed controls, not a per-capability shape, so the
+          // console renders them without knowing which capability it is looking at.
+          const live: Record<string, {
+            selected: string; model?: string; enabled?: boolean;
+            auto?: Array<
+              | { key: string; kind: 'choice'; label: string; value: number; title?: string;
+                  options: { value: number; label: string }[] }
+              | { key: string; kind: 'flag'; label: string; value: boolean; title?: string }>;
+          }> = {
+            vision: { selected: vs.engine, model: vs.geminiModel, enabled: vs.enabled },
             speech: { selected: ss.engine, model: ss.whisperModel },
             // The enricher is OFF unless at least one trigger path is live. Reporting it
             // as simply "configured" showed a healthy green for a node doing nothing.
             enricher: {
               selected: 'gemini', model: enricher_.model,
               enabled: enricher_.speech || enricher_.nonSpeech,
+              // WHICH audio fires a (paid) enrich call on its own — the enricher's whole
+              // automatic behaviour, so it belongs here rather than in its own panel.
+              auto: [
+                { key: 'speech', kind: 'flag', value: enricher_.speech, label: 'speech',
+                  title: 'a parakeet speech endpoint (real in-room words) fires a clip' },
+                { key: 'nonSpeech', kind: 'flag', value: enricher_.nonSpeech, label: 'non-speech',
+                  title: 'an acoustic/ambient event (clunk, hum, music, laughter) opens a ~30s window and fires a clip' },
+              ],
             },
             // The LIVE value, not process.env — reading env back was what made the
             // console display a summary-model change that never took effect.
-            summarizer: { selected: 'gemini', model: summaryModelId() },
+            // `enabled` IS the auto-summary schedule's own flag: the summarizer's
+            // automatic behaviour is the background timer, so the pill and the old
+            // ⏱ auto checkbox were the same switch. One flag, one control.
+            summarizer: {
+              selected: 'gemini', model: summaryModelId(), enabled: sch.enabled,
+              auto: [
+                { key: 'intervalMs', kind: 'choice', value: sch.intervalMs, label: 'every',
+                  title: 'how often, at most, a bot is auto-summarized. Each summary is a paid call.',
+                  options: [
+                    { value: 30_000, label: '30s' }, { value: 60_000, label: '60s' },
+                    { value: 300_000, label: '5m' }, { value: 900_000, label: '15m' },
+                    { value: 1_800_000, label: '30m' },
+                  ],
+                },
+                { key: 'minNewRecords', kind: 'choice', value: sch.minNewRecords, label: 'after',
+                  title: 'hold until at least this many new records have landed since the last summary',
+                  options: [
+                    { value: 1, label: '1 new' }, { value: 3, label: '3 new' },
+                    { value: 5, label: '5 new' }, { value: 10, label: '10 new' },
+                  ],
+                },
+              ],
+            },
             // Reported, not assumed: voiceid and face used to fall through to the
             // registry's declared default, so their rows showed config that was never
             // observed. voiceid at least has an on/off worth telling the truth about.
@@ -1790,6 +1834,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
             order: c.order, switchable: !!c.switchable,
             detail: c.detail, toggleable: !!c.toggleable,
             enabled: live[c.id]?.enabled ?? true,
+            auto: live[c.id]?.auto,
             selected, effective, degraded, model,
             providers: c.providers.map((p) => ({
               ...p,
@@ -1812,12 +1857,19 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       // a choice. Delegates to the existing typed setters, which own validation.
       if (req.method === 'POST' && subPath.startsWith('/capabilities/')) {
         const capId = decodeURIComponent(subPath.slice('/capabilities/'.length));
-        const body = await parseBody<{ provider?: string; model?: string }>(req);
+        const body = await parseBody<{
+          provider?: string; model?: string; enabled?: boolean;
+          /** the capability's automatic-behaviour knobs, by the `auto[].key` the GET
+           *  advertised — so the console posts back what it was given, no per-capability
+           *  endpoint and no per-capability knowledge on either side. */
+          auto?: Record<string, number | boolean>;
+        }>(req);
         try {
           if (capId === 'vision') {
             setVisionEngine({
               ...(body.provider ? { engine: body.provider } : {}),
               ...(body.model ? { geminiModel: body.model } : {}),
+              ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
             });
           } else if (capId === 'speech') {
             setSttEngine({
@@ -1830,14 +1882,35 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
             await sidecars.restart('speech').catch(() => {});
           } else if (capId === 'enricher') {
             if (body.model) setEnricherConfig({ model: body.model });
-            if (typeof (body as { speech?: boolean }).speech === 'boolean') {
-              setEnricherConfig({ speech: (body as { speech?: boolean }).speech });
+            // The enricher has no single `enabled` flag — it is on when a trigger path is
+            // armed. Translate the generic switch here so the console can toggle EVERY
+            // toggleable capability through this one route, instead of knowing that this
+            // particular one is really two booleans. Off kills both paths; on restores the
+            // speech path (the default arming; nonSpeech stays the deliberate opt-in).
+            if (typeof body.enabled === 'boolean') {
+              setEnricherConfig(body.enabled ? { speech: true } : { speech: false, nonSpeech: false });
             }
+            // The trigger paths themselves — the enricher's automatic behaviour, now
+            // driven from the capabilities panel rather than its own section.
+            if (typeof body.auto?.speech === 'boolean') setEnricherConfig({ speech: body.auto.speech });
+            if (typeof body.auto?.nonSpeech === 'boolean') setEnricherConfig({ nonSpeech: body.auto.nonSpeech });
           } else if (capId === 'voiceid') {
-            const on = (body as { enabled?: boolean }).enabled;
+            const on = body.enabled;
             if (typeof on === 'boolean') voiceId?.setEnabled(on);
           } else if (capId === 'summarizer') {
             if (body.model) setSummaryModel(body.model);
+            // `enabled` IS the auto-summary schedule — the summarizer's only automatic
+            // behaviour is the background timer, so the pill drives that one flag rather
+            // than a second one layered over it.
+            if (typeof body.enabled === 'boolean') setSummarySchedule({ enabled: body.enabled });
+            // Cadence, moved here from the Summarize section. setSummarySchedule owns the
+            // validation (a 10s floor, ≥1 record), so a bad value is rejected once.
+            if (typeof body.auto?.intervalMs === 'number') {
+              setSummarySchedule({ intervalMs: body.auto.intervalMs });
+            }
+            if (typeof body.auto?.minNewRecords === 'number') {
+              setSummarySchedule({ minNewRecords: body.auto.minNewRecords });
+            }
           } else {
             json(res, 404, { error: `unknown capability '${capId}'` });
             return true;

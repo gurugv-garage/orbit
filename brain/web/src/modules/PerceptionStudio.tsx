@@ -245,6 +245,14 @@ interface CapabilityDto {
   /** false when the capability is configured but NOT running (the enricher, switched off) */
   enabled: boolean;
   toggleable: boolean;
+  /** The knobs governing what this capability does ON ITS OWN — the summarizer's cadence,
+   *  the enricher's trigger paths. Server-declared and rendered generically, so ONE panel
+   *  owns every automatic behaviour. They used to be scattered across the page, which is
+   *  how a ⏱ auto checkbox ended up far from the switch that outranked it. Posted back
+   *  under the same keys. Kept open-ish for the same reason as `requires`: the server owns
+   *  the vocabulary, and a kind this console cannot render is skipped, not fatal. */
+  auto?: ({ key: string; kind: string; label: string; title?: string;
+    value: number | boolean; options?: { value: number; label: string }[] })[];
   selected: string; effective: string; degraded?: string;
   /** the model the selected provider is loaded with, when it has a model choice */
   model?: string;
@@ -289,8 +297,9 @@ interface VisionEngineState {
   engine: 'qwen' | 'gemini'; effective: 'qwen' | 'gemini'; geminiModel: string;
   geminiKey: boolean; sidecarUrl: string; degraded?: string;
 }
-/** GET/POST /api/perception/summary-schedule — the auto-summary cadence. */
-interface SummarySchedule { enabled: boolean; intervalMs: number; minNewRecords: number }
+// (The auto-summary cadence DTO lived here. The /summary-schedule route still exists for
+// API callers, but the console reads and writes the cadence through /capabilities now —
+// one payload for every automatic knob, so the panel has one source of truth.)
 /** GET/POST /api/perception/stt-engine — which model the speech sidecar loads.
  *  parakeet: faster, better on Indian-accented English, NO confidence metrics.
  *  whisper:  the only engine whose avg_logprob/no_speech_prob feed the gates. */
@@ -427,9 +436,10 @@ export function PerceptionStudio() {
   const [vision, setVision] = useState<VisionEngineState>({
     engine: 'gemini', effective: 'gemini', geminiModel: 'gemini-2.5-flash-lite', geminiKey: false, sidecarUrl: '',
   });
-  // AUTO-SUMMARY cadence — how often grounding's summary is refreshed on its own.
-  const [sched, setSched] = useState<SummarySchedule>({ enabled: true, intervalMs: 60_000, minNewRecords: 3 });
-  const [schedBusy, setSchedBusy] = useState(false);
+  // (The auto-summary cadence used to be local state here. It now rides in the
+  // /capabilities payload with every other automatic knob, so there is one fetch and one
+  // copy — the console holding its own copy of a server setting is what let the UI show
+  // small.en while medium.en was loaded.)
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const mediaRef = useRef<MediaStream | null>(null);
@@ -445,8 +455,6 @@ export function PerceptionStudio() {
       .then(setEnricher).catch(() => {});
     api.get<VisionEngineState>('/perception/vision-engine')
       .then(setVision).catch(() => {});
-    api.get<SummarySchedule>('/perception/summary-schedule')
-      .then(setSched).catch(() => {});
   }, []);
 
   // LIVE on-device face-track for the selected bot (the `perceive` stream): poll ~1 Hz
@@ -696,7 +704,12 @@ export function PerceptionStudio() {
 
   /** Change a capability's provider or model, then refetch so the row shows what the
    *  server RESOLVED (a no-key fallback, a restarted sidecar) rather than what we asked. */
-  const setCapability = useCallback(async (capId: string, body: { provider?: string; model?: string }) => {
+  const setCapability = useCallback(async (
+    capId: string,
+    body: { provider?: string; model?: string; enabled?: boolean;
+      /** automatic-behaviour knobs, keyed exactly as the GET advertised them */
+      auto?: Record<string, number | boolean> },
+  ) => {
     setCapBusy(capId);
     try { await api.post(`/perception/capabilities/${capId}`, body); }
     catch { /* the refetch below surfaces the real state */ }
@@ -704,6 +717,12 @@ export function PerceptionStudio() {
       setCapBusy(null);
       try { setCaps(await api.get<CapabilityDto[]>('/perception/capabilities')); } catch { /* */ }
       try { setSidecars(await api.get<SidecarHealth[]>('/perception/sidecars')); } catch { /* */ }
+      // The enricher's own panel still renders trigger state (as prose now, not controls),
+      // and that state is only reachable via its own route — so re-read it here rather
+      // than leaving a second copy to drift until something else happens to refresh it.
+      if (capId === 'enricher') {
+        try { setEnricher(await api.get<EnricherState>('/perception/enricher')); } catch { /* */ }
+      }
     }
   }, []);
 
@@ -728,23 +747,6 @@ export function PerceptionStudio() {
       try { setSidecars(await api.get<SidecarHealth[]>('/perception/sidecars')); } catch { /* */ }
     }
   }, []);
-
-  /** POST a live-config change, then adopt whatever the server says the state now IS.
-   *  On failure we re-GET rather than keep the optimistic value: a request can resolve
-   *  differently from what was asked (a rejected value, a fallback), and a UI showing
-   *  the request instead of the result is how you debug the wrong thing. */
-  const postConfig = useCallback(async <T,>(
-    path: string, body: unknown, setter: (v: T) => void, setBusy: (b: boolean) => void,
-  ) => {
-    setBusy(true);
-    try { setter(await api.post<T>(path, body)); }
-    catch {
-      try { setter(await api.get<T>(path)); } catch { /* next poll will correct it */ }
-    } finally { setBusy(false); }
-  }, []);
-
-  const setSchedCfg = useCallback((next: Partial<SummarySchedule>) => postConfig<SummarySchedule>(
-    '/perception/summary-schedule', next, setSched, setSchedBusy), [postConfig]);
 
   // The list no longer has its own scroll — the page (<main>) scrolls. Auto-scroll follows the
   // "new" end by scrolling main: newest-first → to the top of the list; chronological → bottom.
@@ -1333,19 +1335,23 @@ export function PerceptionStudio() {
                 </span>
 
                 {/* Reporting "off" without a way to change it just moves the question
-                    elsewhere. A toggleable capability gets the switch right here. */}
+                    elsewhere. A toggleable capability gets the switch right here.
+                    One switch for EVERY toggleable capability, through the generic
+                    /capabilities/:id route. It used to post to /perception/enricher no
+                    matter which row was clicked — correct only because the enricher was
+                    the sole toggleable node, and silently wrong for voice id (and now
+                    vision) the moment a second one appeared. The server owns the
+                    translation into whatever that node's flags really are. */}
                 {c.toggleable ? (
                   <button
-                    onClick={() => void postConfig<EnricherState>('/perception/enricher',
-                      { speech: !c.enabled, nonSpeech: false }, setEnricher, setEnricherBusy)
-                      .then(async () => { try { setCaps(await api.get<CapabilityDto[]>('/perception/capabilities')); } catch { /* */ } })}
-                    disabled={enricherBusy}
+                    onClick={() => void setCapability(c.id, { enabled: !c.enabled })}
+                    disabled={busy}
                     title={c.enabled ? 'switch this capability off' : 'switch this capability on'}
                     style={{ fontSize: 10, padding: '1px 7px', borderRadius: 5, cursor: 'pointer',
                       color: c.enabled ? '#7ee0a0' : '#9ab',
                       background: c.enabled ? '#0f2318' : '#161c2b',
                       border: `1px solid ${c.enabled ? '#2c6f4a' : '#232c40'}`,
-                      opacity: enricherBusy ? 0.5 : 1 }}>
+                      opacity: busy ? 0.5 : 1 }}>
                     {c.enabled ? 'on' : 'off'}
                   </button>
                 ) : !c.enabled && (
@@ -1367,6 +1373,47 @@ export function PerceptionStudio() {
                   <div style={{ flexBasis: '100%', paddingLeft: 104, marginTop: -2,
                     fontSize: 10.5, lineHeight: 1.5, color: '#6a7a8a' }}>
                     {c.detail}
+                  </div>
+                )}
+
+                {/* AUTOMATIC BEHAVIOUR — the summarizer's cadence, the enricher's trigger
+                    paths. Rendered from the server's declaration, so this block has no
+                    per-capability knowledge and a new knob is a server-side edit.
+                    Dimmed and disabled while the capability is off: these describe what it
+                    does on its own, and it is not doing anything on its own. That is the
+                    exact state the old layout got wrong — a ⏱ auto checkbox sitting ticked
+                    in another section while the switch above it said off. */}
+                {!!c.auto?.length && (
+                  <div style={{ flexBasis: '100%', paddingLeft: 104, marginTop: 2,
+                    display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                    fontSize: 11, color: '#7a8ca8', opacity: c.enabled ? 1 : 0.45 }}>
+                    <span style={{ color: '#6a7a8a' }}>⏱ auto:</span>
+                    {c.auto.map((a) => (a.kind === 'flag' ? (
+                      <label key={a.key} title={a.title}
+                        style={{ display: 'flex', alignItems: 'center', gap: 4,
+                          cursor: c.enabled && !busy ? 'pointer' : 'default' }}>
+                        <input type="checkbox" checked={!!a.value} disabled={busy || !c.enabled}
+                          onChange={(ev) => void setCapability(c.id, { auto: { [a.key]: ev.target.checked } })} />
+                        {a.label}
+                      </label>
+                    ) : a.kind === 'choice' ? (
+                      <span key={a.key} title={a.title} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        {a.label}
+                        <select value={String(a.value)} disabled={busy || !c.enabled}
+                          onChange={(ev) => void setCapability(c.id, { auto: { [a.key]: Number(ev.target.value) } })}
+                          style={{ background: '#10182a', color: '#cfe3ff', border: '1px solid #2a4a72',
+                            borderRadius: 5, fontSize: 11, padding: '1px 4px' }}>
+                          {a.options?.map((o) => (
+                            <option key={o.value} value={o.value}>{o.label}</option>
+                          ))}
+                          {/* a value set outside these presets still shows, rather than the
+                              select silently snapping to something else */}
+                          {!a.options?.some((o) => o.value === a.value) && (
+                            <option value={String(a.value)}>{String(a.value)}</option>
+                          )}
+                        </select>
+                      </span>
+                    ) : null))}
                   </div>
                 )}
               </div>
@@ -1417,26 +1464,28 @@ export function PerceptionStudio() {
           more coherent transcripts. Changes apply to the NEXT batch (no restart).
         </div>
 
-        {/* TRIGGER PATHS — which audio starts an enrich (Gemini) call. Two independent gates; a
-            disabled path never arms, so no clip of that kind is produced (nor its call). */}
+        {/* TRIGGER PATHS — the CONTROLS moved to the 👂 enricher row in the capabilities
+            panel (they are what the enricher does on its own, and every automatic knob now
+            lives in one place). What stays here is what the checkboxes could never say in
+            a label: what each path actually produces, and how it shows up in the timeline
+            below — read next to the rows themselves. */}
         <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #1c3325' }}>
-          <div style={{ fontSize: 11, color: '#7ee0a0', fontWeight: 600, marginBottom: 4 }}>enrich triggers</div>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 11.5, color: '#cfe', cursor: enricherBusy ? 'default' : 'pointer', marginBottom: 6 }}>
-            <input type="checkbox" checked={enricher.speech} disabled={enricherBusy}
-              onChange={(e) => void setEnricherState({ speech: e.target.checked })} style={{ marginTop: 2 }} />
-            <span>
-              <b>speech</b> — a parakeet speech endpoint (real in-room words) fires a clip.
-              <span style={{ color: '#7a8ca8' }}> Shows as <i>speech endpoint</i>, or <i>VAD endpoint · no speech</i> when the enricher finds no speech in a speech-armed clip.</span>
-            </span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 11.5, color: '#cfe', cursor: enricherBusy ? 'default' : 'pointer' }}>
-            <input type="checkbox" checked={enricher.nonSpeech} disabled={enricherBusy}
-              onChange={(e) => void setEnricherState({ nonSpeech: e.target.checked })} style={{ marginTop: 2 }} />
-            <span>
-              <b>non-speech</b> — an acoustic/ambient event (a clunk, hum, music, laughter) opens a ~30 s window and fires a clip.
-              <span style={{ color: '#7a8ca8' }}> Shows as <i>acoustic event</i>.</span>
-            </span>
-          </label>
+          <div style={{ fontSize: 11, color: '#7ee0a0', fontWeight: 600, marginBottom: 4 }}>
+            enrich triggers
+            <span style={{ fontWeight: 400, color: '#6a7a8a' }}> — switched on the ⚙ capabilities panel above</span>
+          </div>
+          <div style={{ fontSize: 11.5, color: '#cfe', marginBottom: 6 }}>
+            <b>speech</b> {enricher.speech
+              ? <span style={{ color: '#7ee0a0' }}>· on</span>
+              : <span style={{ color: '#7a8ca8' }}>· off</span>} — a parakeet speech endpoint (real in-room words) fires a clip.
+            <span style={{ color: '#7a8ca8' }}> Shows as <i>speech endpoint</i>, or <i>VAD endpoint · no speech</i> when the enricher finds no speech in a speech-armed clip.</span>
+          </div>
+          <div style={{ fontSize: 11.5, color: '#cfe' }}>
+            <b>non-speech</b> {enricher.nonSpeech
+              ? <span style={{ color: '#7ee0a0' }}>· on</span>
+              : <span style={{ color: '#7a8ca8' }}>· off</span>} — an acoustic/ambient event (a clunk, hum, music, laughter) opens a ~30 s window and fires a clip.
+            <span style={{ color: '#7a8ca8' }}> Shows as <i>acoustic event</i>.</span>
+          </div>
           <div style={{ fontSize: 10.5, color: '#6a7a8a', marginTop: 6 }}>
             Default: speech ON, non-speech OFF — only real speech reaches Gemini. Ambient sound rarely carries value and
             each window costs a call, so it's off by default; turn it on to also enrich the room's non-speech audio.
@@ -1485,32 +1534,14 @@ export function PerceptionStudio() {
             style={{ padding: '6px 12px', borderRadius: 8, background: 'transparent', color: '#9cb', border: '1px solid #1c3322', cursor: sumBusy ? 'default' : 'pointer', fontSize: 12, opacity: sumBusy ? 0.4 : 1 }}>
             💾 Save take
           </button>
-          {/* SCHEDULE — the summaries that run on their own. Previously env-only, so the
-              cadence that actually produces most summaries was invisible here. */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', fontSize: 11.5, color: '#9ab' }}>
-            <label title="Auto-summarize on a cadence, keeping the brain's grounding fresh without a click"
-              style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: schedBusy ? 'default' : 'pointer' }}>
-              <input type="checkbox" checked={sched.enabled} disabled={schedBusy}
-                onChange={(e) => void setSchedCfg({ enabled: e.target.checked })} />
-              ⏱ auto
-            </label>
-            <select value={sched.intervalMs} disabled={schedBusy || !sched.enabled}
-              onChange={(e) => void setSchedCfg({ intervalMs: Number(e.target.value) })}
-              title="How often, at most, a bot is auto-summarized. Each summary is a paid call."
-              style={{ background: '#0b0e16', color: '#cfe', border: '1px solid #1c2233', borderRadius: 6,
-                padding: '2px 6px', fontSize: 11.5, opacity: sched.enabled ? 1 : 0.4 }}>
-              {[[30_000, 'every 30s'], [60_000, 'every 1m'], [300_000, 'every 5m'],
-                [900_000, 'every 15m'], [1_800_000, 'every 30m']].map(([ms, lbl]) => (
-                <option key={ms} value={ms}>{lbl}</option>
-              ))}
-              {![30_000, 60_000, 300_000, 900_000, 1_800_000].includes(sched.intervalMs) && (
-                <option value={sched.intervalMs}>every {Math.round(sched.intervalMs / 1000)}s</option>
-              )}
-            </select>
-            <span style={{ color: '#6a7a8a' }} title="Also requires this many NEW records since the last summary — an idle bot costs nothing">
-              after {sched.minNewRecords} new
-            </span>
-          </div>
+          {/* The auto-summary SCHEDULE used to sit here. It moved to the ◇ summarizer row
+              in the capabilities panel, where every other automatic behaviour now lives —
+              this section is the MANUAL trigger and nothing else. Clicking Summarize is
+              never gated by the auto switch: you pressed the button, that is the intent. */}
+          <span style={{ marginLeft: 'auto', fontSize: 10.5, color: '#6a7a8a' }}
+            title="The automatic summaries (and their cadence) are configured on the ◇ summarizer row in the ⚙ capabilities panel above">
+            ⏱ auto-summary → ⚙ capabilities
+          </span>
           </>}
           {/* PROGRESS indicator — which phase the summarize is in (so it's never a
               silent wait). Animated dot + label + indeterminate bar. */}
