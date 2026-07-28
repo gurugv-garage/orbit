@@ -50,7 +50,11 @@ const BASE_SINGLE =
 // flicker (see memory: perception-hallucination-knobs); this removes the prompt's
 // contribution to the wrong fallback.
 
-let extra = '';
+import { pref, setPref } from './prefs.js';
+
+// Durable: the steer used to live only in memory, so a prompt you tuned in the Studio
+// vanished on the next restart with nothing to tell you it had.
+let extra = pref('vision.extra', '');
 
 /** The full instruction sent to the model = base + any steered extra.
  *
@@ -82,6 +86,7 @@ export function getVisionExtra(): string {
 /** Steer the running stream: set/replace the extra instruction (empty clears). */
 export function setVisionExtra(s: string): void {
   extra = (s ?? '').trim();
+  setPref('vision.extra', extra);
 }
 
 export function visionBase(): string {

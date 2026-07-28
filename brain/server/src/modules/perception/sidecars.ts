@@ -18,6 +18,7 @@
 
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { pref, setPref } from './prefs.js';
 import { existsSync } from 'node:fs';
 
 /** Where the sidecar lives + how each one is launched (mirrors the runbook). */
@@ -84,10 +85,13 @@ export interface SidecarSpec {
  *  Env sets the boot default; the Perception Studio flips it and restarts the sidecar. */
 export type SttEngine = 'parakeet' | 'whisper';
 const sttState = {
-  engine: ((process.env.PERCEPTION_STT_ENGINE ?? 'parakeet').toLowerCase() === 'whisper'
-    ? 'whisper' : 'parakeet') as SttEngine,
+  // Saved choice beats env — a Studio switch must survive the next restart.
+  engine: pref<SttEngine>('stt.engine',
+    (process.env.PERCEPTION_STT_ENGINE ?? 'parakeet').toLowerCase() === 'whisper'
+      ? 'whisper' : 'parakeet'),
   /** whisper needs its own model id — the parakeet default is not a whisper repo. */
-  whisperModel: process.env.PERCEPTION_STT_WHISPER_MODEL ?? 'mlx-community/whisper-small.en-mlx',
+  whisperModel: pref('stt.whisperModel',
+    process.env.PERCEPTION_STT_WHISPER_MODEL ?? 'mlx-community/whisper-small.en-mlx'),
 };
 
 export const sttEngineStatus = () => ({ ...sttState });
@@ -99,11 +103,13 @@ export function setSttEngine(next: { engine?: string; whisperModel?: string }): 
       throw new Error(`unknown stt engine '${next.engine}' (want parakeet|whisper)`);
     }
     sttState.engine = e;
+    setPref('stt.engine', e);
   }
   if (next.whisperModel != null) {
     const m = String(next.whisperModel).trim();
     if (!m) throw new Error('whisperModel cannot be empty');
     sttState.whisperModel = m;
+    setPref('stt.whisperModel', m);
   }
 }
 

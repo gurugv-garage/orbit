@@ -16,6 +16,7 @@
  */
 
 import type { SnapshotStore } from './snapshots.js';
+import { pref, setPref } from './prefs.js';
 
 /** How often, at most, a bot is auto-summarized (ms). */
 export const AUTO_MIN_INTERVAL_MS = Number(process.env.PERCEPTION_AUTO_SUMMARY_MS ?? 60_000);
@@ -25,9 +26,10 @@ export const AUTO_MIN_NEW_RECORDS = Number(process.env.PERCEPTION_AUTO_SUMMARY_M
 /** LIVE schedule — env is the boot default, the Studio edits it without a restart.
  *  Read through `schedule()` on every tick so a change applies to the running timer. */
 const sched = {
-  enabled: process.env.PERCEPTION_AUTO_SUMMARY !== '0',
-  intervalMs: AUTO_MIN_INTERVAL_MS,
-  minNewRecords: AUTO_MIN_NEW_RECORDS,
+  // Saved beats env, so a cadence set in the Studio survives a restart.
+  enabled: pref('summary.enabled', process.env.PERCEPTION_AUTO_SUMMARY !== '0'),
+  intervalMs: pref('summary.intervalMs', AUTO_MIN_INTERVAL_MS),
+  minNewRecords: pref('summary.minNewRecords', AUTO_MIN_NEW_RECORDS),
 };
 
 export const summarySchedule = () => ({ ...sched });
@@ -36,18 +38,20 @@ export const summarySchedule = () => ({ ...sched });
 export function setSummarySchedule(next: {
   enabled?: boolean; intervalMs?: number; minNewRecords?: number;
 }): void {
-  if (next.enabled != null) sched.enabled = !!next.enabled;
+  if (next.enabled != null) { sched.enabled = !!next.enabled; setPref('summary.enabled', sched.enabled); }
   if (next.intervalMs != null) {
     const ms = Number(next.intervalMs);
     // floor at 10s: each summary is a paid Gemini call, and the pyramid only works
     // if T2 stays much cheaper than the T1 records feeding it.
     if (!Number.isFinite(ms) || ms < 10_000) throw new Error('intervalMs must be >= 10000');
     sched.intervalMs = ms;
+    setPref('summary.intervalMs', ms);
   }
   if (next.minNewRecords != null) {
     const n = Number(next.minNewRecords);
     if (!Number.isFinite(n) || n < 1) throw new Error('minNewRecords must be >= 1');
     sched.minNewRecords = n;
+    setPref('summary.minNewRecords', n);
   }
 }
 

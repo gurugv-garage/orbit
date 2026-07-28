@@ -20,6 +20,7 @@ import { makeSnapshot, isoIst, type SnapshotStore } from '../snapshots.js';
 import { visionInstruction } from '../vision-instruction.js';
 import { embedFrame, embedDistance, embedderReady, embedGateStatus } from '../embed.js';
 import { reportGeminiCost, type GeminiUsage } from '../cost-report.js';
+import { pref, setPref } from '../prefs.js';
 import { detectFaces, type FaceContext } from '../face-context.js';
 import type { Gallery } from '../face/gallery.js';
 
@@ -43,9 +44,14 @@ const geminiKey = (): string | undefined =>
  *  pass — never on a probe. Works on both engines (no tool-calling needed). */
 const FACE_CONTEXT = process.env.VISION_FACE_CONTEXT !== '0';
 
+const envEngine: VisionEngine =
+  (process.env.VISION_ENGINE ?? 'gemini').toLowerCase() === 'qwen' ? 'qwen' : 'gemini';
 const state = {
-  engine: ((process.env.VISION_ENGINE ?? 'gemini').toLowerCase() === 'qwen' ? 'qwen' : 'gemini') as VisionEngine,
-  geminiModel: process.env.VISION_GEMINI_MODEL ?? 'gemini-2.5-flash-lite',
+  // A saved choice beats env: env is what the operator set for this deployment, a
+  // console click is what someone asked for just now. Without this, picking an engine
+  // in the Studio silently reverted on the next restart.
+  engine: pref<VisionEngine>('vision.engine', envEngine),
+  geminiModel: pref('vision.geminiModel', process.env.VISION_GEMINI_MODEL ?? 'gemini-2.5-flash-lite'),
 };
 
 /** The engine that will actually run — gemini degrades to the sidecar with no API key,
@@ -71,11 +77,13 @@ export function setVisionEngine(next: { engine?: string; geminiModel?: string })
     const e = String(next.engine).toLowerCase();
     if (e !== 'qwen' && e !== 'gemini') throw new Error(`unknown vision engine '${next.engine}' (want qwen|gemini)`);
     state.engine = e;
+    setPref('vision.engine', e);
   }
   if (next.geminiModel != null) {
     const m = String(next.geminiModel).trim();
     if (!m) throw new Error('geminiModel cannot be empty');
     state.geminiModel = m;
+    setPref('vision.geminiModel', m);
   }
 }
 
