@@ -266,6 +266,15 @@ interface SummarySchedule { enabled: boolean; intervalMs: number; minNewRecords:
  *  whisper:  the only engine whose avg_logprob/no_speech_prob feed the gates. */
 interface SttEngineState { engine: 'parakeet' | 'whisper'; whisperModel: string }
 
+/** Whisper sizes worth offering. Bigger = more accurate and slower; medium.en scored
+ *  highest of the local engines when the recorded captures were re-transcribed, so it
+ *  is worth reaching for on hard far-field audio even though small.en is the default. */
+const WHISPER_MODELS = [
+  { id: 'mlx-community/whisper-small.en-mlx', label: 'small.en', note: 'default · fastest' },
+  { id: 'mlx-community/whisper-medium.en-mlx', label: 'medium.en', note: 'more accurate, slower' },
+  { id: 'mlx-community/whisper-large-v3-turbo', label: 'large-v3-turbo', note: 'most accurate' },
+];
+
 /** Gemini tiers worth offering, cheapest first. Prices measured 2026-07-27 at the
  *  observed ~481 calls/day; the 3.x tiers bill images ~4x more per frame. */
 const GEMINI_VISION_MODELS = [
@@ -707,8 +716,8 @@ export function PerceptionStudio() {
   }, []);
 
   // Switching restarts the speech sidecar (one model per process), so refresh health too.
-  const setSttCfg = useCallback((engine: string) => postConfig<SttEngineState>(
-    '/perception/stt-engine', { engine }, setStt, setSttBusy,
+  const setSttCfg = useCallback((next: { engine?: string; whisperModel?: string }) => postConfig<SttEngineState>(
+    '/perception/stt-engine', next, setStt, setSttBusy,
     async () => setSidecars(await api.get<SidecarHealth[]>('/perception/sidecars')),
   ), [postConfig]);
 
@@ -1189,7 +1198,7 @@ export function PerceptionStudio() {
           <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#9ab' }}>
             🎙 stt
             {(['parakeet', 'whisper'] as const).map((e) => (
-              <button key={e} disabled={sttBusy} onClick={() => void setSttCfg(e)}
+              <button key={e} disabled={sttBusy} onClick={() => void setSttCfg({ engine: e })}
                 title={e === 'parakeet'
                   ? 'faster, better on Indian-accented English. Gated on its OWN per-token confidence (calibrated on n=75 real utterances) + the repetition-loop check — but not on Whisper\'s logprob/no-speech rule.'
                   : 'gated on Whisper\'s own tells: avg_logprob + no_speech_prob (combined rule) and compression ratio, plus the repetition-loop check.'}
@@ -1199,6 +1208,20 @@ export function PerceptionStudio() {
                   color: stt.engine === e ? '#cfe3ff' : '#7a8ca8',
                   border: '1px solid #1c2233' }}>{e}</button>
             ))}
+            {stt.engine === 'whisper' && (
+              <select value={stt.whisperModel} disabled={sttBusy}
+                onChange={(ev) => void setSttCfg({ whisperModel: ev.target.value })}
+                title="Whisper size — bigger is more accurate and slower. Switching restarts the sidecar."
+                style={{ background: '#10182a', color: '#9ab', border: '1px solid #1c2233',
+                  borderRadius: 6, fontSize: 11, padding: '1px 4px' }}>
+                {WHISPER_MODELS.map((m) => <option key={m.id} value={m.id} title={m.note}>{m.label}</option>)}
+                {/* a model set via env that is not in the list still shows, rather than
+                    silently snapping the select back to something else */}
+                {!WHISPER_MODELS.some((m) => m.id === stt.whisperModel) && (
+                  <option value={stt.whisperModel}>{stt.whisperModel.split('/').pop()}</option>
+                )}
+              </select>
+            )}
             <span style={{ color: '#6a7a8a', fontSize: 10.5 }}
               title={stt.engine === 'parakeet'
                 ? 'confidenceTier() uses parakeet\'s per-token confidence here (STT_CONF_GARBAGE/SHAKY). Whisper\'s logprob + no-speech rule is unavailable — those metrics come back null.'
