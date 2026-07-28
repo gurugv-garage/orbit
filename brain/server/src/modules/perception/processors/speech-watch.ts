@@ -324,13 +324,22 @@ interface Transcription {
  *  reflect what actually ran. The /health value is cached after the first probe. */
 const STT_MODEL_FALLBACK = process.env.PERCEPTION_STT_MODEL ?? 'stt-sidecar';
 let healthSttModel: string | undefined; // cached from the sidecar /health
+/** TTL on the cached /health model id. The sidecar can be restarted onto a DIFFERENT
+ *  engine at any time from the console, and the MLX sidecar returns no per-response
+ *  `model`, so this cache is the only source of the name stamped on every utterance.
+ *  Cached forever, it kept labelling live whisper-medium transcriptions as parakeet —
+ *  provenance that lies is worse than none, because every later comparison trusts it. */
+const STT_MODEL_TTL_MS = 15_000;
+let healthSttModelAt = 0;
+
 async function sidecarSttModel(): Promise<string> {
-  if (healthSttModel) return healthSttModel;
+  const fresh = Date.now() - healthSttModelAt < STT_MODEL_TTL_MS;
+  if (healthSttModel && fresh) return healthSttModel;
   try {
     const r = await fetch(`${SIDECAR_URL}/health`, { signal: AbortSignal.timeout(2000) });
     const j = (await r.json()) as { stt_model?: string };
-    if (j.stt_model) healthSttModel = j.stt_model;
-  } catch { /* fall back below */ }
+    if (j.stt_model) { healthSttModel = j.stt_model; healthSttModelAt = Date.now(); }
+  } catch { /* keep the last known value rather than losing provenance entirely */ }
   return healthSttModel ?? STT_MODEL_FALLBACK;
 }
 

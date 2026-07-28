@@ -126,6 +126,10 @@ class Stt:
             no_speech = max(s.get("no_speech_prob", 0.0) for s in segs)
             comp = max(s.get("compression_ratio", 0.0) for s in segs)
         return {
+            # Name the model IN the response: the station otherwise has to cache
+            # /health, and a cached name kept labelling live whisper transcripts as
+            # parakeet after a console engine switch.
+            "model": self.model,
             "text": text,
             "avg_logprob": avg_logprob,
             "no_speech_prob": no_speech,
@@ -222,8 +226,8 @@ class ParakeetStt:
         text, conf = MLX.submit(lambda: self._transcribe_audio(audio)).result()
         # No Whisper tells (null → their TS gates stay dormant), but `confidence`
         # is parakeet's own token-confidence aggregate — the TS side tiers on it.
-        return {"text": text, "avg_logprob": None, "no_speech_prob": None,
-                "compression_ratio": None, "confidence": conf}
+        return {"model": self.model, "text": text, "avg_logprob": None,
+                "no_speech_prob": None, "compression_ratio": None, "confidence": conf}
 
     def transcribe_file(self, pcm_i16, sample_rate, model=None, initial_prompt=None, job=None):
         """Whole-file path for the bench/reprocess harness. Parakeet has no
