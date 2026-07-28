@@ -16,10 +16,28 @@
 import type { SnapshotRecord } from './snapshots.js';
 import { renderWho } from './who.js';
 import { reportGeminiCost } from './cost-report.js';
+import { pref, setPref } from './prefs.js';
 
-const MODEL = process.env.PERCEPTION_SUMMARY_MODEL ?? 'gemini-2.5-flash';
-/** The default Gemini text model (exported so callers can name it in debug/inputs surfaces). */
-export const DEFAULT_MODEL = MODEL;
+/** The summary model, LIVE. Read through a function, never captured in a const:
+ *  it was frozen at import, so the console's "set model" wrote process.env after the
+ *  fact and the background summarizer kept using the old one — while the GET re-read
+ *  env and displayed the new value, so the UI reported a success that never happened.
+ *  Persisted like the other live choices, so it survives a restart. */
+const summaryModel = { value: pref('summary.model', process.env.PERCEPTION_SUMMARY_MODEL ?? 'gemini-2.5-flash') };
+
+export const summaryModelId = (): string => summaryModel.value;
+
+export function setSummaryModel(m: string): void {
+  const v = String(m ?? '').trim();
+  if (!v) throw new Error('summary model cannot be empty');
+  summaryModel.value = v;
+  setPref('summary.model', v);
+}
+
+// NOTE: there is deliberately no `DEFAULT_MODEL` const any more. A const captured the
+// model at import, which is precisely how the stale-model bug worked — the console set a
+// new model, the background summarizer kept the old one, and the UI reported success.
+// Callers use summaryModelId(), which always reads the live value.
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 function geminiKey(): string | undefined {
@@ -31,7 +49,7 @@ function geminiKey(): string | undefined {
  *  memory curator) without standing up their own client. Throws if no key / on a
  *  non-OK response; `purpose` tags the spend in the Cost tab. */
 export async function geminiText(
-  prompt: string, botId: string, purpose = 'curate', model = MODEL,
+  prompt: string, botId: string, purpose = 'curate', model = summaryModel.value,
 ): Promise<string> {
   const key = geminiKey();
   if (!key) throw new Error('no GEMINI_API_KEY');
@@ -364,7 +382,7 @@ export async function summarize(
   opts: { keyframes?: string[]; model?: string; windowFromIso?: string } = {},
 ): Promise<SummaryResult> {
   const key = geminiKey();
-  const model = opts.model || MODEL;
+  const model = opts.model || summaryModel.value;   // live, not the import-time value
   const tally = (k: SnapshotRecord['source']['kind']) => records.filter((r) => r.source.kind === k).length;
   const counts = {
     vision: tally('vision'), speech: tally('speech'), identity: tally('identity'),

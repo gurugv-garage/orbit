@@ -19,7 +19,7 @@ import { loadEgo, loadTrace, loadLatestInputs, loadTraceInputs } from './ego-sto
 import type { IncomingMessage } from 'node:http';
 import { introspect, runModel, PROMPT as EGO_PROMPT, type IntrospectInputs } from './introspect.js';
 import { reconciledPerceptionSince } from '../perception/index.js';
-import { DEFAULT_MODEL as EGO_DEFAULT_MODEL } from '../perception/summarizer.js';
+import { summaryModelId } from '../perception/summarizer.js';
 import { dataPath } from '../../core/data-dir.js';
 
 /** Read + JSON-parse a request body (local helper; the ego routes are the only POSTs here). */
@@ -214,7 +214,7 @@ export function egoModule(): StationModule {
           // base = the current ego's captured inputs, or freshly assembled if none captured yet
           const captured = loadLatestInputs(bot!) as IntrospectInputs | undefined;
           const base: IntrospectInputs = captured ?? {
-            promptTemplate: EGO_PROMPT, model: EGO_DEFAULT_MODEL, currentEgo: loadEgo(bot!).text,
+            promptTemplate: EGO_PROMPT, model: summaryModelId(), currentEgo: loadEgo(bot!).text,
             recentExperience: await recentExperience(bot!, Date.now()),
             trace: loadTrace(bot!, 8), trigger: 'simulate', at: new Date().toISOString(),
           };
@@ -226,7 +226,7 @@ export function egoModule(): StationModule {
             ...body.inputs,
             // empty edits fall back to sensible defaults (a fresh bot has no captured prompt)
             promptTemplate: body.inputs?.promptTemplate?.trim() ? body.inputs.promptTemplate : (base.promptTemplate || EGO_PROMPT),
-            model: body.inputs?.model?.trim() ? body.inputs.model : (base.model || EGO_DEFAULT_MODEL),
+            model: body.inputs?.model?.trim() ? body.inputs.model : (base.model || summaryModelId()),
             recentExperience: body.inputs?.recentExperience ?? recentExp,
           };
           const ego = await runModel(bot!, merged);

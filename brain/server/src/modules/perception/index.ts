@@ -32,7 +32,7 @@ import { bodyCmdLog, type BodyCmdEntry } from './processors/bodycmd-log.js';
 import { SnapshotStore, isoIst, sampleEvenly, makeSnapshot, type SnapshotRecord } from './snapshots.js';
 import { PerceiveStore, type PerceivePayload } from './perceive.js';
 import { TakeStore } from './takes.js';
-import { summarize, geminiText, stitch } from './summarizer.js';
+import { summarize, geminiText, stitch, summaryModelId, setSummaryModel } from './summarizer.js';
 import { buildGrounding, memoryGroundingSlice, type LastSummary, isSalient } from './grounding.js';
 import { SidecarSupervisor } from './sidecars.js';
 import { MemoryStore, type MemoryRow, type MemoryType, type RecallFilter, type LineageEdge } from './memory/store.js';
@@ -1746,7 +1746,9 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
               selected: 'gemini', model: enricher_.model,
               enabled: enricher_.speech || enricher_.nonSpeech,
             },
-            summarizer: { selected: 'gemini', model: process.env.PERCEPTION_SUMMARY_MODEL ?? 'gemini-2.5-flash' },
+            // The LIVE value, not process.env — reading env back was what made the
+            // console display a summary-model change that never took effect.
+            summarizer: { selected: 'gemini', model: summaryModelId() },
           };
           const selected = live[c.id]?.selected ?? c.defaultProvider;
           // The model must ride along: without it the console keeps its own copy, and a
@@ -1799,7 +1801,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           } else if (capId === 'enricher') {
             if (body.model) enricher_.model = body.model;
           } else if (capId === 'summarizer') {
-            if (body.model) process.env.PERCEPTION_SUMMARY_MODEL = body.model;
+            if (body.model) setSummaryModel(body.model);
           } else {
             json(res, 404, { error: `unknown capability '${capId}'` });
             return true;

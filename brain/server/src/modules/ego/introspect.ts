@@ -6,7 +6,7 @@
  * which showed encouraging (NOT proven) results: it forms a coherent evolving self and,
  * reading its own trace, catches its own rationalization. Keep re-testing as things change.
  */
-import { geminiText, DEFAULT_MODEL } from '../perception/summarizer.js';
+import { geminiText, summaryModelId } from '../perception/summarizer.js';
 import { loadEgo, loadTrace, saveEgo, saveInputs } from './ego-store.js';
 
 // Validated in the ego-sim experiment (docs/decision-traces/experiments/ego-sim, 2026-07-10):
@@ -116,7 +116,7 @@ export async function runModel(bot: string, inp: Pick<IntrospectInputs, 'promptT
     if (!t.startsWith('#')) t = '# ego\n\n' + t; // be forgiving
     return t;
   };
-  let out = normalize(await geminiText(assemblePrompt(inp), bot, 'introspect', inp.model || DEFAULT_MODEL));
+  let out = normalize(await geminiText(assemblePrompt(inp), bot, 'introspect', inp.model || summaryModelId()));
   if (out.length > EGO_MAX_CHARS) {
     const ask = `This self document of a small companion robot has grown far too long ` +
       `(${out.length} characters). Rewrite it in first person, same sections, under ` +
@@ -124,7 +124,7 @@ export async function runModel(bot: string, inp: Pick<IntrospectInputs, 'promptT
       `incidents into the disposition they left behind, merge tensions that are really the same ` +
       `tension, keep vivid only what is still actively shaping this self. Add nothing new. ` +
       `Output only the document.\n\n${out}`;
-    const condensed = await geminiText(ask, bot, 'introspect-condense', inp.model || DEFAULT_MODEL);
+    const condensed = await geminiText(ask, bot, 'introspect-condense', inp.model || summaryModelId());
     if (condensed.trim()) out = normalize(condensed); // one re-run only; accept its best effort
   }
   return out;
@@ -155,7 +155,7 @@ export async function introspect(
   const trace = loadTrace(bot, 8);
 
   const inputs: IntrospectInputs = {
-    promptTemplate: PROMPT, model: DEFAULT_MODEL, currentEgo, recentExperience,
+    promptTemplate: PROMPT, model: summaryModelId(), currentEgo, recentExperience,
     trace, trigger, at: new Date(nowMs).toISOString(),
   };
 
