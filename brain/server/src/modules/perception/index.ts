@@ -46,6 +46,9 @@ import { DEFAULT_GATE_CONFIG, type GateConfig, type GateOutcome } from './attent
 import { orbitDb } from '../../core/db.js';
 import { setVisionExtra, getVisionExtra, visionBase } from './vision-instruction.js';
 import { visionEngineStatus, setVisionEngine } from './processors/vision-snapshot.js';
+import {
+  CAPABILITIES, resolveProvider, providerReady, unmetRequirements, needsProcess, providerSidecar,
+} from './capabilities.js';
 import { sttEngineStatus, setSttEngine } from './sidecars.js';
 import { Gallery } from './face/gallery.js';
 import { describeFace, describeAllFaces, type DetectedFace } from './face/recognizer.js';
@@ -1724,6 +1727,34 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
 
       // VISION ENGINE. GET → live config; POST {engine?, geminiModel?} switches the running
       // pipeline. `effective` differs from `engine` when gemini is picked with no API key.
+      // CAPABILITIES — the declarative answer to "what can serve this job, and what does
+      // each option need?". The console renders its dropdowns and its "needs a sidecar,
+      // and that sidecar is stopped" warnings from THIS, instead of hardcoding which
+      // capability implies which process in four separate places.
+      if (req.method === 'GET' && subPath === '/capabilities') {
+        const health = await pingSidecars().catch(() => [] as { name: string; up: boolean }[]);
+        json(res, 200, CAPABILITIES.map((c) => {
+          const selected = c.id === 'vision' ? visionEngineStatus().engine : sttEngineStatus().engine;
+          const { effective, degraded } = resolveProvider(c.id, selected);
+          return {
+            id: c.id, label: c.label, icon: c.icon, purpose: c.purpose,
+            selected, effective, degraded,
+            providers: c.providers.map((p) => ({
+              ...p,
+              // Attach the LIVE state of whatever this provider needs, so the console
+              // never has to know which sidecar belongs to which capability.
+              requires: (p.requires ?? []).map((r) => r.type === 'sidecar'
+                ? { ...r, up: health.find((h) => h.name === r.name)?.up ?? false }
+                : r),
+              needsProcess: needsProcess(p),
+              sidecar: providerSidecar(p),
+              ready: providerReady(p),
+              unmet: unmetRequirements(p).map((u) => u.reason),
+            })),
+          };
+        }));
+        return true;
+      }
       if (await liveConfigRoute('/vision-engine', visionEngineStatus, setVisionEngine)) return true;
       // STT ENGINE — lands on the NEXT sidecar start (one model per process, no hot-swap).
       // Restart by default: the old engine still running while the console shows the new
