@@ -1,12 +1,29 @@
 /**
- * capabilities — one declaration of "what can do this job, and what does it need".
+ * capabilities — the things perception can DO, and what implements each one.
  *
- * A perception capability (vision, speech, …) can be served by several PROVIDERS, and
- * providers differ in kind: some are an API call, some need a local sidecar process
- * loaded with a model. Until now every one of those facts was written three times —
- * in the processor that calls the model, in the REST route, and again in the console,
- * which hardcoded `s.name === 'vision'` to guess which sidecar a choice implied. Add a
- * fourth provider tomorrow and you edit all three places and hope they agree.
+ * A capability (vision, speech, voice-id, face, enricher, summarizer) is an ABILITY,
+ * deliberately NOT a position in a pipeline: the same vision describer serves the live
+ * loop, a Studio replay and a batch reprocess, so naming it after where it happens to
+ * sit would be wrong the moment a second caller appears. A pipeline step USES a
+ * capability. Only that reusable layer is modelled here — the perception pipeline is
+ * currently its only consumer, so a separate step/capability split would be structure
+ * with nothing yet to justify it.
+ *
+ * (Not "module" or "component": both are taken — `modules/` are bus-topic-owning server
+ * modules, and a BotComponent is a physical endpoint in the domain vocabulary.)
+ *
+ * Each capability is served by a PROVIDER, and providers differ in what they need:
+ * an API call, a sidecar process, an in-process library, a model server we do not
+ * manage. Those facts used to be written three times — in the processor, in the REST
+ * route, and in the console, which hardcoded `s.name === 'vision'` to guess which
+ * sidecar a choice implied — so adding a provider meant editing three places and
+ * hoping they agreed.
+ *
+ * Listing EVERY capability, not just the switchable ones, is deliberate: "what runs this
+ * stage, and what does it cost" is the question, and a capability with one fixed
+ * implementation still has an answer worth showing. Today the summarizer is an API
+ * call and face is an in-process library; tomorrow either could gain a local option,
+ * and that is a registry edit rather than new UI.
  *
  * So: providers are DECLARED here, once. Each says what it costs, whether it needs a
  * sidecar, and what it requires to run at all. Everything else — the REST payload, the
@@ -38,12 +55,18 @@ export type Requirement =
   /** an env var must be non-empty (an API key, a base URL) */
   | { type: 'env'; keys: string[] }
   /** a sidecar WE supervise must be running — the console can start/stop it */
-  | { type: 'sidecar'; name: string; ramMb?: number }
+  /** `sharedWith` names the CAPABILITY that owns this process, when several nodes ride in
+   *  one sidecar (voice-id lives inside the speech sidecar). Without it the console
+   *  shows two rows each offering to restart "the speech sidecar", implying two
+   *  processes where there is one. */
+  | { type: 'sidecar'; name: string; ramMb?: number; sharedWith?: string }
   /** an HTTP service must answer, but we do not manage its lifecycle: Ollama,
    *  llama.cpp, vLLM, a colleague's GPU box. The console can only report it. */
   | { type: 'service'; label: string; healthUrl: string; hint?: string }
   /** a platform constraint we cannot fix from the UI (Apple Silicon, a GPU) */
-  | { type: 'platform'; label: string };
+  | { type: 'platform'; label: string }
+  /** an in-process library — no extra process, but it does cost RAM in ours */
+  | { type: 'inproc'; label: string; ramMb?: number };
 
 export interface Provider {
   /** stable id, stored in prefs and sent over REST */
@@ -80,39 +103,47 @@ export interface Capability {
   icon: string;
   /** what this capability does, in one line, for the console */
   purpose: string;
+  /** a fuller explanation — what it consumes, what it produces, why you would care.
+   *  Shown under the row so the panel teaches the pipeline, not just configures it. */
+  detail?: string;
+  /** true when this capability can be turned OFF independently of which provider serves it.
+   *  A node can be configured and still not be running — the enricher was showing a
+   *  healthy green while switched off, because the model had no way to say so. */
+  toggleable?: boolean;
+  /** display order — roughly the order data flows through the live pipeline */
+  order: number;
   providers: Provider[];
   /** prefs key holding the selected provider id */
-  prefKey: string;
+  prefKey?: string;
   /** env var supplying the boot default when nothing is saved */
-  envKey: string;
+  envKey?: string;
   defaultProvider: string;
+  /** false when there is exactly one implementation today — the row still shows what
+   *  runs and what it costs, it just has nothing to choose. */
+  switchable?: boolean;
 }
 
 export const CAPABILITIES: Capability[] = [
   {
-    id: 'vision',
-    label: 'vision',
-    icon: '👁',
+    id: 'vision', label: 'vision', icon: '👁', order: 1, switchable: true,
     purpose: 'Describes what is happening in a window of camera frames.',
-    prefKey: 'vision.engine',
-    envKey: 'VISION_ENGINE',
-    defaultProvider: 'gemini',
+    detail: 'Samples a few frames from the live video, and writes one sentence about what '
+      + 'changed. Runs behind gates — a change detector, an embedding compare and a reuse '
+      + 'cache — so a static scene costs nothing: roughly 98% of probes never reach a model.',
+    prefKey: 'vision.engine', envKey: 'VISION_ENGINE', defaultProvider: 'gemini',
     providers: [
       {
-        id: 'gemini',
-        label: 'gemini',
+        id: 'gemini', label: 'gemini',
         note: 'In-process API call — no sidecar, no local RAM, runs anywhere.',
         requires: [{ type: 'env', keys: ['GEMINI_API_KEY'] }],
-        fallback: 'qwen',
-        costPerMonth: '~Rs 76',
+        fallback: 'qwen', costPerMonth: '~Rs 76',
         models: [
           { id: 'gemini-2.5-flash-lite', label: 'flash-lite', note: '~Rs 76/mo · cheapest measured' },
           { id: 'gemini-2.5-flash', label: 'flash', note: '~Rs 291/mo · richer detail' },
         ],
       },
       {
-        id: 'qwen',
-        label: 'qwen',
+        id: 'qwen', label: 'qwen',
         note: 'Local MLX sidecar — free and offline, but Apple Silicon only.',
         requires: [
           { type: 'sidecar', name: 'vision', ramMb: 3600 },
@@ -122,17 +153,16 @@ export const CAPABILITIES: Capability[] = [
     ],
   },
   {
-    id: 'speech',
-    label: 'speech',
-    icon: '🎙',
+    id: 'speech', label: 'speech', icon: '🎙', order: 2, switchable: true,
     purpose: 'Transcribes an utterance, and returns the tells the hallucination gates read.',
-    prefKey: 'stt.engine',
-    envKey: 'PERCEPTION_STT_ENGINE',
-    defaultProvider: 'parakeet',
+    detail: 'Turns an endpointed utterance into text. The engine matters beyond accuracy: '
+      + 'whisper reports avg_logprob and no_speech_prob, which the hallucination gates use '
+      + 'to bin a transcript as clean/shaky/garbage. Parakeet reports its own token '
+      + 'confidence instead, so the gates tier on that.',
+    prefKey: 'stt.engine', envKey: 'PERCEPTION_STT_ENGINE', defaultProvider: 'parakeet',
     providers: [
       {
-        id: 'parakeet',
-        label: 'parakeet',
+        id: 'parakeet', label: 'parakeet',
         note: 'Faster, better on Indian-accented English. Gated on its own token confidence.',
         requires: [
           { type: 'sidecar', name: 'speech', ramMb: 900 },
@@ -140,8 +170,7 @@ export const CAPABILITIES: Capability[] = [
         ],
       },
       {
-        id: 'whisper',
-        label: 'whisper',
+        id: 'whisper', label: 'whisper',
         note: "Gated on Whisper's own logprob + no-speech rule and compression ratio.",
         requires: [{ type: 'sidecar', name: 'speech', ramMb: 1500 }],
         models: [
@@ -152,7 +181,73 @@ export const CAPABILITIES: Capability[] = [
       },
     ],
   },
+  {
+    id: 'voiceid', label: 'voice id', icon: '🗣', order: 3, defaultProvider: 'titanet',
+    purpose: 'Fingerprints the speaker so an utterance can be attributed to a person.',
+    detail: 'Produces a 192-dim voice embedding per utterance, matched against the voice '
+      + 'gallery to answer "who said that". Runs only on final commits, never on interims.',
+    providers: [
+      {
+        id: 'titanet', label: 'titanet',
+        note: 'sherpa-onnx TitaNet, CPU ONNX. Loaded INSIDE the speech sidecar process '
+          + '(--embed-model), so it is independent of which STT engine is selected — and '
+          + 'there is no separate process to start or stop.',
+        requires: [{ type: 'sidecar', name: 'speech', ramMb: 90, sharedWith: 'speech' }],
+      },
+    ],
+  },
+  {
+    id: 'face', label: 'face', icon: '👤', order: 4, defaultProvider: 'faceapi',
+    purpose: 'Detects and recognises faces; also names who is in frame for the vision prompt.',
+    detail: 'Detects faces, matches them against the face gallery, and reads expression. Its '
+      + 'names are also fed INTO the vision prompt, which is how the describer can say '
+      + '"Guru is walking up the stairs" instead of "the person".',
+    providers: [
+      {
+        id: 'faceapi', label: 'face-api',
+        note: 'In-process @vladmandic/face-api on tfjs-node (CPU). No sidecar, no API cost.',
+        requires: [{ type: 'inproc', label: 'face-api / tfjs-node', ramMb: 150 }],
+      },
+    ],
+  },
+  {
+    id: 'enricher', label: 'enricher', icon: '👂', order: 5, defaultProvider: 'gemini',
+    purpose: 'Re-reads significant audio for a cleaner transcript, diarization and an acoustic read.',
+    detail: 'A second pass over audio the live path already transcribed: a cleaner '
+      + 'transcript with speaker labels, plus a read of non-speech sound. Costs an API call '
+      + 'per window, so it is switchable per trigger path (speech / ambient).',
+    toggleable: true,
+    providers: [
+      {
+        id: 'gemini', label: 'gemini',
+        note: 'API call over the captured audio window.',
+        requires: [{ type: 'env', keys: ['GEMINI_API_KEY'] }],
+        models: [
+          { id: 'gemini-2.5-flash-lite', label: 'flash-lite', note: 'cheapest' },
+          { id: 'gemini-2.5-flash', label: 'flash', note: 'richer' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'summarizer', label: 'summarizer', icon: '◇', order: 6, defaultProvider: 'gemini',
+    purpose: 'Fuses the other nodes\' records into one narrative for a window.',
+    detail: 'Reads the records the other nodes produced for a span and writes the paragraph '
+      + 'the bot actually remembers. Text only — it never sees raw frames or audio.',
+    providers: [
+      {
+        id: 'gemini', label: 'gemini',
+        note: 'API call over the window\'s records. Text only — it never sees raw frames.',
+        requires: [{ type: 'env', keys: ['GEMINI_API_KEY'] }],
+        models: [
+          { id: 'gemini-2.5-flash', label: 'flash', note: 'default' },
+          { id: 'gemini-2.5-flash-lite', label: 'flash-lite', note: 'cheaper, terser' },
+        ],
+      },
+    ],
+  },
 ];
+
 
 export const capability = (id: string): Capability | undefined =>
   CAPABILITIES.find((c) => c.id === id);

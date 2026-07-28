@@ -233,6 +233,36 @@ interface PerceiveFrame {
 }
 
 /** GET /api/perception/sidecars — health of the two MLX apps. */
+/** GET /api/perception/capabilities — the declarative "what can do this job, and what
+ *  does it need" payload. The console renders engine choice ENTIRELY from this: which
+ *  options exist, what each requires, and the live state of those requirements. Adding a
+ *  provider (or a new requirement kind — Ollama, llama.cpp) is a server-side change. */
+interface CapabilityDto {
+  id: string; label: string; icon: string; purpose: string;
+  order: number; switchable: boolean;
+  /** a fuller explanation of what this capability does, shown under the row */
+  detail?: string;
+  /** false when the capability is configured but NOT running (the enricher, switched off) */
+  enabled: boolean;
+  toggleable: boolean;
+  selected: string; effective: string; degraded?: string;
+  /** the model the selected provider is loaded with, when it has a model choice */
+  model?: string;
+  providers: {
+    id: string; label: string; note: string;
+    needsProcess: boolean; sidecar?: string; ready: boolean; unmet: string[];
+    costPerMonth?: string;
+    models?: { id: string; label: string; note?: string }[];
+    /** Kept OPEN on purpose. The server owns the requirement vocabulary, and the whole
+     *  point of the registry is that a new kind (Ollama, llama.cpp, a remote box) is a
+     *  server-side edit. A closed union here would silently drift from it — it already
+     *  did, the first time the server grew 'inproc'. The console reads the kinds it can
+     *  render and ignores the rest. */
+    requires?: ({ type: string; label?: string; name?: string; keys?: string[];
+      ramMb?: number; up?: boolean; healthUrl?: string; hint?: string })[];
+  }[];
+}
+
 interface SidecarHealth {
   name: string; kind: string; url: string; up: boolean;
   model?: string | null; latencyMs?: number; error?: string;
@@ -264,23 +294,6 @@ interface SummarySchedule { enabled: boolean; intervalMs: number; minNewRecords:
 /** GET/POST /api/perception/stt-engine — which model the speech sidecar loads.
  *  parakeet: faster, better on Indian-accented English, NO confidence metrics.
  *  whisper:  the only engine whose avg_logprob/no_speech_prob feed the gates. */
-interface SttEngineState { engine: 'parakeet' | 'whisper'; whisperModel: string }
-
-/** Whisper sizes worth offering. Bigger = more accurate and slower; medium.en scored
- *  highest of the local engines when the recorded captures were re-transcribed, so it
- *  is worth reaching for on hard far-field audio even though small.en is the default. */
-const WHISPER_MODELS = [
-  { id: 'mlx-community/whisper-small.en-mlx', label: 'small.en', note: 'default · fastest' },
-  { id: 'mlx-community/whisper-medium.en-mlx', label: 'medium.en', note: 'more accurate, slower' },
-  { id: 'mlx-community/whisper-large-v3-turbo', label: 'large-v3-turbo', note: 'most accurate' },
-];
-
-/** Gemini tiers worth offering, cheapest first. Prices measured 2026-07-27 at the
- *  observed ~481 calls/day; the 3.x tiers bill images ~4x more per frame. */
-const GEMINI_VISION_MODELS = [
-  { id: 'gemini-2.5-flash-lite', label: 'flash-lite', note: '~Rs 76/mo · cheapest' },
-  { id: 'gemini-2.5-flash', label: 'flash', note: '~Rs 291/mo · richer detail' },
-];
 
 export function PerceptionStudio() {
   const client = useStationClient();
@@ -342,7 +355,12 @@ export function PerceptionStudio() {
   const [showEnricher, setShowEnricher] = useState(false);
   // Sidecar detail panel (model/latency + start/stop/restart) — collapsed; the bar
   // shows just status dots until opened.
-  const [showSidecars, setShowSidecars] = useState(false);
+  // ONE panel for every engine choice. Replaces three scattered places (a vision bar, a
+  // separate stt bar, and a sidecar panel listing processes with no link to the choice
+  // that needed them) — same decision, so one idiom and one location.
+  const [showEngines, setShowEngines] = useState(false);
+  const [caps, setCaps] = useState<CapabilityDto[]>([]);
+  const [capBusy, setCapBusy] = useState<string | null>(null);
   // Vision-instruction editor — collapsed by default (the prompt is long); a bar
   // button reveals it below.
   const [showInstruction, setShowInstruction] = useState(false);
@@ -409,12 +427,9 @@ export function PerceptionStudio() {
   const [vision, setVision] = useState<VisionEngineState>({
     engine: 'gemini', effective: 'gemini', geminiModel: 'gemini-2.5-flash-lite', geminiKey: false, sidecarUrl: '',
   });
-  const [visionBusy, setVisionBusy] = useState(false);
   // AUTO-SUMMARY cadence — how often grounding's summary is refreshed on its own.
   const [sched, setSched] = useState<SummarySchedule>({ enabled: true, intervalMs: 60_000, minNewRecords: 3 });
   const [schedBusy, setSchedBusy] = useState(false);
-  const [stt, setStt] = useState<SttEngineState>({ engine: 'parakeet', whisperModel: '' });
-  const [sttBusy, setSttBusy] = useState(false);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const mediaRef = useRef<MediaStream | null>(null);
@@ -432,8 +447,6 @@ export function PerceptionStudio() {
       .then(setVision).catch(() => {});
     api.get<SummarySchedule>('/perception/summary-schedule')
       .then(setSched).catch(() => {});
-    api.get<SttEngineState>('/perception/stt-engine')
-      .then(setStt).catch(() => {});
   }, []);
 
   // LIVE on-device face-track for the selected bot (the `perceive` stream): poll ~1 Hz
@@ -670,6 +683,30 @@ export function PerceptionStudio() {
   // Reset the history window when the source changes (a new bot has a different span).
   useEffect(() => { setHistWindow(null); }, [source]);
 
+  // Poll the capability payload: it carries both the CHOICE and the live state of what
+  // each choice needs, so one request keeps the whole panel honest.
+  useEffect(() => {
+    let alive = true;
+    const load = () => api.get<CapabilityDto[]>('/perception/capabilities')
+      .then((r) => { if (alive) setCaps(r); }).catch(() => {});
+    load();
+    const t = setInterval(load, 4000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+
+  /** Change a capability's provider or model, then refetch so the row shows what the
+   *  server RESOLVED (a no-key fallback, a restarted sidecar) rather than what we asked. */
+  const setCapability = useCallback(async (capId: string, body: { provider?: string; model?: string }) => {
+    setCapBusy(capId);
+    try { await api.post(`/perception/capabilities/${capId}`, body); }
+    catch { /* the refetch below surfaces the real state */ }
+    finally {
+      setCapBusy(null);
+      try { setCaps(await api.get<CapabilityDto[]>('/perception/capabilities')); } catch { /* */ }
+      try { setSidecars(await api.get<SidecarHealth[]>('/perception/sidecars')); } catch { /* */ }
+    }
+  }, []);
+
   // Poll sidecar health (every 4s — a /health ping each; cheap).
   useEffect(() => {
     let alive = true;
@@ -692,40 +729,22 @@ export function PerceptionStudio() {
     }
   }, []);
 
-  // Switch the vision engine (or the Gemini tier) on the RUNNING pipeline. The server
-  // answers with the resolved state, so a fallback (gemini asked for, no key) shows up
-  // immediately rather than looking like it took effect.
-  // Switching restarts the speech sidecar (one model per process — no hot-swap), so
-  // refresh health afterwards or the panel shows the pre-restart state.
   /** POST a live-config change, then adopt whatever the server says the state now IS.
-   *  On failure we re-GET rather than keep the optimistic value: the three config
-   *  surfaces can all resolve differently from what was asked (a no-key fallback, a
-   *  rejected value), and a UI showing the request instead of the result is how you
-   *  end up debugging the wrong engine. */
+   *  On failure we re-GET rather than keep the optimistic value: a request can resolve
+   *  differently from what was asked (a rejected value, a fallback), and a UI showing
+   *  the request instead of the result is how you debug the wrong thing. */
   const postConfig = useCallback(async <T,>(
     path: string, body: unknown, setter: (v: T) => void, setBusy: (b: boolean) => void,
-    after?: () => Promise<void>,
   ) => {
     setBusy(true);
-    try {
-      setter(await api.post<T>(path, body));
-      if (after) await after();
-    } catch {
+    try { setter(await api.post<T>(path, body)); }
+    catch {
       try { setter(await api.get<T>(path)); } catch { /* next poll will correct it */ }
     } finally { setBusy(false); }
   }, []);
 
-  // Switching restarts the speech sidecar (one model per process), so refresh health too.
-  const setSttCfg = useCallback((next: { engine?: string; whisperModel?: string }) => postConfig<SttEngineState>(
-    '/perception/stt-engine', next, setStt, setSttBusy,
-    async () => setSidecars(await api.get<SidecarHealth[]>('/perception/sidecars')),
-  ), [postConfig]);
-
   const setSchedCfg = useCallback((next: Partial<SummarySchedule>) => postConfig<SummarySchedule>(
     '/perception/summary-schedule', next, setSched, setSchedBusy), [postConfig]);
-
-  const setVisionCfg = useCallback((next: { engine?: string; geminiModel?: string }) => postConfig<VisionEngineState>(
-    '/perception/vision-engine', next, setVision, setVisionBusy), [postConfig]);
 
   // The list no longer has its own scroll — the page (<main>) scrolls. Auto-scroll follows the
   // "new" end by scrolling main: newest-first → to the top of the list; chronological → bottom.
@@ -1141,136 +1160,235 @@ export function PerceptionStudio() {
             <span style={{ width: 7, height: 7, borderRadius: '50%', background: (enricher.speech || enricher.nonSpeech) ? '#3ad29f' : '#5a6478' }} />
             👂 enricher {enricherBusy ? '…' : (enricher.speech || enricher.nonSpeech) ? (enricher.model.includes('lite') ? '(lite)' : '(flash)') : '(off)'} {showEnricher ? '▾' : '▸'}
           </button>
-          {/* VISION ENGINE — who interprets a window. Both engines are first-class; this
-              switches the LIVE pipeline with no restart. The gates upstream are unchanged,
-              so this changes WHO interprets, never how often. */}
-          <div title={vision.degraded ?? `vision engine — gemini: no local RAM, ~Rs 76/mo · qwen: free, needs the ~3.6GB MLX sidecar (${vision.sidecarUrl})`}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 8, fontSize: 11,
-              background: '#10141f', color: '#9ab', border: `1px solid ${vision.degraded ? '#5a4020' : '#161c2b'}` }}>
-            <span style={{ width: 7, height: 7, borderRadius: '50%',
-              background: vision.degraded ? '#e0a03a' : '#3ad29f' }} />
-            👁 vision
-            {/* ONE dropdown for the whole choice — the engine and the Gemini tier are a
-                single decision ("which model reads the frames"), so splitting them into
-                buttons plus a second select made the user assemble it from two controls. */}
-            <select
-              value={vision.engine === 'qwen' ? 'qwen' : `gemini:${vision.geminiModel}`}
-              disabled={visionBusy}
-              onChange={(ev) => void (ev.target.value === 'qwen'
-                ? setVisionCfg({ engine: 'qwen' })
-                : setVisionCfg({ engine: 'gemini', geminiModel: ev.target.value.slice('gemini:'.length) }))}
-              title="which model interprets a vision window"
-              style={{ background: '#10182a', color: '#cfe3ff', border: '1px solid #1c2233',
-                borderRadius: 6, fontSize: 11, padding: '1px 4px', cursor: visionBusy ? 'default' : 'pointer' }}>
-              {GEMINI_VISION_MODELS.map((m) => (
-                <option key={m.id} value={`gemini:${m.id}`}>{m.id} — {m.note}</option>
-              ))}
-              {/* a tier set via env that isn't listed still shows, rather than silently resetting */}
-              {!GEMINI_VISION_MODELS.some((m) => m.id === vision.geminiModel) && (
-                <option value={`gemini:${vision.geminiModel}`}>{vision.geminiModel}</option>
-              )}
-              <option value="qwen">qwen2.5-vl-3b (local sidecar) — free, 3.6GB RAM</option>
-            </select>
-            {vision.degraded && <span style={{ color: '#e0a03a' }} title={vision.degraded}>⚠ no key → qwen</span>}
-          </div>
-          {/* SIDECARS — status dots + label; click for the full panel */}
-          <button onClick={() => setShowSidecars((v) => !v)} title="sidecar health (vision / speech) — click for controls"
-            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 8, fontSize: 11,
-              background: '#10141f', color: '#9ab', border: '1px solid #161c2b', cursor: 'pointer' }}>
-            ⚙ sidecars {sidecars.length === 0 ? <span style={{ opacity: 0.5 }}>…</span> : sidecars.map((s) => (
-              <span key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: s.up ? '#3ad29f' : '#f6555a' }} />
-                {s.name === 'vision' ? '👁' : '🎙'}
-              </span>
-            ))} {showSidecars ? '▾' : '▸'}
+          {/* ENGINES — one chip for every model choice. Summarises what is live; click
+              for the panel. Replaces a vision bar, a separate stt bar, and a sidecars
+              button that listed processes with no link to the choice needing them. */}
+          <button onClick={() => setShowEngines((v) => !v)}
+            title="which model serves each capability, and what it needs to run"
+            style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '4px 10px', borderRadius: 8,
+              fontSize: 11, cursor: 'pointer', background: '#10141f', color: '#9ab',
+              border: `1px solid ${caps.some((c) => c.degraded) ? '#5a4020' : '#161c2b'}` }}>
+            ⚙ capabilities
+            {/* A COUNT, not a row of six dots. Six icons each with their own status dot
+                was noise you had to decode one by one; at a glance you want "how many are
+                live, and is anything wrong?" — the detail is one click away. */}
+            {(() => {
+              const bad = caps.filter((c) => {
+                const p = c.providers.find((x) => x.id === c.effective);
+                const sc = (p?.requires ?? []).find((r) => r.type === 'sidecar') as { up?: boolean } | undefined;
+                return !!c.degraded || (sc && !sc.up);
+              });
+              const off = caps.filter((c) => !c.enabled);
+              return (
+                <>
+                  <span style={{ color: '#cfe3ff' }}>{caps.length - off.length}/{caps.length}</span>
+                  {bad.length > 0 && (
+                    <span style={{ color: '#e0a03a' }}
+                      title={bad.map((c) => `${c.label}: ${c.degraded ?? 'needs a sidecar that is stopped'}`).join('\n')}>
+                      ⚠ {bad.length}
+                    </span>
+                  )}
+                  {off.length > 0 && bad.length === 0 && (
+                    <span style={{ color: '#6a7a8a' }} title={`off: ${off.map((c) => c.label).join(', ')}`}>
+                      · {off.length} off
+                    </span>
+                  )}
+                </>
+              );
+            })()}
+            {showEngines ? '▾' : '▸'}
           </button>
         </div>
       </div>
 
       {/* SIDECAR panel — expanded on demand: model/latency + start/stop/restart. */}
-      {showSidecars && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
-          padding: '8px 12px', background: '#0b0e16', border: '1px solid #1c2233', borderRadius: 10 }}>
-          <span style={{ fontSize: 11, letterSpacing: '.12em', textTransform: 'uppercase', opacity: 0.6 }}>⚙ Sidecars</span>
-          {/* STT ENGINE — the speech sidecar loads ONE model per process, so this takes
-              effect on restart (which the POST does for you). Was previously hardcoded
-              in sidecars.ts with a "swap it in code" comment. */}
-          <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#9ab' }}>
-            🎙 stt
-            {(['parakeet', 'whisper'] as const).map((e) => (
-              <button key={e} disabled={sttBusy} onClick={() => void setSttCfg({ engine: e })}
-                title={e === 'parakeet'
-                  ? 'faster, better on Indian-accented English. Gated on its OWN per-token confidence (calibrated on n=75 real utterances) + the repetition-loop check — but not on Whisper\'s logprob/no-speech rule.'
-                  : 'gated on Whisper\'s own tells: avg_logprob + no_speech_prob (combined rule) and compression ratio, plus the repetition-loop check.'}
-                style={{ padding: '2px 7px', borderRadius: 6, fontSize: 11,
-                  cursor: sttBusy ? 'default' : 'pointer', opacity: sttBusy ? 0.5 : 1,
-                  background: stt.engine === e ? '#1e3a5f' : '#10182a',
-                  color: stt.engine === e ? '#cfe3ff' : '#7a8ca8',
-                  border: '1px solid #1c2233' }}>{e}</button>
-            ))}
-            {stt.engine === 'whisper' && (
-              <select value={stt.whisperModel} disabled={sttBusy}
-                onChange={(ev) => void setSttCfg({ whisperModel: ev.target.value })}
-                title="Whisper size — bigger is more accurate and slower. Switching restarts the sidecar."
-                style={{ background: '#10182a', color: '#9ab', border: '1px solid #1c2233',
-                  borderRadius: 6, fontSize: 11, padding: '1px 4px' }}>
-                {WHISPER_MODELS.map((m) => <option key={m.id} value={m.id} title={m.note}>{m.label}</option>)}
-                {/* a model set via env that is not in the list still shows, rather than
-                    silently snapping the select back to something else */}
-                {!WHISPER_MODELS.some((m) => m.id === stt.whisperModel) && (
-                  <option value={stt.whisperModel}>{stt.whisperModel.split('/').pop()}</option>
-                )}
-              </select>
-            )}
-            <span style={{ color: '#6a7a8a', fontSize: 10.5 }}
-              title={stt.engine === 'parakeet'
-                ? 'confidenceTier() uses parakeet\'s per-token confidence here (STT_CONF_GARBAGE/SHAKY). Whisper\'s logprob + no-speech rule is unavailable — those metrics come back null.'
-                : 'confidenceTier() uses Whisper\'s combined logprob + no-speech rule and the compression ratio (STT_GARBAGE_*).'}>
-              {stt.engine === 'parakeet' ? 'gate: token-conf' : 'gate: logprob+no-speech'}
-            </span>
+      {/* ENGINES — one row per capability, everything DERIVED from /capabilities:
+          which providers exist, what each needs, and the live state of those needs.
+          Nothing here hardcodes that vision implies the 'vision' sidecar; adding an
+          Ollama-backed provider server-side makes it appear with no change here. */}
+      {showEngines && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8,
+          padding: '10px 12px', background: '#0b0e16', border: '1px solid #1c2233', borderRadius: 10 }}>
+          <span style={{ fontSize: 11, letterSpacing: '.12em', textTransform: 'uppercase', opacity: 0.6 }}>
+            ⚙ Perception capabilities
           </span>
-          <span style={{ fontSize: 10.5, color: '#6a7a8a' }}>
-            local model PROCESSES — not the active vision engine
-            {vision.effective === 'gemini' && <> (vision is on <b style={{ color: '#9ab' }}>{vision.geminiModel}</b>, which needs no sidecar)</>}
+          <span style={{ fontSize: 10.5, color: '#6a7a8a', marginTop: -4 }}>
+            What perception can do, and what implements each one. A capability with a single
+            implementation still shows what runs it and what that costs.
           </span>
-          {sidecars.map((s) => {
-            const busy = sidecarBusy?.startsWith(`${s.name}:`);
-            const btn = (op: 'start' | 'stop' | 'restart', label: string, color: string) => (
-              <button key={op} disabled={!!sidecarBusy} onClick={() => void sidecarOp(s.name, op)}
-                title={op} style={{ padding: '2px 8px', borderRadius: 6, fontSize: 11, cursor: sidecarBusy ? 'default' : 'pointer',
-                  background: '#10182a', color, border: '1px solid #1c2233', opacity: sidecarBusy ? 0.5 : 1 }}>{label}</button>
-            );
+
+          {[...caps].sort((a, b) => a.order - b.order).map((c) => {
+            const eff = c.providers.find((p) => p.id === c.effective);
+            const busy = capBusy === c.id;
+            const sel = c.providers.find((p) => p.id === c.selected);
+            // From the PAYLOAD, never a local copy — a copy is what showed small.en
+            // while the sidecar had medium.en loaded.
+            const curModel = c.model ?? '';
+            // The one requirement the console can ACT on. A missing key is the
+            // operator's job; a stopped process is one click away, right here.
+            const sc = (eff?.requires ?? []).find((r) => r.type === 'sidecar') as
+              { type: 'sidecar'; name: string; ramMb?: number; up?: boolean; sharedWith?: string } | undefined;
+            // Several capabilities can ride in ONE process (voice-id lives inside the speech
+            // sidecar). Only the owner gets lifecycle buttons — two rows each
+            // offering to restart "the speech sidecar" implies two processes.
+            const shared = sc?.sharedWith && sc.sharedWith !== c.id ? sc.sharedWith : undefined;
+            const scBusy = sidecarBusy?.startsWith(`${sc?.name}:`);
+
             return (
-              <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 8,
-                padding: '4px 8px', background: '#10141f', borderRadius: 8, border: '1px solid #161c2b' }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%',
-                  background: s.up ? '#3ad29f' : '#f6555a', boxShadow: s.up ? '0 0 6px #3ad29f' : 'none' }} />
-                <span style={{ fontSize: 12, fontWeight: 600, color: '#cfe' }}>{s.name === 'vision' ? '👁' : '🎙'} {s.name}</span>
-                <span style={{ fontSize: 11, opacity: 0.55 }}>
-                  {busy ? <b style={{ color: '#ffc454' }}>{sidecarBusy!.split(':')[1]}…</b>
-                    : s.up ? `${(s.model ?? s.kind).split('/').pop()} · ${s.latencyMs}ms`
-                    : (s.error ?? 'down')}
+              <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                paddingBottom: 6, borderBottom: '1px solid #131926', opacity: c.enabled ? 1 : 0.72 }}>
+                <span style={{ width: 104, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5,
+                  color: c.enabled ? '#cfe' : '#6a7a8a' }} title={c.purpose}>
+                  {/* A capability can be fully configured and still not RUNNING. Green here means
+                      "doing work", not "has a provider" — the enricher read as healthy
+                      while switched off because the two were conflated. */}
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', flex: '0 0 auto',
+                    background: c.enabled ? '#3ad29f' : '#5a6478' }}
+                    title={c.enabled ? 'running' : 'configured but OFF'} />
+                  {c.icon} {c.label}
                 </span>
-                {/* A green dot means the PROCESS is alive, not that it is doing any work.
-                    With the engine set elsewhere (gemini for vision), a loaded sidecar sits
-                    idle holding ~3.6GB — and reads as "both engines are running" unless we
-                    say otherwise right here on the row. */}
-                {s.up && s.name === 'vision' && vision.effective !== 'qwen' && (
-                  <span title="loaded but not interpreting anything — vision is running on the Gemini API. Stop it to free ~3.6GB."
-                    style={{ fontSize: 10, padding: '1px 5px', borderRadius: 5, color: '#ffc454',
-                      background: '#241c08', border: '1px solid #4a3a12' }}>idle</span>
+
+                {/* ONE control listing every provider AND its models flattened together.
+                    Two selects looked tidier but hid options behind a choice you had not
+                    made yet: whisper's sizes only appeared once whisper was already
+                    running, so "use whisper medium" meant select whisper, wait for a
+                    sidecar restart, then find the size. Which model does this job is a
+                    single decision, so it gets a single control. */}
+                <select value={`${c.selected}${curModel && sel?.models?.some((m) => m.id === curModel) ? `::${curModel}` : ''}`}
+                  disabled={busy || (!c.switchable && (sel?.models?.length ?? 0) < 2)}
+                  onChange={(ev) => {
+                    const [provider, model] = ev.target.value.split('::');
+                    void setCapability(c.id, model ? { provider, model } : { provider });
+                  }}
+                  style={{ background: '#10182a', color: '#cfe3ff', border: '1px solid #2a4a72',
+                    borderRadius: 6, fontSize: 11.5, padding: '3px 6px', minWidth: 150,
+                    opacity: busy ? 0.5 : 1 }}>
+                  {c.providers.flatMap((p) => {
+                    const warn = p.unmet.length ? ' ⚠' : '';
+                    const cost = p.costPerMonth ? ` · ${p.costPerMonth}/mo` : '';
+                    const tip = `${p.note}${p.unmet.length ? ' — ' + p.unmet.join('; ') : ''}`;
+                    // A provider with models contributes one option PER model; one
+                    // without contributes itself.
+                    return p.models?.length
+                      ? p.models.map((m) => (
+                          <option key={`${p.id}::${m.id}`} value={`${p.id}::${m.id}`} title={`${tip}${m.note ? ' · ' + m.note : ''}`}>
+                            {p.label} · {m.label}{cost}{warn}
+                          </option>
+                        ))
+                      : [<option key={p.id} value={p.id} title={tip}>{p.label}{cost}{warn}</option>];
+                  })}
+                  {/* a model pinned via env that the registry does not list still shows,
+                      rather than the select silently snapping to something else */}
+                  {curModel && !sel?.models?.some((m) => m.id === curModel) && sel?.models?.length ? (
+                    <option value={`${c.selected}::${curModel}`}>{c.selected} · {curModel.split('/').pop()}</option>
+                  ) : null}
+                </select>
+
+                {/* What this choice needs, and whether it has it. */}
+                <span style={{ fontSize: 10.5, color: '#6a7a8a', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {!eff?.needsProcess && (() => {
+                    // Not all "no sidecar" nodes are API calls — face-api is a library
+                    // inside our own process, and saying "API call" there is just wrong.
+                    const ip = (eff?.requires ?? []).find((r) => r.type === 'inproc') as
+                      { type: 'inproc'; label: string; ramMb?: number } | undefined;
+                    if (ip) return `in-process ${ip.label}${ip.ramMb ? ` · ~${ip.ramMb}MB` : ''}`;
+                    return 'API call · no local process';
+                  })()}
+                  {sc && (
+                    <>
+                      <span style={{ width: 6, height: 6, borderRadius: '50%',
+                        background: sc.up ? '#3ad29f' : '#f6555a' }} />
+                      {shared
+                        ? <>inside the <b style={{ color: '#9ab' }}>{shared}</b> sidecar</>
+                        : <>needs <b style={{ color: '#9ab' }}>{sc.name}</b> sidecar</>}
+                      {sc.ramMb ? ` · ~${sc.ramMb >= 1024 ? `${(sc.ramMb / 1024).toFixed(1)}GB` : `${sc.ramMb}MB`}` : ''}
+                      {shared ? null : sc.up
+                        ? (['restart', 'stop'] as const).map((op) => (
+                            <button key={op} disabled={!!sidecarBusy}
+                              onClick={() => void sidecarOp(sc.name as 'vision' | 'speech', op)}
+                              title={op} style={{ padding: '1px 6px', borderRadius: 5, fontSize: 10,
+                                cursor: sidecarBusy ? 'default' : 'pointer', background: '#10182a',
+                                color: op === 'stop' ? '#f88' : '#9cd', border: '1px solid #1c2233',
+                                opacity: sidecarBusy ? 0.5 : 1 }}>
+                              {op === 'stop' ? '■' : '↻'}
+                            </button>
+                          ))
+                        : (
+                          // The chosen provider cannot work until this is running. Say so
+                          // where the choice was made, and make it one click to fix.
+                          <>
+                            <b style={{ color: '#e0a03a' }}>stopped</b>
+                            <button disabled={!!sidecarBusy}
+                              onClick={() => void sidecarOp(sc.name as 'vision' | 'speech', 'start')}
+                              style={{ padding: '1px 7px', borderRadius: 5, fontSize: 10,
+                                cursor: sidecarBusy ? 'default' : 'pointer', background: '#10182a',
+                                color: '#6f6', border: '1px solid #1c2233', opacity: sidecarBusy ? 0.5 : 1 }}>
+                              ▶ start
+                            </button>
+                          </>
+                        )}
+                      {scBusy && <span style={{ color: '#ffc454' }}>…</span>}
+                    </>
+                  )}
+                </span>
+
+                {/* Reporting "off" without a way to change it just moves the question
+                    elsewhere. A toggleable capability gets the switch right here. */}
+                {c.toggleable ? (
+                  <button
+                    onClick={() => void postConfig<EnricherState>('/perception/enricher',
+                      { speech: !c.enabled, nonSpeech: false }, setEnricher, setEnricherBusy)
+                      .then(async () => { try { setCaps(await api.get<CapabilityDto[]>('/perception/capabilities')); } catch { /* */ } })}
+                    disabled={enricherBusy}
+                    title={c.enabled ? 'switch this capability off' : 'switch this capability on'}
+                    style={{ fontSize: 10, padding: '1px 7px', borderRadius: 5, cursor: 'pointer',
+                      color: c.enabled ? '#7ee0a0' : '#9ab',
+                      background: c.enabled ? '#0f2318' : '#161c2b',
+                      border: `1px solid ${c.enabled ? '#2c6f4a' : '#232c40'}`,
+                      opacity: enricherBusy ? 0.5 : 1 }}>
+                    {c.enabled ? 'on' : 'off'}
+                  </button>
+                ) : !c.enabled && (
+                  <span title="this capability is switched off — configured, but not running"
+                    style={{ fontSize: 10, padding: '1px 6px', borderRadius: 5, color: '#9ab',
+                      background: '#161c2b', border: '1px solid #232c40' }}>off</span>
                 )}
-                {s.up && s.name === 'speech' && stt.engine === 'whisper' && !/whisper/i.test(s.model ?? '') && (
-                  <span title="this process is still running the previous engine — restart it to pick up whisper"
-                    style={{ fontSize: 10, padding: '1px 5px', borderRadius: 5, color: '#ffc454',
-                      background: '#241c08', border: '1px solid #4a3a12' }}>stale</span>
+
+                {c.degraded && (
+                  <span title={c.degraded} style={{ fontSize: 10, padding: '1px 6px', borderRadius: 5,
+                    color: '#e0a03a', background: '#241c08', border: '1px solid #4a3a12' }}>
+                    ⚠ running {c.effective}
+                  </span>
                 )}
-                {s.up
-                  ? <>{btn('restart', '↻', '#9cd')}{btn('stop', '■', '#f88')}</>
-                  : btn('start', '▶ start', '#6f6')}
+
+                {/* What this node actually does. The panel should teach the pipeline, not
+                    just configure it — "enricher" means nothing on its own. */}
+                {c.detail && (
+                  <div style={{ flexBasis: '100%', paddingLeft: 104, marginTop: -2,
+                    fontSize: 10.5, lineHeight: 1.5, color: '#6a7a8a' }}>
+                    {c.detail}
+                  </div>
+                )}
               </div>
             );
           })}
+
+          {/* A process that is up but serves no chosen provider is pure cost — 3.6GB for
+              vision. It used to look identical to a working engine (green dot, model
+              name), so name it here, next to the decision that made it redundant. */}
+          {sidecars.filter((sd) => sd.up && !caps.some((c) => {
+            const eff = c.providers.find((p) => p.id === c.effective);
+            return (eff?.requires ?? []).some((r) => r.type === 'sidecar' && r.name === sd.name);
+          })).map((sd) => (
+            <div key={sd.name} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10.5,
+              color: '#e0a03a', paddingLeft: 92 }}>
+              ⚠ <b>{sd.name}</b> sidecar is running but no selected engine uses it
+              <span style={{ color: '#6a7a8a' }}>({(sd.model ?? '').split('/').pop()})</span>
+              <button disabled={!!sidecarBusy} onClick={() => void sidecarOp(sd.name as 'vision' | 'speech', 'stop')}
+                style={{ padding: '1px 7px', borderRadius: 5, fontSize: 10, cursor: 'pointer',
+                  background: '#10182a', color: '#f88', border: '1px solid #1c2233' }}>■ stop to free it</button>
+            </div>
+          ))}
         </div>
       )}
 

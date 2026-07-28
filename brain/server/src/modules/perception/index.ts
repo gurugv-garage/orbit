@@ -1734,11 +1734,31 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       if (req.method === 'GET' && subPath === '/capabilities') {
         const health = await pingSidecars().catch(() => [] as { name: string; up: boolean }[]);
         json(res, 200, CAPABILITIES.map((c) => {
-          const selected = c.id === 'vision' ? visionEngineStatus().engine : sttEngineStatus().engine;
+          // Where each node's live choice actually lives. Nodes with one implementation
+          // report their default — the row still shows what runs and what it costs.
+          const vs = visionEngineStatus(); const ss = sttEngineStatus();
+          const live: Record<string, { selected: string; model?: string; enabled?: boolean }> = {
+            vision: { selected: vs.engine, model: vs.geminiModel },
+            speech: { selected: ss.engine, model: ss.whisperModel },
+            // The enricher is OFF unless at least one trigger path is live. Reporting it
+            // as simply "configured" showed a healthy green for a node doing nothing.
+            enricher: {
+              selected: 'gemini', model: enricher_.model,
+              enabled: enricher_.speech || enricher_.nonSpeech,
+            },
+            summarizer: { selected: 'gemini', model: process.env.PERCEPTION_SUMMARY_MODEL ?? 'gemini-2.5-flash' },
+          };
+          const selected = live[c.id]?.selected ?? c.defaultProvider;
+          // The model must ride along: without it the console keeps its own copy, and a
+          // copy is what let the UI show small.en while medium.en was loaded.
+          const model = live[c.id]?.model;
           const { effective, degraded } = resolveProvider(c.id, selected);
           return {
             id: c.id, label: c.label, icon: c.icon, purpose: c.purpose,
-            selected, effective, degraded,
+            order: c.order, switchable: !!c.switchable,
+            detail: c.detail, toggleable: !!c.toggleable,
+            enabled: live[c.id]?.enabled ?? true,
+            selected, effective, degraded, model,
             providers: c.providers.map((p) => ({
               ...p,
               // Attach the LIVE state of whatever this provider needs, so the console
@@ -1753,6 +1773,42 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
             })),
           };
         }));
+        return true;
+      }
+      // Set ANY capability's provider (and its model) through one route, so the console
+      // does not need a per-capability endpoint — or per-capability knowledge — to change
+      // a choice. Delegates to the existing typed setters, which own validation.
+      if (req.method === 'POST' && subPath.startsWith('/capabilities/')) {
+        const capId = decodeURIComponent(subPath.slice('/capabilities/'.length));
+        const body = await parseBody<{ provider?: string; model?: string }>(req);
+        try {
+          if (capId === 'vision') {
+            setVisionEngine({
+              ...(body.provider ? { engine: body.provider } : {}),
+              ...(body.model ? { geminiModel: body.model } : {}),
+            });
+          } else if (capId === 'speech') {
+            setSttEngine({
+              ...(body.provider ? { engine: body.provider } : {}),
+              ...(body.model ? { whisperModel: body.model } : {}),
+            });
+            // The speech sidecar loads ONE model per process, so a change only lands on
+            // restart. Do it here rather than leaving the console showing an engine that
+            // is not the one actually running.
+            await sidecars.restart('speech').catch(() => {});
+          } else if (capId === 'enricher') {
+            if (body.model) enricher_.model = body.model;
+          } else if (capId === 'summarizer') {
+            if (body.model) process.env.PERCEPTION_SUMMARY_MODEL = body.model;
+          } else {
+            json(res, 404, { error: `unknown capability '${capId}'` });
+            return true;
+          }
+        } catch (e) {
+          json(res, 400, { error: (e as Error).message });
+          return true;
+        }
+        json(res, 200, { ok: true });
         return true;
       }
       if (await liveConfigRoute('/vision-engine', visionEngineStatus, setVisionEngine)) return true;
