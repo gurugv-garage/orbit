@@ -1228,6 +1228,20 @@ export function PerceptionStudio() {
                     : s.up ? `${(s.model ?? s.kind).split('/').pop()} · ${s.latencyMs}ms`
                     : (s.error ?? 'down')}
                 </span>
+                {/* A green dot means the PROCESS is alive, not that it is doing any work.
+                    With the engine set elsewhere (gemini for vision), a loaded sidecar sits
+                    idle holding ~3.6GB — and reads as "both engines are running" unless we
+                    say otherwise right here on the row. */}
+                {s.up && s.name === 'vision' && vision.effective !== 'qwen' && (
+                  <span title="loaded but not interpreting anything — vision is running on the Gemini API. Stop it to free ~3.6GB."
+                    style={{ fontSize: 10, padding: '1px 5px', borderRadius: 5, color: '#ffc454',
+                      background: '#241c08', border: '1px solid #4a3a12' }}>idle</span>
+                )}
+                {s.up && s.name === 'speech' && stt.engine === 'whisper' && !/whisper/i.test(s.model ?? '') && (
+                  <span title="this process is still running the previous engine — restart it to pick up whisper"
+                    style={{ fontSize: 10, padding: '1px 5px', borderRadius: 5, color: '#ffc454',
+                      background: '#241c08', border: '1px solid #4a3a12' }}>stale</span>
+                )}
                 {s.up
                   ? <>{btn('restart', '↻', '#9cd')}{btn('stop', '■', '#f88')}</>
                   : btn('start', '▶ start', '#6f6')}
