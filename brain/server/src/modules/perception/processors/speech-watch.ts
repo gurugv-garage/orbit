@@ -34,7 +34,7 @@ import { makeSnapshot, isoIst, type SnapshotStore } from '../snapshots.js';
 import { fuseWho, bestFace, type FaceSignal, type VoiceSignal } from '../who.js';
 import { botConditions } from '../../../core/conditions.js';
 import { recordConvEvent } from '../../observability/conv-events.js';
-import { UtteranceDetector, SAMPLE_RATE } from './vad-endpoint.js';
+import { UtteranceDetector, SAMPLE_RATE, ENDPOINT_MS } from './vad-endpoint.js';
 import type { EnrichContext, EnrichResult } from './audio-enricher.js';
 import { mkdirSync, writeFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -573,6 +573,12 @@ export function speechWatchProcessor(
    *  ~ONSET_SUSTAIN_MS of sustained voice — long before the endpoint/transcript.
    *  The brain holds the bot's TTS on it when the bot is mid-reply. */
   onSpeechStart?: (e: { botId: string; at: number }) => void,
+  /** CAPTURE-TIME echo measurement (no gate reads this yet). Given an utterance's audio
+   *  window, report how much of it overlapped the bot's OWN TTS playback and when that
+   *  playback ended. `isSpeaking` above answers the same question at the WRONG instant —
+   *  transcripts land ~1.5s after the audio, so it reads false for echo that ran to the
+   *  end of a reply. Recorded on stt:final so the fix can be measured before it ships. */
+  ttsOverlap?: (botId: string, from: number, to: number) => { overlapMs: number; ttsEnd: number },
 ): StreamProcessor & {
   /** Force-commit any in-progress utterance on EVERY stream now, awaiting the
    *  transcription. Used by the Summarize flush so a mid-sentence is captured. */
@@ -624,10 +630,23 @@ export function speechWatchProcessor(
         // the phantoms (measured 15→0 in a silent room) at the cost of a known,
         // still-unfixed risk of dropping a "stop"/"wait" barge spoken over TTS.
         // STT_MIN_VOICED_PCT=0 disables.
+        // Measured for EVERY utterance (not just the dropped ones): without it on
+        // stt:final there is no way to tell what a floor change would have done to
+        // the clips that PASSED — the gap that made the echo fix unverifiable.
+        const vpct = voicedFractionPct(pcm);
+        // CAPTURE-TIME overlap with the bot's own TTS (measurement only — no gate
+        // reads it yet). `echoShaped` = the voice died with the speaker: the last
+        // voiced frame lands at/before TTS ended, which is what echo must do and
+        // what a real interlocutor talking past the reply cannot. endedAt is stamped
+        // ENDPOINT_MS after the last voiced frame, so subtract it back out.
+        const ov = ttsOverlap?.(ctx.botId, startedAt.getTime(), endedAt.getTime());
+        const lastVoiceAt = endedAt.getTime() - ENDPOINT_MS;
+        const echo = ov && ov.overlapMs > 0
+          ? { ttsOverlapMs: ov.overlapMs, voiceOutlivedTtsMs: lastVoiceAt - ov.ttsEnd }
+          : undefined;
         if (MIN_VOICED_PCT > 0) {
           const speaking = isSpeaking?.(ctx.botId) ?? false;
           const floor = speaking ? MIN_VOICED_PCT : MIN_VOICED_PCT_IDLE;
-          const vpct = voicedFractionPct(pcm);
           if (vpct < floor) {
             console.log(`[speech-watch] drop: ${vpct}% voiced < ${floor}% floor (${durS.toFixed(1)}s clip, speaking=${speaking}) — silent/echo, not transcribing`);
             // This drop is the known barge-unsafe gate (see MIN_VOICED_PCT decl):
@@ -640,7 +659,7 @@ export function speechWatchProcessor(
             recordConvEvent({
               botId: ctx.botId, lane: 'perception', type: 'stt:drop', verdict: 'voiced-fraction',
               utteranceId, audioStartAt: startedAt.getTime(), audioEndAt: endedAt.getTime(),
-              detail: { voicedPct: vpct, floorPct: floor, speaking, durS: Number(durS.toFixed(1)), clip },
+              detail: { voicedPct: vpct, floorPct: floor, speaking, durS: Number(durS.toFixed(1)), clip, ...echo },
             });
             detector.speechEndpoint(false); // treat as non-speech (don't arm the enrich fast-path)
             return;
@@ -792,7 +811,13 @@ export function speechWatchProcessor(
           text: tr.text, utteranceId,
           audioStartAt: startedAt.getTime(), audioEndAt: endedAt.getTime(), sttFinalAt: sttDoneAt,
           detail: { tier, ...(tr.engineConf != null ? { conf: Number(tr.engineConf.toFixed(3)) } : {}) ,
-            ...(lowDensity ? { voicedS: Number(voicedS.toFixed(1)), words: wordCount, wordsPerVoicedS: Number(density.toFixed(2)) } : {}) },
+            ...(lowDensity ? { voicedS: Number(voicedS.toFixed(1)), words: wordCount, wordsPerVoicedS: Number(density.toFixed(2)) } : {}),
+            // voicedPct on the clips that PASSED — the missing half of the picture.
+            // Drops recorded it; finals never did, so "what would a stricter floor
+            // have caught?" was unanswerable for exactly the utterances that ran as
+            // turns. `ttsOverlapMs`/`voiceOutlivedTtsMs` come with it (absent when
+            // the utterance never overlapped the bot's own voice).
+            voicedPct: vpct, ...echo },
         });
         if (!withheld) {
           onFinal?.({

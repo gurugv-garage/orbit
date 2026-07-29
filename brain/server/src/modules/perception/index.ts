@@ -840,10 +840,63 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   const SPEAK_ON_WINDOW_MS = 6_000; // a single speech-status:true holds the mute this long…
   const SPEAK_TAIL_MS = 800;        // …and a speech-status:false leaves this much tail.
   const speakingUntil = new Map<string, number>();
+  // ── TTS PLAYBACK SPANS (capture-time overlap, measurement only) ──────────────
+  // `speakingUntil` answers "is the bot speaking RIGHT NOW" — the only question the
+  // echo gates ask today, and the wrong one: a transcript lands ~1.5s after the audio
+  // ends (ENDPOINT_MS 1300 + transcribe), by which time TTS has stopped and the gate
+  // sees "not speaking". Measured over 254 replies: every one of the 41 utterances
+  // that began during TTS but committed after it escaped `skip:self-echo` — 0 caught.
+  //
+  // These spans retain WHEN the bot's voice was actually in the room, so an utterance
+  // can be judged by whether its AUDIO overlapped, not by when its transcript arrived.
+  // Recorded on stt:final for now (no gate reads them yet) so the fix can be measured
+  // against the same baseline before any behaviour changes.
+  //
+  // Self-healing like `speakingUntil`: an unclosed span (a lost speech-status:false)
+  // resolves to the same finite deadline rather than latching open forever.
+  type TtsSpan = { from: number; to: number | null; lastTrueAt: number };
+  const TTS_SPANS_KEPT = 8; // a few replies back — utterances are judged within seconds
+  const ttsSpans = new Map<string, TtsSpan[]>();
+  const spanEnd = (s: TtsSpan) => s.to ?? s.lastTrueAt + SPEAK_ON_WINDOW_MS;
+  /** Milliseconds of [from,to] that overlapped this bot's own TTS playback. */
+  const ttsOverlapMs = (botId: string, from: number, to: number): number => {
+    let ms = 0;
+    for (const s of ttsSpans.get(botId) ?? []) {
+      ms += Math.max(0, Math.min(to, spanEnd(s)) - Math.max(from, s.from));
+    }
+    return ms;
+  };
+  /** End of the LAST TTS playback that this utterance overlapped (0 = none) — lets a
+   *  consumer compare against the utterance's last voiced frame, since echo cannot
+   *  outlive the speaker that produced it. */
+  const ttsEndFor = (botId: string, from: number, to: number): number => {
+    let end = 0;
+    for (const s of ttsSpans.get(botId) ?? []) {
+      const e = spanEnd(s);
+      if (Math.min(to, e) > Math.max(from, s.from)) end = Math.max(end, e);
+    }
+    return end;
+  };
   transcriptRef.current = {
     onFinal: (fn) => { finalHandler = fn; },
     setSpeaking: (botId, on) => {
-      speakingUntil.set(botId, Date.now() + (on ? SPEAK_ON_WINDOW_MS : SPEAK_TAIL_MS));
+      const now = Date.now();
+      speakingUntil.set(botId, now + (on ? SPEAK_ON_WINDOW_MS : SPEAK_TAIL_MS));
+      const spans = ttsSpans.get(botId) ?? [];
+      const last = spans[spans.length - 1];
+      const open = last && last.to === null ? last : undefined;
+      if (on) {
+        // keepalives re-assert `true` every few seconds — extend the open span, don't
+        // start a new one (edge detection, or every reply becomes N spans).
+        if (open) open.lastTrueAt = now;
+        else {
+          spans.push({ from: now, to: null, lastTrueAt: now });
+          if (spans.length > TTS_SPANS_KEPT) spans.shift();
+        }
+      } else if (open) {
+        open.to = now + SPEAK_TAIL_MS; // include the AEC-settle tail: it still leaks
+      }
+      ttsSpans.set(botId, spans);
     },
     onInterim: (fn) => { interimHandler = fn; },
     onSpeechStart: (fn) => { speechStartHandler = fn; },
@@ -913,6 +966,9 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
     // SPEECH ONSET → brain (barge-in "polite pause"): someone started talking —
     // if the bot is mid-reply the brain holds its TTS until the final decides.
     (e) => speechStartHandler?.(e),
+    // CAPTURE-TIME echo measurement (observe-only): did this utterance's AUDIO
+    // overlap the bot's own TTS, and did the voice outlive the speaker?
+    (botId, from, to) => ({ overlapMs: ttsOverlapMs(botId, from, to), ttsEnd: ttsEndFor(botId, from, to) }),
   ); // 🎙 speech (exposes flushAll)
   // 🤖 bodymotion — the robot's own body/gaze stream: one record per servo command (bot-keyed,
   // camera-independent). Fills the module ref so main.ts's MotionExecutor wiring pushes every
