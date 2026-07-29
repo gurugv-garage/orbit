@@ -957,7 +957,13 @@ function TurnRow({ turn, open, onToggle, feedback, bot }: { turn: TurnVM; open: 
         {/* WHO said it — the authoritative provenance tag (voice+face fused).
             name + confidence + source(s), or 'unknown'. On every turn row. */}
         <WhoBadge who={turn.stt?.who} />
-        <span className={`obs-turn-dur${dur(turn) > 4000 ? ' slow' : ''}`}>{fmtMs(dur(turn))}</span>
+        {/* Say WHICH duration this is. It is the agent loop only — it excludes the
+            speech before it and the reply after it, so it routinely differs from
+            the recording's length by a wide margin and reads as a contradiction
+            until you know what each one measures. */}
+        <span className={`obs-turn-dur${dur(turn) > 4000 ? ' slow' : ''}`} title={durTitle(turn)}>
+          {fmtMs(dur(turn))}
+        </span>
         <span className="muted sm">{turn.steps.length} step{turn.steps.length !== 1 ? 's' : ''}</span>
         <UsageChip u={turnUsage(turn)} title="turn total" />
         {turn.steps.flatMap((s) => s.tools).map((tc) => {
@@ -1256,6 +1262,24 @@ function audioRules(turn: TurnVM, t0: number): TurnRule[] {
 }
 
 function dur(t: TurnVM): number { return (t.endedAt ?? t.steps.at(-1)?.endedAt ?? t.startedAt) - t.startedAt; }
+
+/** Spell out what the header duration measures, and how it relates to the other
+ *  two spans on the same turn. These legitimately differ by minutes, and without
+ *  saying so the numbers look like they contradict each other. */
+function durTitle(t: TurnVM): string {
+  const lines = [
+    `AGENT LOOP: ${fmtMs(dur(t))} — TurnStart → TurnEnd, i.e. the first LLM call through the last step.`,
+    'It does NOT include the speech that triggered the turn, the STT round trip before it, or the reply being spoken after it.',
+  ];
+  const utterMs = Number(t.trigger?.utteranceId?.split(':').pop());
+  if (Number.isFinite(utterMs) && utterMs > 0) {
+    lines.push(`Heard you ${fmtMs(t.startedAt - utterMs)} before the loop began (your speech + endpoint silence + STT).`);
+  }
+  const spokenEnd = t.settledAt ?? t.speech.at(-1)?.endedAt;
+  if (spokenEnd) lines.push(`Still speaking until +${fmtMs(spokenEnd - t.startedAt)} after the loop started.`);
+  if (t.audio) lines.push(`📈 the recording spans ${fmtMs(t.audio.durationMs)} — the whole turn as the room heard it.`);
+  return lines.join('\n\n');
+}
 /** turn span including any (post-TurnEnd) speech windows. */
 function turnSpan(t: TurnVM): number {
   const ends = [t.endedAt ?? 0, ...t.speech.map((w) => w.endedAt ?? w.startedAt)];
@@ -1370,13 +1394,17 @@ const STOP_LABEL: Record<string, string> = {
   'voice-pause': '⏸ you said wait',
   'barge-yield': '↩ yielded to you',
   'tap-interrupt': '⏹ tap interrupt',
+  'palm-interrupt': '✋ palm interrupt',
+  'wake-interrupt': '📣 wake over reply',
   superseded: '⤼ superseded',
 };
 const STOP_EXPLAIN: Record<string, string> = {
   'voice-stop': 'You spoke a DISMISSAL ("stop" / "shut up" / "never mind") over the reply: the audio was killed, every window closed, and the bot stood down to idle. Re-engage with a tap, palm, or the wake phrase.',
   'voice-pause': 'You said "wait" / "hold on": the reply was aborted and a listening window opened so you could speak. Anything queued is kept — you are mid-exchange.',
   'barge-yield': 'You talked over the bot and kept going: the barge hold ran its full 6s and the STT DID produce words, but none of them a clean stop. Rather than plow over a sustained interruption, the bot aborted its own reply and handed you the floor. (A wordless barge resumes instead — see brain/index.ts resolveBargeHold.)',
-  'tap-interrupt': 'A screen tap (or palm) during the reply: the audio was cut and a fresh listening window opened.',
+  'tap-interrupt': 'A screen TAP during the reply: the audio was cut and a fresh listening window opened.',
+  'palm-interrupt': 'The open-palm gesture shown during the reply: the audio was cut and a fresh listening window opened.',
+  'wake-interrupt': 'You spoke the WAKE PHRASE over the reply ("Orbit, …"), which opens a new listening window — and opening one cuts whatever is still being said. No tap or palm was involved. This is normal when you address the bot again mid-reply; it is only surprising because it used to be logged as a tap.',
   superseded: 'A new turn replaced this one while it was still speaking (e.g. a merge-supersede folding in something you said mid-thought).',
 };
 

@@ -37,6 +37,11 @@ const PREROLL_MS = 200;
  *  the 150s ring cannot possibly still hold. Clamping keeps the tail (the useful end)
  *  and marks the result truncated. */
 const MAX_SPAN_MS = Number(process.env.OBS_TURN_AUDIO_MAX_MS ?? 150_000);
+/** How far past TurnEnd the recording will follow a reported TTS tail. The tail is
+ *  phone-reported, and a lost SpeakEnd makes it unbounded; measured p90 for the
+ *  whole utterance→settle span is 35s, so 45s past TurnEnd is generous for real
+ *  speech and still rejects a stuck window. */
+const TAIL_CAP_MS = Number(process.env.OBS_TURN_AUDIO_TAIL_CAP_MS ?? 45_000);
 /** Wait this long after the turn goes quiet before cutting: audio arrives slightly
  *  after it happens, and slicing at the exact settle instant clips the last frames. */
 export const SETTLE_DELAY_MS = Number(process.env.OBS_TURN_AUDIO_DELAY_MS ?? 800);
@@ -122,15 +127,27 @@ export function turnIsQuiet(turn: TurnRecord, now: number): boolean {
  *  the turn start and simply have less lead-in. */
 export function turnAudioWindow(turn: TurnRecord): { from: number; to: number; clamped: boolean } {
   const utterMs = Number(turn.trigger?.utteranceId?.split(':').pop());
-  const rawFrom = (Number.isFinite(utterMs) && utterMs > 0 ? utterMs : turn.startedAt) - PREROLL_MS;
-  const to = Math.max(
+  const from = (Number.isFinite(utterMs) && utterMs > 0 ? utterMs : turn.startedAt) - PREROLL_MS;
+
+  const reported = Math.max(
     turn.settledAt ?? 0,
     turn.endedAt ?? 0,
     ...(turn.speech ?? []).map((w) => w.endedAt ?? w.startedAt),
     turn.startedAt,
   );
-  const from = Math.max(rawFrom, to - MAX_SPAN_MS);
-  return { from, to, clamped: from > rawFrom };
+  // CAP THE TAIL. `settledAt` / the last speech window are phone-reported, and a
+  // lost SpeakEnd leaves them arbitrarily late — seen live: a 29.9s turn carrying a
+  // 242s "speaking" window. Following that verbatim slid the recording 97s PAST the
+  // turn and then clamped, so the file documented four minutes of afterwards and
+  // none of the turn itself. A genuine TTS tail after TurnEnd is seconds.
+  const tailCap = (turn.endedAt ?? turn.startedAt) + TAIL_CAP_MS;
+  const to = Math.max(turn.endedAt ?? turn.startedAt, Math.min(reported, tailCap));
+
+  // If the span is still too long, clamp the END. The START is the utterance that
+  // caused the turn and the decisions taken on it — losing that leaves a recording
+  // that cannot explain the thing it is attached to.
+  const clamped = to - from > MAX_SPAN_MS;
+  return { from, to: clamped ? from + MAX_SPAN_MS : to, clamped };
 }
 
 /** Cut the turn's span out of the retained ring and write it. Returns the anchor to

@@ -84,8 +84,20 @@ export type SpeechStopReason =
   | 'voice-stop'      // spoken dismissal ("stop", "shut up") — stand down to idle
   | 'voice-pause'     // spoken "wait"/"hold on" — abort, then listen
   | 'barge-yield'     // sustained barge with words, no clean stop → yielded the floor
-  | 'tap-interrupt'   // a screen tap / palm during the reply
+  | 'tap-interrupt'   // a screen TAP during the reply
+  | 'palm-interrupt'  // the palm gesture during the reply
+  | 'wake-interrupt'  // a wake phrase spoken during the reply opened a new window
   | 'superseded';     // a new turn replaced this one mid-reply
+
+/** Which stop-reason each `tapOpen` opener reports when it cuts a live reply.
+ *  Exhaustive by construction — a new opener cannot silently inherit someone
+ *  else's reason, which is how `wake` came to report a screen tap. */
+const STOP_REASON_BY_OPENER: Record<'palm' | 'barge-yield' | 'voice-pause' | 'wake', SpeechStopReason> = {
+  palm: 'palm-interrupt',
+  'barge-yield': 'barge-yield',
+  'voice-pause': 'voice-pause',
+  wake: 'wake-interrupt',
+};
 
 export interface TurnRequest {
   turnId: string;
@@ -485,12 +497,13 @@ export class BotBrainSession {
     if (this.isQuiet(now)) return;
     const interrupts = this.#conv.tapWouldInterrupt(now);
     this.#conv.tapOpen(now, by); // `by` = the REAL opener (provenance; see ConversationState.tapOpen)
-    // the cut names the SAME cause as the window that replaces it (wake opens a
-    // window without cutting anything the user objected to → plain tap-interrupt).
-    if (interrupts) {
-      this.#interruptSpeech(by === 'barge-yield' ? 'barge-yield'
-        : by === 'voice-pause' ? 'voice-pause' : 'tap-interrupt');
-    }
+    // The cut names the SAME cause as the window that replaces it. Every opener
+    // maps to its OWN reason: `palm` and `wake` used to fall through to
+    // `tap-interrupt`, so a reply cut by a wake phrase spoken over it reported a
+    // screen tap that never happened — a claim about the user's hands, and the
+    // one thing the trace must not invent. (Seen live 2026-07-29: "Orbit, check
+    // it." spoken 2.2s into a reply → cut → logged tap-interrupt, no tap.)
+    if (interrupts) this.#interruptSpeech(STOP_REASON_BY_OPENER[by]);
   }
 
   /** WAKE (conductor `wakeUp` behaviour): the wake phrase was heard while idle. Open the

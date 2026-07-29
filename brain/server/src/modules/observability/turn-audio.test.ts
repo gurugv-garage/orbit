@@ -59,7 +59,7 @@ test('the window closes at the last speech window when nothing settled', () => {
   assert.equal(w.to, T + 14_000, 'the reply is most of what makes the recording worth having');
 });
 
-test('a runaway turn is clamped to the tail, and says so', () => {
+test('a runaway turn is clamped, keeping the START', () => {
   // The longest turn in the live db is 910s; the ring holds 150s, so an unclamped
   // window would allocate ~30 MB for audio that cannot possibly still exist.
   const w = turnAudioWindow(turn({
@@ -67,8 +67,35 @@ test('a runaway turn is clamped to the tail, and says so', () => {
     startedAt: T, endedAt: T + 900_000, settledAt: T + 900_000,
   }));
   assert.equal(w.clamped, true);
-  assert.equal(w.to, T + 900_000);
-  assert.equal(w.to - w.from, 150_000, 'keeps the tail — the end is the useful part');
+  assert.equal(w.from, T - 200, 'the utterance that CAUSED the turn is never clamped away');
+  assert.equal(w.to - w.from, 150_000);
+});
+
+test('a stuck TTS window does not drag the recording off the turn', () => {
+  // Live 2026-07-29 (turn-f2060e60): a 29.9s turn carried a 242s "speaking" window
+  // from a lost SpeakEnd. Following it verbatim put the recording at +97s..+247s —
+  // 150s of afterwards, and not one frame of the turn it was attached to.
+  const w = turnAudioWindow(turn({
+    trigger: { kind: 'user', utteranceId: `dock-redmi:${T - 2_770}` },
+    startedAt: T, endedAt: T + 29_870,
+    settledAt: T + 247_390,
+    speech: [{ startedAt: T + 5_100, endedAt: T + 247_370 }],
+  }));
+  assert.equal(w.from, T - 2_970, 'still opens at the triggering utterance');
+  assert.ok(w.to <= T + 29_870 + 45_000, `tail is capped past TurnEnd (got +${w.to - T}ms)`);
+  assert.ok(w.to > T + 29_870, 'but still covers the whole agent loop');
+  assert.equal(w.clamped, false, 'capping the tail means no clamp is needed at all');
+  assert.ok(w.to - w.from < 80_000, 'a sane recording, not 150s of afterwards');
+});
+
+test('a real TTS tail is still followed', () => {
+  // The cap must not truncate genuine speech: p90 utterance→settle is 35s.
+  const w = turnAudioWindow(turn({
+    trigger: { kind: 'user', utteranceId: `b:${T}` },
+    startedAt: T + 1_000, endedAt: T + 4_000,
+    settledAt: T + 32_000, speech: [{ startedAt: T + 4_500, endedAt: T + 32_000 }],
+  }));
+  assert.equal(w.to, T + 32_000, 'a 28s tail is under the cap and kept in full');
 });
 
 test('quiet means the ROOM is quiet, not that the agent loop closed', () => {
