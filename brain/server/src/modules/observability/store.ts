@@ -21,6 +21,7 @@ import type {
   SessionRecord,
   StepRecord,
   ToolCallRecord,
+  TurnAudio,
   TurnRecord,
 } from './types.js';
 
@@ -330,6 +331,21 @@ export class ObsStore {
 
   get(sessionId: string): SessionRecord | undefined {
     return this.#sessions.get(sessionId);
+  }
+
+  /** Attach the turn's base-timeline audio anchor, once the recording has been cut
+   *  to disk. Deliberately NOT part of ingest(): the window is only knowable after
+   *  the turn settles, and cutting a WAV has no business on the synchronous event
+   *  path. Returns the session for fan-out, or null if the turn has already been
+   *  evicted from the working set (the recording is then simply not referenced —
+   *  better a missing anchor than one pointing at a turn nobody can open). */
+  setTurnAudio(sessionId: string, turnId: string, audio: TurnAudio): SessionRecord | null {
+    const session = this.#sessions.get(sessionId);
+    const turn = session?.turns.find((t) => t.turnId === turnId);
+    if (!session || !turn) return null;
+    turn.audio = audio;
+    this.#persist(session, turn);
+    return session;
   }
 
   /** Attach/refresh per-session ENRICHMENT (station-side context: provenance,

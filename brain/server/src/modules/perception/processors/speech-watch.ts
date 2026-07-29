@@ -34,7 +34,11 @@ import { makeSnapshot, isoIst, type SnapshotStore } from '../snapshots.js';
 import { fuseWho, bestFace, type FaceSignal, type VoiceSignal } from '../who.js';
 import { botConditions } from '../../../core/conditions.js';
 import { recordConvEvent } from '../../observability/conv-events.js';
-import { UtteranceDetector, SAMPLE_RATE, ENDPOINT_MS } from './vad-endpoint.js';
+import {
+  UtteranceDetector, SAMPLE_RATE, ENDPOINT_MS, wavHeader,
+  SILENCE_RMS, SILENCE_RMS_SPEAKING, ONSET_RMS, ONSET_SUSTAIN_MS, MIN_UTTERANCE_MS,
+} from './vad-endpoint.js';
+import type { AudioSlice, VadSlice } from './vad-endpoint.js';
 import type { EnrichContext, EnrichResult } from './audio-enricher.js';
 import { mkdirSync, writeFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -61,17 +65,6 @@ function saveEnrichWav(botId: string, pcm: Int16Array, startedAtMs: number, voic
     let total = files.reduce((n, f) => n + statSync(join(dir, f)).size, 0);
     for (const f of files) { if (total <= ENRICH_SAVE_BUDGET_BYTES) break; try { total -= statSync(join(dir, f)).size; unlinkSync(join(dir, f)); } catch { /* */ } }
   } catch { /* debug best-effort */ }
-}
-
-/** 44-byte canonical WAV header for 16 kHz mono int16 PCM (shared by the enricher
- *  dump above and the per-utterance dump below — keep the byte layout in ONE place). */
-function wavHeader(dataBytes: number): Buffer {
-  const hdr = Buffer.alloc(44);
-  hdr.write('RIFF', 0); hdr.writeUInt32LE(36 + dataBytes, 4); hdr.write('WAVE', 8); hdr.write('fmt ', 12);
-  hdr.writeUInt32LE(16, 16); hdr.writeUInt16LE(1, 20); hdr.writeUInt16LE(1, 22);
-  hdr.writeUInt32LE(SAMPLE_RATE, 24); hdr.writeUInt32LE(SAMPLE_RATE * 2, 28); hdr.writeUInt16LE(2, 32);
-  hdr.writeUInt16LE(16, 34); hdr.write('data', 36); hdr.writeUInt32LE(dataBytes, 40);
-  return hdr;
 }
 
 /** Per-utterance audio dump (always on, self-bounded): the exact PCM each final
@@ -107,6 +100,41 @@ function saveUtteranceWav(botId: string, pcm: Int16Array, startedAtMs: number): 
     }
     return true;
   } catch { return false; }
+}
+
+/** A turn's worth of retained audio, the endpointer's decisions over it, and the
+ *  thresholds that were actually in force. The thresholds travel WITH the slice
+ *  because they are not global: a `sense-` stream rebinds the floor, the blip
+ *  tolerance and the endpoint silence (see onStreamStart), so a reader that
+ *  assumed the defaults would mis-draw every rover turn. */
+export interface TurnAudioSlice extends AudioSlice {
+  vad: VadSlice;
+  streamId: string;
+  cfg: VadThresholds;
+}
+
+/** Every threshold the endpointer + the density gate actually judged this audio
+ *  against. Shipped WITH the recording so the console can draw the decision
+ *  boundaries on the same axes as the RMS that was measured against them —
+ *  and never hardcodes a number the server is free to retune by env. */
+export interface VadThresholds {
+  /** contiguous sub-floor ms that closes an utterance (ENDPOINT_MS, or a per-source override). */
+  endpointMs: number;
+  /** voiced-transient tolerance inside a silence run; 0 = strict contiguous silence. */
+  blipMs: number;
+  /** the IDLE voiced floor for this source (SILENCE_RMS, or a per-source override). */
+  floor: number;
+  /** the voiced floor while the bot's own TTS is playing (the dual floor). */
+  floorSpeaking: number;
+  /** the barge-in onset bar — deliberately higher than `floor`, and sustained. */
+  onsetRms: number;
+  onsetSustainMs: number;
+  /** below this much voiced audio an utterance is discarded as noise. */
+  minUtteranceMs: number;
+  /** the density gate: % of the clip that must be voiced to be transcribed at all,
+   *  idle vs while the bot speaks. 0 ⇒ the gate is disabled. */
+  minVoicedPct: number;
+  minVoicedPctIdle: number;
 }
 
 const SIDECAR_URL = process.env.PERCEPTION_SIDECAR_URL ?? 'http://127.0.0.1:8078';
@@ -583,12 +611,49 @@ export function speechWatchProcessor(
   /** Force-commit any in-progress utterance on EVERY stream now, awaiting the
    *  transcription. Used by the Summarize flush so a mid-sentence is captured. */
   flushAll(): Promise<void>;
+  /** Cut a window of retained audio + the endpointer's own decisions for a BOT.
+   *  Null when nothing was retained for that bot in that window. */
+  sliceTurnAudio(botId: string, fromMs: number, toMs: number): TurnAudioSlice | null;
 } {
   const streams = new Map<string, StreamState>();
   const unknownStreamsLogged = new Set<string>(); // diagnostic: log unknown-stream audio once
 
   return {
     flushAll: async () => { await Promise.all([...streams.values()].map((s) => s.detector.flushNow())); },
+
+    // A turn belongs to a BOT, but audio is retained per STREAM — and a bot can have
+    // more than one live audio source (the phone mic and a rover in the same room).
+    // Nothing on the turn says which one it came from, so rather than guess we slice
+    // every candidate and keep the one that actually HEARD the window (least missing
+    // audio). Ties go to the first, which in practice is the phone.
+    sliceTurnAudio(botId, fromMs, toMs) {
+      let best: TurnAudioSlice | null = null;
+      let bestMissing = Infinity;
+      for (const [streamId, st] of streams) {
+        if (st.ctx.botId !== botId) continue;
+        const slice = st.detector.sliceWav(fromMs, toMs);
+        const missing = slice.gaps.reduce((n, g) => n + g.ms, 0);
+        if (missing >= bestMissing) continue;
+        bestMissing = missing;
+        best = {
+          ...slice,
+          vad: st.detector.sliceVad(fromMs, toMs),
+          streamId,
+          cfg: {
+            endpointMs: st.detector.endpointMs ?? ENDPOINT_MS,
+            blipMs: st.detector.endpointBlipMs ?? 0,
+            floor: st.detector.silenceFloor ?? SILENCE_RMS,
+            floorSpeaking: SILENCE_RMS_SPEAKING,
+            onsetRms: ONSET_RMS,
+            onsetSustainMs: ONSET_SUSTAIN_MS,
+            minUtteranceMs: MIN_UTTERANCE_MS,
+            minVoicedPct: MIN_VOICED_PCT,
+            minVoicedPctIdle: MIN_VOICED_PCT_IDLE,
+          },
+        };
+      }
+      return best;
+    },
     id: 'speech-watch',
     sources: '*',
     mediaKinds: ['audio'],

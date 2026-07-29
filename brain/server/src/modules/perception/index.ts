@@ -27,6 +27,7 @@ import { faceRecognitionProcessor } from './processors/face-recognition.js';
 import { visionSnapshotProcessor } from './processors/vision-snapshot.js';
 import { identitySnapshotProcessor } from './processors/identity-snapshot.js';
 import { speechWatchProcessor, utteranceWavPath } from './processors/speech-watch.js';
+import type { TurnAudioSlice } from './processors/speech-watch.js';
 import { enrichAudio } from './processors/audio-enricher.js';
 import { bodyCmdLog, type BodyCmdEntry } from './processors/bodycmd-log.js';
 import { SnapshotStore, isoIst, sampleEvenly, makeSnapshot, type SnapshotRecord } from './snapshots.js';
@@ -710,6 +711,22 @@ export function getSnapshotsApi(): SnapshotsApi | undefined {
   return snapshotsRef.current;
 }
 
+/** Retained-audio access for other modules — today the observability module, which
+ *  cuts one WAV per turn out of the endpointer's ring so a turn has a base timeline
+ *  to pin its events against (docs: the per-turn audio timeline).
+ *
+ *  Deliberately a PULL seam, not a push: perception has no idea what a "turn" is,
+ *  and the window only becomes knowable once the turn has settled. Retention is
+ *  bounded by the ring (PERCEPTION_TURN_RING_MS), so a caller that asks too late
+ *  gets a truncated slice rather than nothing — see AudioSlice.truncated. */
+export interface TurnAudioApi {
+  slice(botId: string, fromMs: number, toMs: number): TurnAudioSlice | null;
+}
+const turnAudioRef: { current?: TurnAudioApi } = {};
+export function getTurnAudioApi(): TurnAudioApi | undefined {
+  return turnAudioRef.current;
+}
+
 /** The live per-bot `perceive` store (on-device MLKit face-track). Reachable by the
  *  faceFollow `face-track` capability (the fast face source — §7) and the console.
  *  Set when the perception module inits. */
@@ -969,7 +986,9 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
     // CAPTURE-TIME echo measurement (observe-only): did this utterance's AUDIO
     // overlap the bot's own TTS, and did the voice outlive the speaker?
     (botId, from, to) => ({ overlapMs: ttsOverlapMs(botId, from, to), ttsEnd: ttsEndFor(botId, from, to) }),
-  ); // 🎙 speech (exposes flushAll)
+  ); // 🎙 speech (exposes flushAll + sliceTurnAudio)
+  // Retained audio is reachable by turn-time window (observability's per-turn timeline).
+  turnAudioRef.current = { slice: (botId, from, to) => stt.sliceTurnAudio(botId, from, to) };
   // 🤖 bodymotion — the robot's own body/gaze stream: one record per servo command (bot-keyed,
   // camera-independent). Fills the module ref so main.ts's MotionExecutor wiring pushes every
   // command here. (Consolidated: the old thin camera-ego processor is gone — "is the head moving

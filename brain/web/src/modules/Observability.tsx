@@ -4,6 +4,7 @@ import { useStationEvents } from '../lib/useStation';
 import { api } from '../lib/station';
 import type { AgentEventDto } from '../lib/protocol';
 import { EventChip, fmtT, type ConvEvent } from './Timeline';
+import { TurnAudioGraph, type TurnAudioMeta, type TurnRule, type TimeView } from './TurnAudioGraph';
 
 // feedback overlay (GET /api/feedback/) — just the fields the trace badges need.
 interface FeedbackMeta { id: string; sessionId?: string; turnId?: string; source: string; reason?: string }
@@ -18,11 +19,16 @@ interface AdmitVM { rule?: string; mode?: string; windowSrc?: string; openedBy?:
 interface TriggerVM { kind: string; text?: string; via?: string; window?: AdmitVM; utteranceId?: string }
 interface WhoVM { name: string | null; confidence: number; via: string[] }
 interface SttVM { confTier?: string; avgLogprob?: number | null; noSpeechProb?: number | null; compressionRatio?: number | null; voice?: { name: string; score?: number; match?: boolean }; who?: WhoVM }
-interface TurnVM { id: string; sessionId: string; source?: string; trigger?: TriggerVM; startedAt: number; endedAt?: number; ended: boolean; steps: StepVM[]; speech: SpeechVM[]; image?: string; stt?: SttVM; speechStopped?: string }
+/** The turn's BASE TIMELINE: one continuous mic recording over the whole turn, plus
+ *  the endpointer's own per-frame decisions (server: observability/turn-audio.ts).
+ *  Absent on turns recorded before this existed and on turns whose audio the ring
+ *  had already dropped — the view falls back to the single trigger clip. */
+type AudioVM = TurnAudioMeta;
+interface TurnVM { id: string; sessionId: string; source?: string; trigger?: TriggerVM; startedAt: number; endedAt?: number; settledAt?: number; ended: boolean; steps: StepVM[]; speech: SpeechVM[]; image?: string; stt?: SttVM; speechStopped?: string; audio?: AudioVM }
 
 interface StoredTool { toolCallId: string; toolName: string; args?: unknown; result?: string; isError?: boolean; startedAt?: number; endedAt?: number }
 interface StoredStep { index: number; model?: string; stopReason?: string; text?: string; rawText?: string; tools: StoredTool[]; usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number; cost?: number; cacheRead?: number; thinkingTokens?: number }; thinkingMs?: number; startedAt?: number; streamStartedAt?: number; endedAt?: number }
-interface StoredTurn { turnId: string; sessionId: string; trigger?: TriggerVM; speech?: { startedAt: number; endedAt?: number }[]; startedAt: number; endedAt?: number; steps: StoredStep[]; image?: string; stt?: SttVM; speechStopped?: string }
+interface StoredTurn { turnId: string; sessionId: string; trigger?: TriggerVM; speech?: { startedAt: number; endedAt?: number }[]; startedAt: number; endedAt?: number; settledAt?: number; steps: StoredStep[]; image?: string; stt?: SttVM; speechStopped?: string; audio?: AudioVM }
 interface StoredSession { sessionId: string; source?: string; turns: StoredTurn[] }
 interface SessionSummary { sessionId: string; source?: string }
 
@@ -999,8 +1005,18 @@ function TurnRow({ turn, open, onToggle, feedback, bot }: { turn: TurnVM; open: 
 interface Ev { lane: 'llm' | 'tool' | 'speech'; cls: string; label: string; start: number; end: number; detail?: ReactNode }
 
 function TurnTimeline({ turn }: { turn: TurnVM }) {
-  const t0 = turn.startedAt;
-  const total = Math.max(turnSpan(turn), 1);
+  // When a recording exists it becomes THE axis: every bar below is drawn against
+  // the same t0/span as the energy graph above, so the two read as one picture
+  // rather than two charts that happen to be stacked. Without one, fall back to
+  // the turn's own span exactly as before.
+  const t0 = turn.audio?.t0 ?? turn.startedAt;
+  const total = Math.max(turn.audio?.durationMs ?? turnSpan(turn), 1);
+  // Zoom lives HERE, not inside the graph, so the step/tool bars below rescale with
+  // it. A zoomed plot sitting above full-span bars would put two different time
+  // scales in one picture — precisely the confusion this view exists to remove.
+  const [view, setView] = useState<TimeView | null>(null);
+  const vFrom = view?.from ?? 0;
+  const vSpan = Math.max(1, (view?.to ?? total) - vFrom);
 
   // Build a flat, time-ordered event list. Each LLM step splits into
   // WaitForToken (StepStart→first token = time-to-first-token / model latency)
@@ -1150,11 +1166,28 @@ function TurnTimeline({ turn }: { turn: TurnVM }) {
         </div>
       )}
       <ConvContext turn={turn} />
-      <div className="obs-vaxis">{clockMs(turn.startedAt)} → +{fmtMs(total)} · {evs.length} events</div>
+      {/* THE BASE TIMELINE: what the room actually sounded like across this turn,
+          with every threshold the endpointer judged it against on the same axes.
+          Everything below is drawn on this same t0/span. */}
+      {turn.audio && turn.source && (
+        <TurnAudioGraph
+          bot={turn.source} turnId={turn.id} audio={turn.audio}
+          rules={audioRules(turn, t0)}
+          speak={turn.speech.map((w) => ({ from: w.startedAt - t0, to: (w.endedAt ?? t0 + total) - t0 }))}
+          view={view} onView={setView}
+        />
+      )}
+      <div className="obs-vaxis">
+        {clockMs(Math.round(t0 + vFrom))} → +{fmtMs(vSpan)} · {evs.length} events
+        {view && <> · <span className="mono">zoomed {(vFrom / 1000).toFixed(1)}–{((vFrom + vSpan) / 1000).toFixed(1)}s of {fmtMs(total)}</span></>}
+      </div>
       <div className="obs-vt">
         {evs.map((ev, i) => {
-          const leftPct = (ev.start / total) * 100;
-          const widPct = Math.max(1.5, ((ev.end - ev.start) / total) * 100);
+          // Positioned through the zoom window; a bar entirely outside it is
+          // clamped to the edge rather than dropped, so a step that started before
+          // the visible range still reads as "running through here".
+          const leftPct = ((ev.start - vFrom) / vSpan) * 100;
+          const widPct = Math.max(1.5, ((ev.end - ev.start) / vSpan) * 100);
           return (
             <div key={i} className={`obs-ev lane-${ev.lane}`}>
               <span className="obs-ev-when mono"
@@ -1164,7 +1197,9 @@ function TurnTimeline({ turn }: { turn: TurnVM }) {
               <span className={`obs-ev-lbl ${ev.cls}`}>{ev.label}</span>
               <span className="obs-ev-dur mono">{fmtMs(ev.end - ev.start)}</span>
               <span className="obs-ev-track">
-                <span className={`obs-ev-bar ${ev.cls}`} style={{ left: `${leftPct}%`, width: `${Math.min(widPct, 100 - leftPct)}%` }} />
+                <span className={`obs-ev-bar ${ev.cls}`}
+                  style={{ left: `${Math.max(0, leftPct)}%`,
+                    width: `${Math.max(0, Math.min(leftPct + widPct, 100) - Math.max(0, leftPct))}%` }} />
               </span>
             </div>
           );
@@ -1181,6 +1216,45 @@ function TurnTimeline({ turn }: { turn: TurnVM }) {
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+/** The turn's own moments, as vertical rules on the audio timeline.
+ *
+ *  Two of these exist specifically to make a known distortion visible rather than
+ *  leaving it to mislead: `voice-end` is the LAST ACTUALLY-VOICED frame, which sits
+ *  ENDPOINT_MS before the recorded utterance end — so an utterance bar drawn from
+ *  the raw timestamp reads ~1.3 s too long. And `stt-final` marks when the
+ *  transcript existed, which is well after the sound stopped; every decision taken
+ *  in between was taken with no text in hand. */
+function audioRules(turn: TurnVM, t0: number): TurnRule[] {
+  const out: TurnRule[] = [];
+  const push = (at: number | undefined, k: string, label: string): void => {
+    if (at != null && Number.isFinite(at)) out.push({ atMs: at - t0, k, label });
+  };
+  // Only a REAL microphone utterance has an STT round trip to mark. Injected ids
+  // ('debug:<ts>', '<source>:<ts>') look numeric but no transcript ever existed,
+  // and a 📝 on one of those would invent a step that never ran.
+  const uid = turn.trigger?.utteranceId ?? '';
+  const heard = !!turn.source && uid.startsWith(`${turn.source}:`) && /^\d{13}$/.test(uid.slice(turn.source.length + 1));
+  const endpointMs = turn.audio?.vad?.cfg?.endpointMs ?? 1300;
+  // The endpointer stamps the utterance end ENDPOINT_MS after the voice stopped, so
+  // subtract it back out — exactly as speech-watch does when it measures echo. Of
+  // several utterances in the window, the one that mattered is the last to commit
+  // before the turn started; an earlier one belongs to a different thought.
+  const endpoint = [...(turn.audio?.vad?.marks ?? [])]
+    .filter((m) => m.k === 'endpoint' && m.atMs <= turn.startedAt).pop()
+    ?? turn.audio?.vad?.marks.find((m) => m.k === 'endpoint');
+  if (heard && endpoint) push(endpoint.atMs - endpointMs, 'voice-end', 'last voiced frame');
+  if (heard) push(turn.startedAt, 'stt-final', 'transcript existed');
+  push(turn.startedAt, 'turn-start', 'turn started');
+  push(turn.steps[0]?.streamStartedAt, 'first-token', 'first output token');
+  push(turn.endedAt, 'turn-end', 'agent loop closed');
+  push(turn.settledAt, 'settled', 'TTS tail drained');
+  if (turn.speechStopped) {
+    const lastSpeak = turn.speech.at(-1);
+    push(lastSpeak?.endedAt ?? turn.endedAt, 'stop', `reply cut short — ${turn.speechStopped}`);
+  }
+  return out.filter((r) => r.atMs >= 0);
+}
+
 function dur(t: TurnVM): number { return (t.endedAt ?? t.steps.at(-1)?.endedAt ?? t.startedAt) - t.startedAt; }
 /** turn span including any (post-TurnEnd) speech windows. */
 function turnSpan(t: TurnVM): number {
@@ -1431,7 +1505,7 @@ function hasHeardRow(turn: TurnVM): boolean {
 
 function storedToVM(t: StoredTurn, source?: string): TurnVM {
   return {
-    id: t.turnId, sessionId: t.sessionId, source, trigger: t.trigger, startedAt: t.startedAt, endedAt: t.endedAt, ended: t.endedAt != null, image: t.image, stt: t.stt, speechStopped: t.speechStopped,
+    id: t.turnId, sessionId: t.sessionId, source, trigger: t.trigger, startedAt: t.startedAt, endedAt: t.endedAt, settledAt: t.settledAt, ended: t.endedAt != null, image: t.image, stt: t.stt, speechStopped: t.speechStopped, audio: t.audio,
     speech: t.speech ?? [],
     steps: t.steps.map((s) => ({
       idx: s.index, model: s.model, stopReason: s.stopReason, text: s.text, rawText: s.rawText,

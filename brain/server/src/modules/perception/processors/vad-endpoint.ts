@@ -38,7 +38,7 @@ const FRAME_SAMPLES = (SAMPLE_RATE * FRAME_MS) / 1000;
  *  speech peaks ~0.021-0.023; true room tone sits ~0.001-0.004 — so 0.012 sits in the
  *  clean gap: it catches marginal-gain restart speech with margin, while staying well
  *  above comfort noise. See docs/findings/inprogress-stt-issue.md. */
-const SILENCE_RMS = Number(process.env.STT_SILENCE_RMS ?? 0.012);
+export const SILENCE_RMS = Number(process.env.STT_SILENCE_RMS ?? 0.012);
 /** SILENCE floor used WHILE THE BOT IS SPEAKING — the endpointing half of the
  *  barge problem (measured 2026-07-23).
  *
@@ -62,7 +62,7 @@ const SILENCE_RMS = Number(process.env.STT_SILENCE_RMS ?? 0.012);
  *  early and split mid-sentence; the first piece is normally enough for
  *  stop-intent and the remainder lands in the busy queue. Idle is unchanged
  *  (SILENCE_RMS) — this only applies while `isSpeaking` is true. */
-const SILENCE_RMS_SPEAKING = Number(process.env.STT_SILENCE_RMS_SPEAKING ?? 0.03);
+export const SILENCE_RMS_SPEAKING = Number(process.env.STT_SILENCE_RMS_SPEAKING ?? 0.03);
 /** The enricher payload window: a continuous never-drained PCM ring of the
  *  last N ms, snapshotted at a trigger so the interpreter hears the LEAD-UP too
  *  (bg-audio-summarizer.md §2 "trigger vs payload"). */
@@ -75,7 +75,7 @@ export const ENDPOINT_MS = Number(process.env.STT_ENDPOINT_MS ?? 1300);
  *  so short real words — "hi", "yes", "no", "ok" — register as turns; 350 dropped
  *  a bare "hi" as noise. The engine's own confidence (no_speech_prob, Whisper only)
  *  still filters a genuine click that sneaks past this. */
-const MIN_UTTERANCE_MS = Number(process.env.STT_MIN_UTTERANCE_MS ?? 180);
+export const MIN_UTTERANCE_MS = Number(process.env.STT_MIN_UTTERANCE_MS ?? 180);
 /** Force-flush a monologue this long even without an endpoint — a safety cap so we
  *  don't buffer audio forever, NOT a normal endpoint. 60s (was 15s, which chopped a
  *  normal long sentence/count mid-thought). The real end is the VAD silence endpoint;
@@ -100,7 +100,7 @@ const PREROLL_MS = 200;
  *  energy" fix — done in the time domain so it keeps the sub-endpoint latency
  *  the pause needs (waiting for a parakeet word would land 300-800ms too late,
  *  after the overlap has already mangled STT). */
-const ONSET_SUSTAIN_MS = Number(process.env.STT_ONSET_SUSTAIN_MS ?? 240);
+export const ONSET_SUSTAIN_MS = Number(process.env.STT_ONSET_SUSTAIN_MS ?? 240);
 /** SPEECH-ONSET energy floor — the barge-in pause's OWN, HIGHER threshold, kept
  *  SEPARATE from SILENCE_RMS (2026-07-21). SILENCE_RMS (0.012) is deliberately low
  *  so quiet real speech still transcribes — but the barge pause reused it, so ANY
@@ -110,7 +110,7 @@ const ONSET_SUSTAIN_MS = Number(process.env.STT_ONSET_SUSTAIN_MS ?? 240);
  *  it gets its own bar here. Only the onset hook uses this; transcription still
  *  uses SILENCE_RMS (unchanged). Tune up if small noises still pause, down if a
  *  real close "stop" doesn't. Env-tunable for live iteration. */
-const ONSET_RMS = Number(process.env.STT_ONSET_RMS ?? 0.035);
+export const ONSET_RMS = Number(process.env.STT_ONSET_RMS ?? 0.035);
 /** Dropout tolerance for the contiguous-voice onset: real voice has micro-gaps
  *  (stop consonants, glottal closures) of a frame or two, so a single silent
  *  frame must NOT reset the onset run. Past this the run is considered broken (a
@@ -123,6 +123,63 @@ const ONSET_GAP_TOLERANCE_MS = Number(process.env.STT_ONSET_GAP_TOLERANCE_MS ?? 
  *  subscribed browser, so it is deliberately NOT per-frame (33 Hz × every console ×
  *  every source is real traffic for a debug meter). */
 const LEVEL_INTERVAL_MS = Number(process.env.STT_LEVEL_INTERVAL_MS ?? 100);
+/** TURN RING — how much recent audio to retain so a whole TURN can be cut out of it
+ *  afterwards (observability's per-turn timeline). Sized from the measured turn span
+ *  (utterance audio start → TTS settled): p50 16s, p90 35s, p99 84s over 8414 turns,
+ *  so 150s covers all but a handful and those are marked `truncated` rather than
+ *  silently short. Costs ~32 kB/s → ~4.8 MB per audio stream, which is why this is a
+ *  RING and not a disk log: writing continuously would be ~115 MB/h per stream.
+ *  0 disables retention entirely. */
+const TURN_RING_MS = Number(process.env.PERCEPTION_TURN_RING_MS ?? 150_000);
+/** Prune the turn ring in BATCHES. At 150s the ring is ~5000 entries, and a shift()
+ *  per frame would move ~165k array elements/second to reclaim one 30ms frame. Letting
+ *  it overrun by this many frames and then splicing them all at once makes the cost
+ *  amortized-constant; the only price is the ring running slightly long. */
+const TURN_RING_SLACK_FRAMES = 128;
+/** Cap on retained VAD marks (speech-on/onset/endpoint/…). Marks are edge-triggered so
+ *  a normal turn produces a handful, but a pathological flapping VAD in a noisy room
+ *  could produce one per frame — this bounds that without bounding the audio. */
+const TURN_MARKS_MAX = 4_000;
+
+/** One retained frame: the audio plus the two verdicts the endpointer reached on it.
+ *  `voiced` and `floor` are kept per-frame (not recomputed later) precisely so the
+ *  timeline can show what the detector ACTUALLY decided — including the dual-floor
+ *  flip and any per-source override — rather than a plausible reconstruction. */
+interface TurnFrame { atMs: number; f: Int16Array; voiced: boolean; floor: number; }
+/** An edge in the endpointer's state machine, stamped on the same clock as the audio. */
+export interface VadMark { atMs: number; k: VadMarkKind; v?: number }
+export type VadMarkKind =
+  | 'speech-on'      // #inSpeech ← true (first voiced frame; preroll prepended behind it)
+  | 'onset'          // the barge-in onset gate fired (ONSET_SUSTAIN_MS contiguous ≥ ONSET_RMS)
+  | 'endpoint-arm'   // the silence countdown started (first sub-floor frame of a run)
+  | 'blip'           // a voiced transient TOLERATED inside a silence run (endpointBlipMs)
+  | 'endpoint'       // the countdown completed → utterance committed. v = voiced ms
+  | 'max-utterance'  // MAX_UTTERANCE_MS cap force-flushed a monologue. v = utterance ms
+  | 'flush'          // flushNow() force-committed (Summarize flush), not a real endpoint
+  | 'min-utterance'; // committed span was under MIN_UTTERANCE_MS → dropped. v = voiced ms
+
+/** What `sliceWav` hands back: audio on a wall clock, plus an honest account of what
+ *  is missing from it. `gaps` are stretches with NO frame retained (a stalled stream,
+ *  lost RTP, Opus DTX) — zero-filled in the PCM so the timeline stays aligned, and
+ *  reported so a dropped stream is never rendered as a quiet room. */
+export interface AudioSlice {
+  wav: Buffer;
+  t0: number;               // epoch ms of sample 0
+  durationMs: number;
+  gaps: { atMs: number; ms: number }[];
+  truncated: boolean;       // the ring no longer reached back to the requested `from`
+}
+/** The endpointer's own decisions over the same window, compactly. `voicedRle` is a
+ *  run-length encoding of the per-frame voiced bitmap starting from NOT-voiced, in
+ *  frames (so `[4,10,3]` = 4 silent, 10 voiced, 3 silent); `floors` records the
+ *  effective floor only when it CHANGES. A 16s turn is ~533 frames and lands in a few
+ *  hundred bytes, small enough to live inside the turn record itself. */
+export interface VadSlice {
+  frameMs: number;
+  voicedRle: number[];
+  floors: { atMs: number; v: number }[];
+  marks: VadMark[];
+}
 
 // ─────────────────────────── MERGED ACOUSTIC BATCH (perception-to-brain merge) ───────────────────────────
 // The batch window feeds ONE context-aware interpreter call that replaces the two eager
@@ -174,6 +231,19 @@ const INTERIM_INTERVAL_MS = Number(process.env.STT_INTERIM_INTERVAL_MS ?? 800);
  *  a 100ms onset transcribes to junk and just makes the caption flicker. */
 const INTERIM_MIN_AUDIO_MS = Number(process.env.STT_INTERIM_MIN_AUDIO_MS ?? 300);
 
+/** The canonical 44-byte RIFF header for our one PCM format: 16 kHz mono int16.
+ *  Lives HERE, beside SAMPLE_RATE, because this module owns the format — every
+ *  other writer (utterance clips, turn clips, the enricher's in-memory wrap) is
+ *  emitting the same bytes and used to hand-roll its own copy. */
+export function wavHeader(dataBytes: number): Buffer {
+  const hdr = Buffer.alloc(44);
+  hdr.write('RIFF', 0); hdr.writeUInt32LE(36 + dataBytes, 4); hdr.write('WAVE', 8); hdr.write('fmt ', 12);
+  hdr.writeUInt32LE(16, 16); hdr.writeUInt16LE(1, 20); hdr.writeUInt16LE(1, 22);
+  hdr.writeUInt32LE(SAMPLE_RATE, 24); hdr.writeUInt32LE(SAMPLE_RATE * 2, 28); hdr.writeUInt16LE(2, 32);
+  hdr.writeUInt16LE(16, 34); hdr.write('data', 36); hdr.writeUInt32LE(dataBytes, 40);
+  return hdr;
+}
+
 /** Concatenate a list of equal-typed Int16 frames into one contiguous buffer. */
 export function concatFrames(frames: Int16Array[]): Int16Array {
   let n = 0; for (const f of frames) n += f.length;
@@ -207,6 +277,26 @@ export class UtteranceDetector {
   // (voiced or not — never drained, unlike #utter) + the cheap per-frame trigger.
   #ring: Int16Array[] = [];
   #acoustic = new AudioTrigger();
+  // ── TURN RING: audio + VAD decisions on a WALL CLOCK ──────────────────────────
+  // Distinct from #ring (10s, enricher payload) and #batch (drained on every fire):
+  // this one is never drained and every entry carries the epoch ms of its own audio,
+  // so a turn can be cut out of it AFTER the fact by time. Frames are stamped from
+  // the arrival clock rather than counted forward from a start time — RTP loss and
+  // Opus DTX both break sample-counting, and a timeline that drifts is worse than
+  // one with a visible hole in it.
+  #turnRing: TurnFrame[] = [];
+  #marks: VadMark[] = [];
+  #clockMs = 0;          // wall time of the END of the last frame processed (0 = no audio yet)
+  #lastFrameAtMs = 0;    // START of the last frame — what off-frame events stamp themselves with
+  /** Retention window for the turn ring, ms. 0 disables audio/VAD retention entirely
+   *  (the detector then behaves exactly as before). Settable per instance so a source
+   *  that nobody will ever build a timeline for doesn't pay the memory. */
+  turnRingMs = TURN_RING_MS;
+  /** Clock seam. Production leaves this as Date.now; tests inject a deterministic
+   *  clock. Only the turn ring reads it — the ring is the one part of this class
+   *  whose correctness IS a function of wall time (gap detection, slice alignment),
+   *  so it is the one part that must be testable without real sleeps. */
+  now: () => number = Date.now;
 
   // ── AUDIO ENRICHER batch state (the dual-path context-aware pass) ──
   #batch: Int16Array[] = [];        // DRAIN buffer: all frames since the last fire (never lossy)
@@ -353,18 +443,39 @@ export class UtteranceDetector {
    *  the production path runs, so local tests reflect real cut-off behavior. */
   feedPcm(pcm: Int16Array): void { this.#process(pcm); }
 
-  /** Append decoded PCM, slice into 30 ms frames, run VAD per frame. */
+  /** Append decoded PCM, slice into 30 ms frames, run VAD per frame.
+   *
+   *  Each frame is stamped with the wall time of its own audio. A burst that arrives
+   *  now is treated as ENDING now, so its frames are back-dated by their own length —
+   *  which is right for live RTP (it arrives as it is spoken) and keeps a bunched
+   *  delivery from claiming the audio all happened at the instant it landed. When a
+   *  stream stalls, the next burst's start simply lands past the previous end and the
+   *  hole shows up as a gap in `sliceWav` instead of being silently closed up. */
   #process(add: Int16Array): void {
     const buf = new Int16Array(this.#carry.length + add.length);
     buf.set(this.#carry); buf.set(add, this.#carry.length);
+    const nFrames = Math.floor(buf.length / FRAME_SAMPLES);
+    // This burst ends "now"; walk its frames back from there. Never rewind behind the
+    // previous frame — a late delivery must not stamp audio into already-recorded time.
+    let atMs = Math.max(this.now() - nFrames * FRAME_MS, this.#clockMs);
     let off = 0;
     for (; off + FRAME_SAMPLES <= buf.length; off += FRAME_SAMPLES) {
-      this.#vadFrame(buf.subarray(off, off + FRAME_SAMPLES));
+      this.#vadFrame(buf.subarray(off, off + FRAME_SAMPLES), atMs);
+      atMs += FRAME_MS;
     }
+    if (nFrames > 0) this.#clockMs = atMs;
     this.#carry = buf.slice(off);
   }
 
-  #vadFrame(frame: Int16Array): void {
+  /** Record an endpointer state edge on the audio clock. Cheap and edge-triggered —
+   *  see TURN_MARKS_MAX for why it is still bounded. */
+  #mark(k: VadMarkKind, v?: number): void {
+    if (this.turnRingMs <= 0) return;
+    this.#marks.push({ atMs: this.#lastFrameAtMs, k, ...(v != null ? { v } : {}) });
+    if (this.#marks.length > TURN_MARKS_MAX) this.#marks.splice(0, TURN_MARKS_MAX >> 2);
+  }
+
+  #vadFrame(frame: Int16Array, atMs: number): void {
     let sum = 0;
     for (let i = 0; i < frame.length; i++) { const v = frame[i]! / 32768; sum += v * v; }
     const rms = Math.sqrt(sum / frame.length);
@@ -373,6 +484,28 @@ export class UtteranceDetector {
     const speaking = !!this.isSpeaking?.();
     const floor = speaking ? SILENCE_RMS_SPEAKING : (this.silenceFloor ?? SILENCE_RMS);
     const voiced = rms >= floor;
+    this.#lastFrameAtMs = atMs;
+
+    // TURN RING: retain the frame WITH the two verdicts just reached on it. Storing
+    // `voiced`/`floor` rather than recomputing them later is the whole point — the
+    // floor moves under `isSpeaking` and under per-source overrides, so a later
+    // reconstruction would quietly disagree with what actually happened, which is
+    // exactly the disagreement the timeline exists to surface.
+    if (this.turnRingMs > 0) {
+      this.#turnRing.push({ atMs, f: frame.slice(), voiced, floor });
+      const cap = Math.ceil(this.turnRingMs / FRAME_MS);
+      // Slack is capped at a QUARTER of the ring, not a flat frame count: at the
+      // 150s default the flat 128 frames is a rounding error, but on a short ring
+      // (a test, or a source configured to retain very little) it would dominate
+      // and the ring would quietly hold several times its stated window.
+      const slack = Math.min(TURN_RING_SLACK_FRAMES, Math.max(1, cap >> 2));
+      if (this.#turnRing.length > cap + slack) {
+        this.#turnRing.splice(0, this.#turnRing.length - cap);
+        const oldest = this.#turnRing[0]!.atMs;
+        const keep = this.#marks.findIndex((m) => m.atMs >= oldest);
+        if (keep > 0) this.#marks.splice(0, keep);
+      }
+    }
 
     // LEVEL METER: accumulate every frame, report at ~LEVEL_INTERVAL_MS. Aggregating
     // (rather than sampling every Nth frame) is what keeps a 30ms transient visible at
@@ -445,9 +578,14 @@ export class UtteranceDetector {
         // A short transient is TOLERATED (silence counter holds, doesn't grow);
         // past the tolerance it's real speech again → full reset. Tolerance 0
         // (the default) makes any voiced frame reset — the original behaviour.
+        // Mark the tolerated case on its FIRST frame only: "voice came back but the
+        // countdown kept running" is the edge worth seeing, and it is invisible in
+        // the voiced bitmap alone (which shows a voiced frame and no reset).
         if (this.#blipMs > (this.endpointBlipMs ?? 0)) this.#silenceMs = 0;
+        else if (this.#blipMs === FRAME_MS && this.#silenceMs > 0) this.#mark('blip');
       } else {
         this.#blipMs = 0;
+        if (this.#silenceMs === 0) this.#mark('endpoint-arm'); // the countdown starts here
         this.#silenceMs += FRAME_MS;
       }
       // CONTIGUOUS-LOUD onset (clap reject + small-noise reject): only an UNBROKEN
@@ -465,6 +603,7 @@ export class UtteranceDetector {
           this.#onsetGapMs = 0;
           if (this.#voicedMs >= ONSET_SUSTAIN_MS) {
             this.#onsetFired = true;
+            this.#mark('onset', Math.round(rms * 1000) / 1000);
             this.onSpeechStart?.(this.#startedAt ?? new Date());
           }
         } else {
@@ -472,10 +611,14 @@ export class UtteranceDetector {
           if (this.#onsetGapMs > ONSET_GAP_TOLERANCE_MS) this.#voicedMs = 0;
         }
       }
-      if (this.#silenceMs >= (this.endpointMs ?? ENDPOINT_MS) || this.#utterMs >= MAX_UTTERANCE_MS) { this.#endUtterance(); return; }
+      if (this.#silenceMs >= (this.endpointMs ?? ENDPOINT_MS) || this.#utterMs >= MAX_UTTERANCE_MS) {
+        if (this.#utterMs >= MAX_UTTERANCE_MS) this.#mark('max-utterance', this.#utterMs);
+        this.#endUtterance(); return;
+      }
       this.#maybeInterim();
     } else if (voiced) {
       // speech onset — start an utterance, prepend the preroll.
+      this.#mark('speech-on');
       this.#inSpeech = true;
       this.#silenceMs = 0; this.#utterMs = 0;
       // Seed the barge-onset run only if this first frame is LOUD (>= ONSET_RMS),
@@ -598,6 +741,7 @@ export class UtteranceDetector {
     this.#inSpeech = false; this.#utter = []; this.#silenceMs = 0; this.#utterMs = 0;
     this.#lastInterimMs = 0;
     if (ms < MIN_UTTERANCE_MS) {           // too short → noise (a clipped/quiet onset
+      this.#mark('min-utterance', ms);
       this.onDrop?.({ reason: 'min-utterance', voicedMs: ms, startedAt: startedAtMs });
       return;                              // under MIN_UTTERANCE_MS is dropped here — the
                                            // cause of an occasional "tapped but no reply"
@@ -608,6 +752,7 @@ export class UtteranceDetector {
     // owner once transcription returns. An RMS endpoint alone is not proof of speech (a whir trips
     // it). So we just mark the cut and hand the utterance off; arming waits for the verdict.
     if (this.onEnrich) this.#lastEndpointOffMs = this.#batchMs;
+    this.#mark('endpoint', ms);
     this.#onUtterance(concatFrames(frames), this.#startedAt ?? new Date(), new Date());
     this.#startedAt = null;
   }
@@ -649,9 +794,11 @@ export class UtteranceDetector {
     const ms = this.#utterMs - this.#silenceMs;
     this.#inSpeech = false; this.#utter = []; this.#silenceMs = 0; this.#utterMs = 0;
     if (ms < MIN_UTTERANCE_MS) {
+      this.#mark('min-utterance', ms);
       this.onDrop?.({ reason: 'min-utterance', voicedMs: ms, startedAt: this.#startedAt?.getTime() ?? Date.now() });
       return;
     }
+    this.#mark('flush', ms);
     const started = this.#startedAt ?? new Date();
     this.#startedAt = null;
     await (this.commit ?? this.#onUtterance)(concatFrames(frames), started, new Date());
@@ -668,8 +815,92 @@ export class UtteranceDetector {
     this.#lastInterimMs = 0;
   }
 
+  /** Cut a window of retained audio out of the ring, on the wall clock.
+   *
+   *  Frames are placed by their OWN timestamp rather than concatenated in arrival
+   *  order, so a stalled stream leaves a real hole at the real offset instead of
+   *  pulling later audio earlier — everything downstream pins events to this
+   *  timeline by absolute time, and closing up a hole would silently shift them.
+   *  Uncovered stretches are zero-filled (so the PCM stays the right length) and
+   *  reported in `gaps` (so silence-because-nothing-arrived is never read as a
+   *  quiet room). */
+  sliceWav(fromMs: number, toMs: number): AudioSlice {
+    const durationMs = Math.max(0, toMs - fromMs);
+    const nSamples = Math.round((durationMs / 1000) * SAMPLE_RATE);
+    const pcm = new Int16Array(nSamples);
+    const slots = Math.ceil(nSamples / FRAME_SAMPLES);
+    const covered = new Uint8Array(slots);
+    const oldest = this.#turnRing[0]?.atMs;
+    // "truncated" = the ring had already forgotten the start of the window. Missing
+    // audio at the END is just a gap (a turn still in flight), not truncation.
+    const truncated = oldest == null || oldest > fromMs + FRAME_MS;
+
+    for (const e of this.#turnRing) {
+      if (e.atMs + FRAME_MS <= fromMs || e.atMs >= toMs) continue;
+      const off = Math.round(((e.atMs - fromMs) / 1000) * SAMPLE_RATE);
+      const src0 = off < 0 ? -off : 0;
+      const dst0 = off < 0 ? 0 : off;
+      const n = Math.min(e.f.length - src0, nSamples - dst0);
+      if (n <= 0) continue;
+      pcm.set(e.f.subarray(src0, src0 + n), dst0);
+      for (let i = Math.floor(dst0 / FRAME_SAMPLES); i * FRAME_SAMPLES < dst0 + n && i < slots; i++) covered[i] = 1;
+    }
+
+    const gaps: { atMs: number; ms: number }[] = [];
+    for (let i = 0, run = -1; i <= slots; i++) {
+      const miss = i < slots && !covered[i];
+      if (miss && run < 0) run = i;
+      else if (!miss && run >= 0) { gaps.push({ atMs: fromMs + run * FRAME_MS, ms: (i - run) * FRAME_MS }); run = -1; }
+    }
+    const body = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+    return { wav: Buffer.concat([wavHeader(body.length), body]), t0: fromMs, durationMs, gaps, truncated };
+  }
+
+  /** The endpointer's own decisions over the same window — what it DID, not what the
+   *  audio would suggest it should have done.
+   *
+   *  Indexed on the same wall-clock frame grid as `sliceWav`, NOT on ring order: with
+   *  a gap in the stream the two would otherwise drift apart and the voiced bitmap
+   *  would paint onto the wrong part of the waveform. A missing frame reads as
+   *  not-voiced (no audio, no voice) and carries no floor. */
+  sliceVad(fromMs: number, toMs: number): VadSlice {
+    const slots = Math.ceil(Math.max(0, toMs - fromMs) / FRAME_MS);
+    const voiced = new Uint8Array(slots);
+    const floor = new Float64Array(slots); // 0 = no frame retained for this slot
+    for (const e of this.#turnRing) {
+      const i = Math.round((e.atMs - fromMs) / FRAME_MS);
+      if (i < 0 || i >= slots) continue;
+      if (e.voiced) voiced[i] = 1;
+      floor[i] = e.floor;
+    }
+    // RLE the bitmap, always starting from a NOT-voiced run (a leading 0 when the
+    // window opens mid-speech) so the decoder never needs a phase flag.
+    const voicedRle: number[] = [];
+    let cur = 0, run = 0;
+    for (let i = 0; i < slots; i++) {
+      if (voiced[i] === cur) run++;
+      else { voicedRle.push(run); cur = voiced[i]!; run = 1; }
+    }
+    if (run > 0) voicedRle.push(run);
+    // Floor STEPS only — it changes when the bot starts/stops speaking (the dual
+    // floor) or on a per-source override, and those flips are the interesting part.
+    const floors: { atMs: number; v: number }[] = [];
+    let last = -1;
+    for (let i = 0; i < slots; i++) {
+      const v = floor[i]!;
+      if (v === 0 || v === last) continue;
+      floors.push({ atMs: fromMs + i * FRAME_MS, v });
+      last = v;
+    }
+    return {
+      frameMs: FRAME_MS, voicedRle, floors,
+      marks: this.#marks.filter((m) => m.atMs >= fromMs && m.atMs < toMs),
+    };
+  }
+
   stop(): void {
     this.#started = false;
+    this.#turnRing = []; this.#marks = []; this.#clockMs = 0;
     try { this.#dec?.delete(); } catch { /* */ }
     this.#dec = null;
     this.#utter = []; this.#preroll = []; this.#carry = new Int16Array(0);

@@ -18,7 +18,7 @@
  * observability re-publishes the agent stream for the live UI.
  */
 
-import { createReadStream, existsSync, readdirSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import type { Bus } from '../../core/bus.js';
 import { json } from '../../core/http.js';
 import type { RouteContext, StationModule } from '../../core/module.js';
@@ -26,6 +26,7 @@ import { healthSummary } from './health.js';
 import { ObsStore } from './store.js';
 import { convEventLog, setConvEventPublisher } from './conv-events.js';
 import { renderIncidentMarkdown } from './incident.js';
+import { captureTurnAudio, turnIsQuiet, turnWavPath, SETTLE_DELAY_MS, RECHECK_MS } from './turn-audio.js';
 import type { AgentEventDto, SessionEnrichment, SessionRecord } from './types.js';
 
 /** Access to the obs store for other modules. Observability is the source of
@@ -55,8 +56,46 @@ export function observabilityModule(): StationModule {
   const store = new ObsStore();
   let bus: Bus;
 
+  // ── TURN AUDIO: cut the turn's base timeline once the room goes quiet ──────
+  // Debounced rather than fired on TurnEnd: the agent loop closes while the phone
+  // is still speaking, and the reply is most of what makes the recording worth
+  // having. Every event re-evaluates "is this turn quiet"; the timer only survives
+  // if it still is when it fires (a fresh SpeakStart cancels it in effect, and the
+  // matching SpeakEnd schedules a new one).
+  const captureTimers = new Map<string, NodeJS.Timeout>();
+  function scheduleTurnAudio(session: SessionRecord, turnId: string): void {
+    const turn = session.turns.find((t) => t.turnId === turnId);
+    if (!turn || turn.audio || turn.endedAt == null) return;
+    const key = `${session.sessionId}/${turnId}`;
+    const arm = (delay: number): void => {
+      const prev = captureTimers.get(key);
+      if (prev) clearTimeout(prev);
+      const timer = setTimeout(() => {
+        captureTimers.delete(key);
+        const s = store.get(session.sessionId);
+        const t = s?.turns.find((x) => x.turnId === turnId);
+        if (!s || !t || t.audio) return;
+        // Re-check rather than trust the decision made when this was armed: a
+        // SpeakStart may have landed in between, and cutting mid-reply is the
+        // failure this whole path exists to avoid.
+        if (!turnIsQuiet(t, Date.now())) { arm(RECHECK_MS); return; }
+        const audio = captureTurnAudio(s.source, t);
+        if (!audio) return;
+        if (!store.setTurnAudio(s.sessionId, turnId, audio)) return;
+        bus.publish({ topic: 'obs', kind: 'turn-audio', source: 'station',
+          payload: { sessionId: s.sessionId, turnId, audio } });
+      }, delay);
+      timer.unref(); // a pending recording must never hold the process open
+      captureTimers.set(key, timer);
+    };
+    // Quiet now → cut after the settle delay. Not quiet → keep a slow poll alive so
+    // a turn whose SpeakStart never arrives still gets recorded once its grace
+    // expires, instead of waiting forever for an event that isn't coming.
+    arm(turnIsQuiet(turn, Date.now()) ? SETTLE_DELAY_MS : RECHECK_MS);
+  }
+
   function ingest(ev: AgentEventDto, source: string): void {
-    store.ingest(ev, source);
+    scheduleTurnAudio(store.ingest(ev, source), ev.turnId);
     // re-publish for live UI. MUST be source 'station' so our own bus
     // handler (below) skips re-ingesting it — otherwise every HTTP event lands
     // in the store twice (the original ingest above + this echo). WS-arrived
@@ -92,7 +131,7 @@ export function observabilityModule(): StationModule {
           const ev = msg.payload as AgentEventDto;
           // a task self-declares its owning bot as `source` (its WS peer id is
           // the task, not the bot — see AgentEventDto.source); honor it.
-          store.ingest(ev, ev.source ?? msg.source);
+          scheduleTurnAudio(store.ingest(ev, ev.source ?? msg.source), ev.turnId);
         }
       });
     },
@@ -222,6 +261,27 @@ export function observabilityModule(): StationModule {
         res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'max-age=86400' });
         createReadStream(file).pipe(res);
         return true;
+      }
+
+      // GET /turn-audio/<bot>/<turnId> — the turn's base timeline: one continuous
+      // mic recording across the whole turn (turn-audio.ts). The anchor (t0, gaps,
+      // VAD trace) rides on the turn record itself; this serves only the bytes.
+      {
+        const m = subPath.match(/^\/turn-audio\/([^/]+)\/([^/]+)$/);
+        if (m && req.method === 'GET') {
+          // Re-validate AFTER decoding: `[^/]+` alone admits percent-encoded `../`.
+          const bot = decodeURIComponent(m[1]!);
+          const turnId = decodeURIComponent(m[2]!);
+          if (!/^[a-zA-Z0-9_-]+$/.test(bot) || !/^[a-zA-Z0-9_-]+$/.test(turnId)) {
+            json(res, 404, { error: 'bad ref' }); return true;
+          }
+          const file = turnWavPath(bot, turnId);
+          if (!existsSync(file)) { json(res, 404, { error: 'turn audio not available (pruned?)' }); return true; }
+          res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': String(statSync(file).size),
+            'cache-control': 'max-age=86400' });
+          createReadStream(file).pipe(res);
+          return true;
+        }
       }
 
       if (subPath === '/health' && req.method === 'GET') {

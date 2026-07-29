@@ -119,6 +119,50 @@ export interface StepRecord {
 export interface SpeechWindow { startedAt: number; endedAt?: number }
 
 /**
+ * The turn's BASE TIMELINE: one continuous mic recording spanning the whole turn,
+ * plus the endpointer's own decisions over the same window.
+ *
+ * Everything else in a TurnRecord is a moment or a span on the station clock; this
+ * is the one thing that says what the room actually SOUNDED like while those
+ * moments happened, so the console draws every other lane against it. The audio
+ * itself lives on disk (GET /api/observability/turn-audio/<bot>/<turnId>); only
+ * the anchor and the trace live here, which is why they had to be small enough to
+ * sit inside the turn's `detail` JSON.
+ *
+ * Absent on every turn recorded before this existed, and on turns whose audio the
+ * ring had already dropped — the console falls back to the single trigger clip.
+ */
+export interface TurnAudio {
+  /** epoch ms of sample 0 — the anchor every offset in the console is relative to. */
+  t0: number;
+  durationMs: number;
+  /** which audio stream it was cut from (a bot can have more than one). */
+  streamId?: string;
+  /** stretches where NO audio was retained (stalled stream / lost RTP), zero-filled
+   *  in the WAV so alignment holds. Rendered as holes, never as a quiet room. */
+  gaps?: { atMs: number; ms: number }[];
+  /** the ring no longer reached back to t0 — the recording starts late. */
+  truncated?: boolean;
+  /** What the ENDPOINTER did, as it ran. Not recomputed from the audio: the floor
+   *  moves under `isSpeaking` and under per-source overrides, so a reconstruction
+   *  would disagree with the live run — and that disagreement is the bug worth
+   *  seeing, not something to paper over. `voicedRle` is a run-length-encoded
+   *  per-frame voiced bitmap starting from NOT-voiced, in `frameMs` frames. */
+  vad?: {
+    frameMs: number;
+    voicedRle: number[];
+    /** effective silence floor, recorded only where it CHANGED. */
+    floors: { atMs: number; v: number }[];
+    /** state-machine edges: speech-on | onset | endpoint-arm | blip | endpoint |
+     *  max-utterance | flush | min-utterance. */
+    marks: { atMs: number; k: string; v?: number }[];
+    /** thresholds actually in force — NOT the globals: a `sense-` stream rebinds
+     *  all three, so a reader assuming defaults would mis-draw every rover turn. */
+    cfg?: { endpointMs: number; blipMs: number; floor: number };
+  };
+}
+
+/**
  * What started a turn. A turn is trigger-agnostic (brain.md): today the
  * only `kind` is "user" (speaks/types), `text` = the utterance. Future kinds —
  * "heartbeat", "schedule", "node" (another orbit node), etc. — set a different
@@ -157,6 +201,9 @@ export interface TurnRecord {
   merges?: number;
   /** when the TTS tail finished after endedAt — the real end of the UX turn. */
   settledAt?: number;
+  /** the turn's base timeline: continuous mic audio over the whole turn + the
+   *  endpointer's decisions. Written once the turn settles (see TurnAudio). */
+  audio?: TurnAudio;
   steps: StepRecord[];
   /** llm calls = steps that emitted tool calls + 1 (per brain.md). */
   llmCalls: number;

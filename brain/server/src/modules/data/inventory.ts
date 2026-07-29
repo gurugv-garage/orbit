@@ -44,6 +44,14 @@ export const INVENTORY: StorageEntry[] = [
     disposable: true,
   },
   {
+    id: 'turn-audio',
+    label: 'Turn audio (timeline)',
+    area: 'media',
+    path: 'brain/.data/turn-audio',
+    note: 'One continuous mic recording per turn — the base timeline the observability turn view draws every other lane against.',
+    disposable: true,
+  },
+  {
     id: 'enrich-audio',
     label: 'Enricher audio',
     area: 'media',

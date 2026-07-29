@@ -17,6 +17,7 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 - [How to debug an incident (recipe)](#how-to-debug-an-incident-recipe)
 - [Beyond the conversation pipeline (whole-system observability)](#beyond-the-conversation-pipeline-whole-system-observability)
 - [Daily monitoring](#daily-monitoring)
+- [The turn audio graph (📈 room energy)](#the-turn-audio-graph--room-energy)
 - [Known gaps](#known-gaps)
 <!-- /TOC -->
 
@@ -37,6 +38,11 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 - Two clocks on utterance events: `audioStartAt/audioEndAt` = when the SOUND
   happened; `sttFinalAt` = when the transcript landed. Decisions between the
   two saw no text. Phone events carry `deviceTs` beside station arrival `ts`.
+- **The base timeline** — a turn's `audio` is one continuous mic recording
+  across the WHOLE turn (triggering utterance → TTS settled, measured p50 16 s),
+  cut from the endpointer's ring once the room goes quiet. Everything else in
+  the turn view is drawn against its `t0`, so "what happened when" stops being
+  inferred from three views that share no axis. See below.
 
 ## UIs (browser, station :8099)
 
@@ -132,6 +138,10 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
   `obs_requests` (gzipped exact LLM requests, ~1wk byte-ring).
 - `.data/utterance-audio/<bot>/<startedAtMs>.wav` — every utterance clip
   incl. dropped (200MB budget).
+- `.data/turn-audio/<bot>/<turnId>.wav` — the per-turn base-timeline recording
+  (200MB budget, `OBS_TURN_AUDIO_MB`; ~650 kB/turn ⇒ ~300 turns). Written only
+  for turns that HEARD a real utterance or SPOKE — background perception turns
+  would otherwise each drop a 200 ms file and evict the real ones.
 - `.data/turn-images/<bot>/<turnId>.jpg` — vision-turn input frames (200MB).
 - `.data/enrich-audio/` (PERCEPTION_ENRICH_SAVE=1), `.data/search/` (visual-
   search shots, served via /observability/search-shot).
@@ -201,8 +211,53 @@ watchlist, and a dated results log for trend comparison — lives in
 [monitoring/README.md](monitoring/README.md) with `collect.mjs` (the numbers)
 and `probe.mjs` (the evidence behind a number). Stored data only; no live tests.
 
+## The turn audio graph (📈 room energy)
+
+In the expanded turn, above the step bars. Plots **RMS per 30 ms frame** — the
+number every gate constant is a threshold on — against those thresholds, on a
+LOG y-axis (linear would collapse 0.012 / 0.03 / 0.035 into the same pixels).
+
+- **Two independent sources on purpose.** The curve is recomputed in the browser
+  from the same WAV you can play; the tinted ticks, the moving floor and the
+  state edges are the endpointer's LIVE verdicts, recorded as it ran. Where they
+  disagree, the disagreement is the finding — measured 99.6% per-frame agreement
+  on a healthy turn, so a real divergence stands out.
+- **Bands:** blue = the bot's own TTS (this is why the floor steps up); olive =
+  an endpoint countdown that ran to completion, drawn backwards from the endpoint
+  it produced (arms that were reset by voice are ⏳ marks only — shading every arm
+  paints most of an utterance and implies a commit that was never near); hatched
+  red = no audio retained (stalled stream), never flat silence.
+- **Zoomable.** Drag across the plot to zoom that section, wheel to zoom around
+  the pointer, double-click or the `🔍 … reset ⤢` button to go back; a click that
+  doesn't drag still seeks the player. Zoom is owned by the turn view, not the
+  graph, so the step/tool bars below rescale with it — a zoomed plot over
+  full-span bars would put two time scales in one picture. Marks outside the
+  window are culled; bars that straddle it are clamped, not dropped. Needed in
+  practice: turns run to ~140 s, where everything collapses into a few pixels.
+- **The key cross-highlights.** Hover any entry and the plot dims everything else:
+  a band brightens, a threshold line thickens, or — for a mark — a column is drawn
+  at every position that mark occurs and the matching icons pop. Each mark entry
+  also carries its count for this turn, and greys out at zero, so the key never
+  implies something is on the plot when it isn't.
+- **Marker rows,** all click-to-seek, all self-explaining on hover: VAD edges
+  (`speech-on`/`onset`/`endpoint-arm`/`blip`/`endpoint`/`min-utterance`),
+  station-clocked decisions from `conv_events` (`addr` — the addressed verdict —
+  `stt:final|drop|empty|withheld`, `vad:onset`, conv-state transitions), and a
+  visually distinct phone row.
+- **The phone row is approximate.** Phone events are on the phone's clock;
+  measured skew p50 ~0.87 s, p90 ~1.1 s, max 5.3 s over 2 951 events. The window's
+  own median offset is subtracted and the residual is shown as a band rather than
+  a hairline it hasn't earned.
+- **What is NOT in the recording: the bot's reply.** TTS is synthesised on the
+  phone and rendered as the AEC *reference*, never uplinked — what reaches the mic
+  is residual. Expect clear user speech, true silence while it thinks, and a ghost
+  under the reply. The reply's content comes from the step text; the residual is
+  evidence of leak, which is its own signal.
+
 ## Known gaps
 
+- Turn audio has no separate TTS track — see above; a clean one needs new
+  phone→brain plumbing.
 - Phone lane empty until the instrumented app build is sideloaded.
 - Enricher/VL sidecar calls: cost-metered + Studio rows, but no per-call
   image refs in obs.
