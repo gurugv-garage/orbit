@@ -488,6 +488,22 @@ fun BotScreen() {
     // them. The dock still never sleeps (FLAG_KEEP_SCREEN_ON) — it just rests dark.
     IdleDimmer(controller = controller, idleAfterMs = 60_000L, dimBrightness = 0.03f)
 
+    // The dock's sense of its own charge: the face tires continuously as the
+    // battery falls (BatteryDrain, below) and it says so out loud at a few
+    // escalating tiers. Entirely LOCAL — a dying phone is exactly when the link
+    // is least trustworthy, so the warning that matters most must not need it.
+    // The Brain is TOLD (perceive/battery) but is never in the path.
+    BatteryWatcher(
+        controller = controller,
+        speaker = tts,
+        onReading = { r ->
+            stationLinkRef.value?.publish("perceive", "battery", kotlinx.serialization.json.buildJsonObject {
+                put("level", kotlinx.serialization.json.JsonPrimitive(r.level))
+                put("charging", kotlinx.serialization.json.JsonPrimitive(r.charging))
+            })
+        },
+    )
+
     // (A1.2) The local STT pre-warm is GONE: with the always-on-mic shift, STT
     // runs server-side and Transcript events now arrive FROM the station (rendered
     // in the subtitle band via onPerceptionFrame). Forwarding them back up as
@@ -893,6 +909,16 @@ fun BotScreen() {
                     dev.orbit.dock.ui.face.ListeningGlow(
                         listening = state == FaceState.Listening || state == FaceState.Engaged,
                         accent = activeFace.palette.eyeGlow,
+                    )
+                    // LOW BATTERY — warm amber rising from below, deepening as the
+                    // charge falls. Its own visual channel (never saturation/alpha,
+                    // which are ConnectionFade's) so "can't reach my Brain" and
+                    // "about to die" stay tellable apart — the fixes differ.
+                    val battery by BatteryState.reading.collectAsState()
+                    dev.orbit.dock.ui.face.BatteryDrain(
+                        drain = battery?.let {
+                            BatteryWatch.drainFor(it.level, it.charging)
+                        } ?: 1f,
                     )
                     // SPEAKING — the counterpart. The dock glowed when YOU talked
                     // and showed nothing when IT did. A centre-OUT bloom, the

@@ -1397,6 +1397,19 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           }
           return;
         }
+        // Battery (perceive/battery): the phone's own charge, published on CHANGE
+        // only. The dock's low-battery face + spoken warnings are entirely LOCAL
+        // (app-side BatteryWatch) — a dying phone is exactly when this link is
+        // least trustworthy, so nothing here is in that path. This is for
+        // visibility: "why did the dock go dark at 3am" is answerable afterwards.
+        if (msg.kind === 'battery') {
+          const b = msg.payload as { level?: number; charging?: boolean } | null;
+          if (typeof b?.level === 'number') {
+            const botId = getHub().resolveBot(msg.source);
+            console.log(`[battery] ${botId} ${b.level}%${b.charging ? ' charging' : ' discharging'}`);
+          }
+          return;
+        }
         if (msg.kind !== 'frame') return;
         const payload = msg.payload as PerceivePayload | null;
         if (!payload || !Array.isArray(payload.faces)) return;

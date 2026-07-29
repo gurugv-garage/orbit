@@ -38,11 +38,16 @@ import androidx.compose.ui.graphics.graphicsLayer
  *  | listening    | rim glow, breathing      (ListeningGlow) |
  *  | speaking     | centre bloom             (SpeakingBloom) |
  *  | disconnected | SATURATION — nothing else touches it     |
+ *  | low battery  | WARM AMBER FROM BELOW    (BatteryDrain)  |
  *  | mood         | eye/brow shape + accent                  |
  *
- * Listening and speaking are mutually exclusive by state. Disconnection can
- * legitimately coexist with anything, which is exactly why it must not share a
- * channel with them.
+ * Listening and speaking are mutually exclusive by state. Disconnection and low
+ * battery can legitimately coexist with anything — and with EACH OTHER (a dying
+ * phone drops its link) — which is exactly why neither may share a channel with
+ * the others. Battery deliberately does not take saturation (disconnection's)
+ * nor overall alpha (which disconnection also dims): a greyed-out face and a
+ * drained face must stay tellable apart, since the fixes differ — restart the
+ * Brain vs. plug in the phone.
  *
  * ListeningGlow's scar, heeded here: a colour tween that CHASED a per-frame
  * pulse target never caught up, and the rim settled at ~0.09 alpha — invisible.
@@ -170,4 +175,72 @@ fun ConnectionFade(
             }
         },
     ) { content() }
+}
+
+/**
+ * LOW BATTERY — a warm amber pooling up from the bottom of the screen, deepening
+ * as the charge falls.
+ *
+ * The dock lives on a phone that is often unplugged, and the phone dying is the
+ * one failure it can see coming and nobody else can. [BatteryWatch] speaks at a
+ * few thresholds; this is the CONTINUOUS half of that tell — the face keeps
+ * visibly tiring between the spoken warnings, so "how bad is it?" is answerable
+ * at a glance from across the room without waiting for the next line.
+ *
+ * Amber-from-below is its exclusive channel. Rising warmth reads as draining /
+ * running-down (and borrows the universal low-fuel colour) without touching
+ * saturation or alpha, both of which belong to [ConnectionFade] — a disconnected
+ * dock and a dying one must stay tellable apart, because the fixes differ.
+ *
+ * [drain] is 1f = healthy (renders NOTHING, no layer, no cost — the common case
+ * for a docked phone) down to ~0.35 at the bottom tier. The breathing pulse is
+ * slow and shallow: this is a condition to notice, not an alarm to panic at, and
+ * a strobing screen on a dock that lives in your peripheral vision is unbearable.
+ * Heeding ListeningGlow's scar: gate with the tween, apply the pulse directly.
+ */
+@Composable
+fun BatteryDrain(
+    drain: Float,
+    modifier: Modifier = Modifier,
+) {
+    // Tween the GATE (how present the effect is), so a level change eases in
+    // rather than popping a colour wash over the face.
+    val depth by animateFloatAsState(
+        targetValue = (1f - drain).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 1_200),
+        label = "battery-depth",
+    )
+    if (depth <= 0.001f) return // healthy: draw nothing at all
+
+    // Slow breath — ~5s, deliberately slower than the listening rim (alive, not
+    // urgent). Applied directly to the alpha, never as a tween target.
+    val breath by rememberInfiniteTransition(label = "battery-breath")
+        .animateFloat(
+            initialValue = 0.82f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 5_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "battery-breath",
+        )
+
+    val amber = Color(0xFFFFA726)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawBehind {
+                // A pool rising from the bottom edge. Its HEIGHT grows with depth
+                // (how far the charge has fallen), so the wash literally rises up
+                // the face as the battery empties.
+                val alpha = 0.42f * depth * breath
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, amber.copy(alpha = alpha)),
+                        startY = size.height * (1f - (0.30f + 0.55f * depth)),
+                        endY = size.height,
+                    ),
+                )
+            },
+    ) {}
 }
