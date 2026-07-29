@@ -848,6 +848,15 @@ export function speechWatchProcessor(
           detail: { fails, ok, streamId: ctx.streamId },
         });
       };
+      // LEVEL METER → the console's live tile. The two signals the endpointer already
+      // has and used to discard: `rms/peak` (raw energy) and `voiced` (the endpointer's
+      // own verdict against `floor`). They are NOT the same thing, and the cases where
+      // they disagree are the ones worth seeing — a clatter reads loud-but-unvoiced, and
+      // far-field speech reads voiced-but-under-floor (the sense node's PDM problem).
+      // Sent with `floor` so the console can draw the bar against the threshold actually
+      // in force, which moves under the dual floor when the bot is speaking.
+      // Bus-only + ephemeral: no snapshot record, no conv-event (10 Hz would swamp both).
+      detector.onLevel = (m) => { ctx.emit({ kind: 'audio-level', source: 'speech-watch', payload: m }); };
 
       // ── AUDIO ENRICHER (merged path) ── when wired, ONE context-aware pass over each batch
       // window replaces the two backgroundAudio calls: it lands the authoritative durable

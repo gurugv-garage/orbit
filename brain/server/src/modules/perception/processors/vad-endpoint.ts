@@ -70,7 +70,7 @@ const ENRICH_RING_MS = Number(process.env.PERCEPTION_ENRICH_RING_MS ?? 10_000);
 /** Silence this long after speech ends the utterance (endpoint). 1.3 s so natural
  *  mid-sentence pauses ("What time is the … meeting?") don't split a thought; the
  *  cost is ~0.6 s longer to commit after you actually stop. */
-const ENDPOINT_MS = Number(process.env.STT_ENDPOINT_MS ?? 1300);
+export const ENDPOINT_MS = Number(process.env.STT_ENDPOINT_MS ?? 1300);
 /** Ignore "utterances" shorter than this (clicks, stray noise). 180ms (was 350)
  *  so short real words — "hi", "yes", "no", "ok" — register as turns; 350 dropped
  *  a bare "hi" as noise. The engine's own confidence (no_speech_prob, Whisper only)
@@ -116,6 +116,13 @@ const ONSET_RMS = Number(process.env.STT_ONSET_RMS ?? 0.035);
  *  frame must NOT reset the onset run. Past this the run is considered broken (a
  *  clap's decay, or a gap between two claps) and the accumulator restarts. */
 const ONSET_GAP_TOLERANCE_MS = Number(process.env.STT_ONSET_GAP_TOLERANCE_MS ?? 90);
+/** LEVEL METER report interval, in ms of AUDIO consumed (not wall clock) — how often
+ *  the raw energy + voiced verdict are pushed to the console (onLevel). 100ms ≈ 10 Hz
+ *  on a live stream: fast enough to read as live, and ~3 frames per report so the
+ *  aggregation still means something. This rides the `perception` bus to every
+ *  subscribed browser, so it is deliberately NOT per-frame (33 Hz × every console ×
+ *  every source is real traffic for a debug meter). */
+const LEVEL_INTERVAL_MS = Number(process.env.STT_LEVEL_INTERVAL_MS ?? 100);
 
 // ─────────────────────────── MERGED ACOUSTIC BATCH (perception-to-brain merge) ───────────────────────────
 // The batch window feeds ONE context-aware interpreter call that replaces the two eager
@@ -268,6 +275,24 @@ export class UtteranceDetector {
   // decoder is audio silently vanishing. Fired at the same cadence as the console
   // warnings (first failure + every 200th).
   onDecodeTrouble?: (fails: number, ok: number) => void;
+  /** LEVEL hook (console meter): the raw per-frame energy and the endpointer's OWN
+   *  verdicts, throttled to LEVEL_INTERVAL_MS. Two DISTINCT signals that disagree in
+   *  exactly the interesting cases — a clatter is loud-but-not-voiced, far-field
+   *  speech is voiced-but-quiet — so both are reported, alongside the floor actually
+   *  in force (the dual floor moves when the bot speaks). `peak` is the max RMS since
+   *  the last report so a transient between reports isn't invisible at 10 Hz; `voiced`
+   *  is true if ANY frame in the interval passed the floor (same reason). Opt-in and
+   *  transport-free like the rest — the processor decides where it goes. */
+  onLevel?: (m: {
+    rms: number; peak: number; voiced: boolean; floor: number;
+    inSpeech: boolean; onset: boolean; speaking: boolean;
+  }) => void;
+  // LEVEL METER accumulators — aggregate every frame, report at LEVEL_INTERVAL_MS.
+  #lvlPeak = 0;         // max RMS since the last report (transients survive the throttle)
+  #lvlSum = 0;          // mean RMS over the interval (the bar's steady body)
+  #lvlN = 0;
+  #lvlVoiced = false;   // ANY frame passed the floor since the last report
+  #lvlAtMs = 0;         // AUDIO ms accumulated since the last report (not wall clock)
   #voicedMs = 0;        // CONTIGUOUS voiced ms for the onset (resets on a real gap; NOT cumulative)
   #onsetGapMs = 0;      // running silence within the voiced run (tolerated up to ONSET_GAP_TOLERANCE_MS)
   #onsetFired = false;
@@ -345,8 +370,33 @@ export class UtteranceDetector {
     const rms = Math.sqrt(sum / frame.length);
     // DUAL FLOOR: while the bot speaks, its own TTS residual would otherwise
     // score every frame voiced and block endpointing until the reply ends.
-    const floor = this.isSpeaking?.() ? SILENCE_RMS_SPEAKING : (this.silenceFloor ?? SILENCE_RMS);
+    const speaking = !!this.isSpeaking?.();
+    const floor = speaking ? SILENCE_RMS_SPEAKING : (this.silenceFloor ?? SILENCE_RMS);
     const voiced = rms >= floor;
+
+    // LEVEL METER: accumulate every frame, report at ~LEVEL_INTERVAL_MS. Aggregating
+    // (rather than sampling every Nth frame) is what keeps a 30ms transient visible at
+    // a 10 Hz report rate — sampling would simply miss it.
+    if (this.onLevel) {
+      this.#lvlSum += rms; this.#lvlN++;
+      if (rms > this.#lvlPeak) this.#lvlPeak = rms;
+      if (voiced) this.#lvlVoiced = true;
+      // Throttle on AUDIO time (frames consumed), not the wall clock: live RTP
+      // arrives in real time so the two agree, but a burst — a test feeding a
+      // second of PCM at once, or a reconnect flushing a backlog — would emit
+      // one report for the whole burst under a wall-clock gate, silently losing
+      // the meter exactly when audio is bunched up. Frames consumed is the
+      // honest denominator, and it makes the cadence reproducible.
+      this.#lvlAtMs += FRAME_MS;
+      if (this.#lvlAtMs >= LEVEL_INTERVAL_MS) {
+        this.onLevel({
+          rms: this.#lvlSum / this.#lvlN, peak: this.#lvlPeak, voiced: this.#lvlVoiced,
+          floor, inSpeech: this.#inSpeech, onset: this.#onsetFired, speaking,
+        });
+        this.#lvlSum = 0; this.#lvlN = 0; this.#lvlPeak = 0; this.#lvlVoiced = false;
+        this.#lvlAtMs = 0;
+      }
+    }
 
     // ENRICHER ring + trigger: every frame (voiced or not) lands in the ring;
     // the cheap trigger runs per frame and snapshots the ring when something acoustically

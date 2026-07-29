@@ -50,6 +50,17 @@ class PerceptionWiring(
     private val _audioLevel = MutableStateFlow(0f)
     val audioLevel: StateFlow<Float> = _audioLevel.asStateFlow()
 
+    /** VAD — Silero's SPEECH verdict, a different signal from [audioLevel]'s raw RMS
+     *  energy and shown separately on the status bar. Loud ≠ speech (a door slam is
+     *  a full level bar with VAD dark) and speech ≠ loud (quiet talking moves VAD
+     *  with barely any bar). It is also DEBOUNCED, not instantaneous: it latches on
+     *  after 3 frames over threshold and only releases after ~1.5s of real silence
+     *  (ENDPOINT_SILENCE_FRAMES), so it reads as "someone is talking", not "this
+     *  32ms frame had voice in it". This is the exact signal reported up to the
+     *  Brain via sendVad, so the lamp shows what the Brain is being told. */
+    private val _vadActive = MutableStateFlow(false)
+    val vadActive: StateFlow<Boolean> = _vadActive.asStateFlow()
+
     private val _pipelineStatus = MutableStateFlow("starting…")
     val pipelineStatus: StateFlow<String> = _pipelineStatus.asStateFlow()
 
@@ -147,6 +158,7 @@ class PerceptionWiring(
                         _audioLevel.value = event.level
                     }
                     is PerceptionEvent.VoiceActivity -> {
+                        _vadActive.value = event.active
                         controller.userVoice(event.active)
                         // Report BOTH VAD edges up: active=true HOLDS the listening window
                         // open (no ceiling while you talk), active=false (a real ~1.5s

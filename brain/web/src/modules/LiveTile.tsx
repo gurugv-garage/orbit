@@ -10,6 +10,84 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/station';
 import { useStationClient, useStationEvents } from '../lib/useStation';
 
+/** What the endpointer reports about the mic, ~10 Hz (see vad-endpoint onLevel). */
+type Level = { rms: number; peak: number; voiced: boolean; floor: number; inSpeech: boolean; onset: boolean; speaking: boolean };
+
+/**
+ * AudioMeter — the two audio signals, drawn as two DISTINCT things because they
+ * are two distinct things:
+ *
+ *   RMS (the bar)     raw mic energy. Says how loud the room is. Nothing more.
+ *   VOICED (the lamp) the endpointer's verdict: did this pass the silence floor.
+ *
+ * The bar carries a tick at the floor actually in force, so the disagreements are
+ * readable at a glance rather than from a log: a clatter is a tall bar with a dark
+ * lamp (loud, not speech to the endpointer); far-field speech is a short bar under
+ * the tick (someone IS talking and STT will never see it — the sense node's PDM
+ * case). The floor MOVES: while the bot speaks it jumps to the elevated
+ * SILENCE_RMS_SPEAKING so an interruption can endpoint mid-reply, and watching the
+ * tick jump is the cheapest way to see that dual floor working.
+ *
+ * `inSpeech` = an utterance is open (audio is being buffered for STT). `onset` =
+ * the separate, higher barge-in threshold has fired. Both are endpointer state, not
+ * energy — hence chips, not bars.
+ */
+function AudioMeter({ level, bottom = 36 }: { level: Level | null; bottom?: number }) {
+  if (!level) return null;
+  // Log-ish scale: speech lives ~0.01-0.15, so a linear 0..1 bar would render every
+  // normal utterance as a barely-visible stub and make the floor tick invisible.
+  const pos = (v: number) => Math.max(0, Math.min(1, Math.log10(Math.max(v, 1e-4) / 1e-4) / Math.log10(1 / 1e-4)));
+  const pct = (v: number) => `${(pos(v) * 100).toFixed(1)}%`;
+  const lamp = level.voiced ? (level.onset ? '#ff9d5c' : '#7fe08c') : '#2a3550';
+  return (
+    <div style={{ position: 'absolute', left: 8, right: 8, bottom, pointerEvents: 'none' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
+        <span title={level.voiced ? 'voiced — above the silence floor' : 'below the silence floor'}
+          style={{ width: 8, height: 8, borderRadius: 50, background: lamp, boxShadow: level.voiced ? `0 0 6px ${lamp}` : 'none', flex: 'none' }} />
+        <span className="mono" style={{ fontSize: 10, color: '#cbd5e1', textShadow: '0 1px 2px #000' }}>
+          {level.voiced ? 'voiced' : 'silent'}
+        </span>
+        {level.inSpeech && <span style={{ fontSize: 10, color: '#7fe08c', textShadow: '0 1px 2px #000' }}>● utterance</span>}
+        {level.onset && <span style={{ fontSize: 10, color: '#ff9d5c', textShadow: '0 1px 2px #000' }}>⚡ onset</span>}
+        {level.speaking && <span style={{ fontSize: 10, color: '#6aa2ff', textShadow: '0 1px 2px #000' }}>🔊 bot speaking</span>}
+        <span className="mono" style={{ marginLeft: 'auto', fontSize: 10, color: '#8aa', textShadow: '0 1px 2px #000' }}>
+          {level.rms.toFixed(3)}
+        </span>
+      </div>
+      {/* RMS bar: mean body + a peak marker (a 30ms transient would otherwise be
+          invisible at a 10 Hz report rate), with the live floor as a tick. */}
+      <div style={{ position: 'relative', height: 6, borderRadius: 3, background: 'rgba(7,10,17,0.72)', overflow: 'hidden' }}
+        title={`rms ${level.rms.toFixed(4)} · peak ${level.peak.toFixed(4)} · floor ${level.floor.toFixed(4)}`}>
+        <div style={{ position: 'absolute', inset: 0, width: pct(level.rms), background: level.voiced ? '#7fe08c' : '#4a5876', transition: 'width 90ms linear' }} />
+        <div style={{ position: 'absolute', top: 0, bottom: 0, left: pct(level.peak), width: 2, background: '#e8eefc', opacity: 0.85 }} />
+        <div style={{ position: 'absolute', top: -1, bottom: -1, left: pct(level.floor), width: 1, background: '#ffd66b', opacity: 0.95 }} />
+      </div>
+    </div>
+  );
+}
+
+/** Subscribe to this stream's ~10 Hz audio-level results; null until one arrives
+ *  (a video-only source never emits any, so the meter simply stays hidden). Also
+ *  self-clears if the reports stop — a stale frozen bar reads as a live silent
+ *  room, which is exactly the wrong thing to believe. */
+function useLevel(streamId: string): Level | null {
+  const [level, setLevel] = useState<Level | null>(null);
+  const atRef = useRef(0);
+  useStationEvents('perception', useCallback((e) => {
+    if (e.kind !== 'audio-level') return;
+    const r = e.payload as { streamId?: string; payload?: Level } | null;
+    if (r?.streamId !== streamId || !r.payload) return;
+    atRef.current = Date.now();
+    setLevel(r.payload);
+  }, [streamId]));
+  useEffect(() => {
+    setLevel(null); atRef.current = 0;
+    const t = setInterval(() => { if (atRef.current && Date.now() - atRef.current > 1500) setLevel(null); }, 500);
+    return () => clearInterval(t);
+  }, [streamId]);
+  return level;
+}
+
 export function LiveTile({ streamId, label, decoded }: { streamId: string; label: string; decoded?: boolean }) {
   // Decoded sources (the rover's binary /sense ingest) aren't SFU producers —
   // there's no WebRTC track to consume, so the recvonly PC would wait for a
@@ -28,6 +106,10 @@ export function LiveTile({ streamId, label, decoded }: { streamId: string; label
 function DecodedTile({ streamId, label }: { streamId: string; label: string }) {
   const [tick, setTick] = useState(0);
   const [ok, setOk] = useState(false);
+  // The meter matters MORE here: the rover's PDM mic runs its own silence floor
+  // (SENSE_SILENCE_FLOOR), and "why did the rover not hear that" is exactly a
+  // bar-vs-tick question.
+  const level = useLevel(streamId);
   useEffect(() => {
     // slow probe until the first frame; brisk once flowing.
     const t = setInterval(() => setTick((n) => n + 1), ok ? 200 : 1000);
@@ -58,6 +140,8 @@ function DecodedTile({ streamId, label }: { streamId: string; label: string }) {
       <div style={{ position: 'absolute', top: 6, left: 8, fontSize: 12, color: '#cbd5e1', textShadow: '0 1px 2px #000' }}>
         <span className="mono">{label}</span> <span style={{ opacity: 0.6 }}>· decoded</span>
       </div>
+      {/* No button row on this tile, so the meter sits at the bottom edge. */}
+      <AudioMeter level={level} bottom={8} />
     </div>
   );
 }
@@ -81,6 +165,10 @@ function SfuTile({ streamId, label }: { streamId: string; label: string }) {
   // from "nothing flowing" — an audio-only bot is working, just has no picture.
   const [videoFlowing, setVideoFlowing] = useState(false);
   const [audioFlowing, setAudioFlowing] = useState(false);
+  // The Brain's OWN read of this mic — deliberately not the browser's. This is the
+  // audio the endpointer actually gates STT on, which is the question being asked
+  // when someone stares at this tile wondering why the bot didn't hear them.
+  const level = useLevel(streamId);
 
   const join = useCallback(() => {
     pcRef.current?.close();
@@ -191,6 +279,9 @@ function SfuTile({ streamId, label }: { streamId: string; label: string }) {
           </div>
         </div>
       )}
+      {/* After the scrim so the meter stays readable on an audio-only bot — that is
+          precisely the case where the audio signals are the only thing to look at. */}
+      <AudioMeter level={level} />
       {/* Audio is OFF by default (mic↔speaker feedback). Explicit per-tile enable. */}
       <button
         onClick={() => setAudioOn((a) => !a)}

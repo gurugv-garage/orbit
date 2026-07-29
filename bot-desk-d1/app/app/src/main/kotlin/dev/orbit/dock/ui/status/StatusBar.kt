@@ -43,6 +43,9 @@ import dev.orbit.dock.ui.face.Speaker
 @Composable
 fun StatusBar(
     audioLevel: Float,
+    /** Silero's speech verdict — a SEPARATE signal from [audioLevel] (raw energy),
+     *  shown as its own lamp beside the level bar. See PerceptionWiring.vadActive. */
+    vadActive: Boolean = false,
     speaker: Speaker,
     micOn: Boolean,
     camOn: Boolean,
@@ -66,7 +69,14 @@ fun StatusBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        VadBar(level = audioLevel)
+        // Two signals, two indicators: the bar is raw mic ENERGY, the lamp is the
+        // SPEECH verdict. Adjacent so a disagreement (loud room / dark lamp, or a
+        // quiet talker moving the lamp with almost no bar) reads at a glance.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LevelBar(level = audioLevel)
+            Spacer(modifier = Modifier.width(6.dp))
+            VadLamp(active = vadActive)
+        }
         SpeakerIndicator(speaker, onClick = onWakeClick)
         MicCamIndicator(
             micOn = micOn, micReady = micReady, camOn = camOn,
@@ -132,8 +142,13 @@ private fun LinkDot(label: String, up: Boolean, sub: String? = null) {
     }
 }
 
+/**
+ * The raw mic LEVEL (RMS), 8 bars. Named VadBar until 2026-07-29, which was simply
+ * wrong — it has never had a VAD input; it renders energy. The speech verdict is
+ * [VadLamp], right beside it.
+ */
 @Composable
-private fun VadBar(level: Float) {
+private fun LevelBar(level: Float) {
     val bars = 8
     val lit = (level.coerceIn(0f, 1f) * bars).toInt()
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -154,6 +169,31 @@ private fun VadBar(level: Float) {
             )
             if (i != bars - 1) Spacer(modifier = Modifier.width(2.dp))
         }
+    }
+}
+
+/**
+ * SPEECH detected (Silero VAD) — the boolean the phone also reports to the Brain.
+ * A lamp, not a bar, because it is a verdict rather than a magnitude, and because
+ * it is debounced (~1.5s release) so it reads as "someone is talking".
+ */
+@Composable
+private fun VadLamp(active: Boolean) {
+    val color = if (active) Color(0xFF7FE08C) else Color.White.copy(alpha = 0.15f)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .height(7.dp)
+                .width(7.dp)
+                .clip(RoundedCornerShape(50))
+                .background(color),
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            "voice",
+            fontSize = 10.sp,
+            color = if (active) color.copy(alpha = 0.95f) else Color.White.copy(alpha = 0.3f),
+        )
     }
 }
 

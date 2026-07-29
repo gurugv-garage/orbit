@@ -21,6 +21,9 @@ export type PerceptionResultKind =
   | 'scene'         // scene/object summary — { labels }
   | 'attention'     // gaze/attention — { onRobot, confidence }
   | 'watcher-event' // a dynamic watcher fired — { goal, detail }
+  | 'audio-level'   // live mic meter (~10 Hz) — { rms, peak, voiced, floor, inSpeech, onset, speaking }
+                    // EPHEMERAL: a console-only signal. Unlike every other kind it asserts
+                    // nothing durable, is never snapshotted, and must not ground the agent.
   | (string & {});
 
 export interface PerceptionResult {

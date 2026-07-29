@@ -598,6 +598,7 @@ fun BotScreen() {
     val micMuted by controller.micMuted.collectAsState()
     val camMuted by controller.camMuted.collectAsState()
     val audioLevel by wiring.audioLevel.collectAsState()
+    val vadActive by wiring.vadActive.collectAsState()
     val pipelineStatus by wiring.pipelineStatus.collectAsState()
     val transcript by wiring.transcript.collectAsState()
     // LIVE interim (partial) user-speech caption streamed from the station while the
@@ -1184,6 +1185,7 @@ fun BotScreen() {
             DevBarHost(controller = controller)
             StatusBar(
                 audioLevel = audioLevel,
+                vadActive = vadActive,
                 speaker = speaker,
                 // The icon reflects the user's INTENT (micMuted), so a mute tap
                 // visibly flips it — the whole point of the toggle. (Previously bound

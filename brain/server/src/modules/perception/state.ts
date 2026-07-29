@@ -68,6 +68,15 @@ export class PerceptionState {
         }
         break;
       // other kinds fold in as processors land (addressing, speaker, …)
+      // DENY BY DEFAULT: a kind we don't fold changes NOTHING in the state, so
+      // falling through to #broadcast would republish a byte-identical aggregate
+      // (bar `lastUpdated`) to every console. That is not merely wasteful — it
+      // scales with the emitting kind's rate, so an ephemeral high-rate kind like
+      // `audio-level` (~10 Hz/stream, console meter) would turn into a 10 Hz
+      // full-world-state storm. PerceptionResultKind is deliberately open-ended
+      // (result.ts), so this must be a guard, not a list to keep in sync.
+      default:
+        return;
     }
 
     s.lastUpdated = r.ts;
