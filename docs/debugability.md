@@ -87,7 +87,12 @@ for it to happen naturally. Companion to [observability.md](observability.md)
 
 ## Kill-switches & thresholds (config console `/#config` or env)
 
-- `brainBargeHold=false` — disable the barge polite-pause.
+- `brainBargeHold=false` — disable the barge reflex (v2: duck-on-onset +
+  cut-on-sustained; key name predates the duck).
+- `BARGE_SUSTAIN_MS` (700) — cumulative loud ms that CONFIRMS a barge (cuts the
+  reply); `BARGE_DUCK_RELEASE_MS` (1500) — un-duck timer when no confirm comes.
+- `STT_MIN_CONFIDENCE` (0.90) — finals under this are recorded + shown as
+  `dropped · low-confidence` in the Studio but never become turns.
 - `brainVoiceStop=false` — disable reflex voice-stop/dismiss.
 - `brainThinkingMerge=false` — disable merge-supersede while thinking.
 - `STT_ECHO_GATE=1` — re-enable the echo mute (kills barge audio; default off).

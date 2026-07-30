@@ -148,17 +148,17 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
       (WebRTC ADM, VOICE_COMMUNICATION + HW AEC; verified on-device via the
       STT-based AEC self-test in the dev DEBUG tab — dock speaks a full passage
       with STT armed through it, STT transcribes nothing). See `WebRtcAudio.kt`.
-- [~] Voice barge-in during TTS — **wired but dormant**, blocked on the VAD fix
-      below. The trigger (VAD hit during TTS → stop TTS + re-listen) is in
-      `PerceptionPipeline.runVad`; the AEC keeps the mic open during TTS so it
-      can work. An RMS-loudness stopgap was tried and reverted: AEC leaves
-      variable residual energy (mic RMS ~0.02–0.19 during TTS), so a loudness
-      threshold self-interrupts unpredictably. VAD (like STT) keys on
-      speech-structure, which AEC removes — the correct, robust signal.
-- [ ] **Fix Silero VAD** (unblocks barge-in) — broken since initial import: LSTM
-      state diverges (magnitude ~30) and probability is frozen ~0.0005 for any
-      input (incl. a synthetic full-scale signal). Likely the state round-trip
-      layout in `SileroVad.kt` or the V5 context-window input requirement.
+- [x] Voice barge-in during TTS — **DONE 2026-07-30, server-side** (barge v2:
+      duck → confirm → stop). The phone-local Silero path envisioned here was
+      never viable (the local mic tap is pre-APM raw — bytecode-verified); the
+      shipped trigger is the STATION's endpointer: speech onset ducks the reply's
+      volume, 700ms of sustained loud voice cuts it and the utterance runs as a
+      normal turn against history amended to what was actually spoken.
+      docs/findings/barge-in-findings.md §v2.
+- [ ] Fix Silero VAD (UX-sensor only now — barge-in no longer needs it): LSTM
+      state diverges (magnitude ~30), probability frozen ~0.0005 for any input.
+      Likely the state round-trip layout in `SileroVad.kt` or the V5
+      context-window input requirement. Fix or delete with the dead wake path.
 
 ### 2.2 Multi-node (2+ phones)
 - [ ] Deploy second phone with same app, different room ID
@@ -395,10 +395,8 @@ or **shared**.
 - [x] **(D) `remember` + `recall_memory` tools** — DONE. The brain has
   remember/recall_memory/inspect_memory/update/forget tools over the (A) store, with
   semantic + structured recall. Builds on (A) as planned.
-- [~] **(F) Voice barge-in during TTS** — wired, blocked on the VAD fix. WebRTC
-  AEC keeps the mic open during TTS (the hard part, done). The RMS-threshold
-  approach envisioned here was tried and reverted — AEC residual energy makes
-  loudness self-interrupt; VAD (speech-structure) is the right detector. See §2.1.
+- [x] **(F) Voice barge-in during TTS** — DONE 2026-07-30 server-side (duck →
+  confirm → stop; see §2.1 and docs/findings/barge-in-findings.md §v2).
 - [ ] **(G) Smaller APK / signed release build** — S. ABI splits, drop
   unused WebRTC dep, R8 minification, signing config. 245 MB → ~80 MB.
   Required to share the app with anyone outside this laptop.

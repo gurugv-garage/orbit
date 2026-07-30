@@ -108,12 +108,14 @@ object WebRtcAudio {
     // NOT set by the JavaAudioDeviceModule builder flags (those are the hardware effects);
     // they come from the constraints handed to createAudioSource.
     //
-    // ⚠️ A bare MediaConstraints() does NOT mean "libwebrtc's sensible defaults" — MEASURED
-    // on a Redmi 6 Pro 2026-07-30, it means NOTHING IS ON. The engine's own line reads
-    // `ApplyOptions: AudioOptions {audio_jitter_buffer_max_packets: 50, …}` with no aec/ns/
-    // agc/hf at all; setting the four keys below gives `AudioOptions {aec: 1, agc: 1, ns: 1,
-    // hf: 1, …}`. libwebrtc M125 applies no audio-processing defaults of its own, so for as
-    // long as this app passed bare constraints the station was fed UNCANCELLED mic.
+    // MEASURED on a Redmi 6 Pro 2026-07-30, with libwebrtc's own logging enabled from init
+    // (see ensureNativeInit): the engine applies its OWN defaults at startup — the init-time
+    // ApplyOptions line reads `AudioOptions {aec: 1, agc: 1, ns: 1, hf: 1, swap: 0, …}` on a
+    // BARE MediaConstraints() too. Setting the four keys below therefore mostly makes the
+    // config EXPLICIT and greppable rather than changing it. (An earlier read claimed the
+    // bare path left everything off — that was an artefact of enabling logging only after
+    // init, which hides the defaults; MediaStreamer.apmConstraintsExplicit carries the same
+    // correction.)
     //
     // Changing one of these is still a MEASURED decision, not a free knob — NS gates quiet
     // room audio the perception pipeline may want, and AGC sits in front of every RMS
@@ -472,36 +474,37 @@ object WebRtcAudio {
         }
     }
 
+    /** The fill half of [drainTts]. Caller holds [ttsLock]. */
     private fun drainTtsLocked(dst: java.nio.ByteBuffer, want: Int) {
-            if (ttsPaused) { putSilence(dst, want); return }
-            // PRIMING: while withholding playback to build the jitter cushion, output
-            // pure silence. Resume draining only once enough is queued (or the tail
-            // is so small it's clearly the final bit — don't strand the last words).
-            if (ttsPriming) {
-                val q = queuedBytesLocked()
-                if (q >= PREBUFFER_BYTES) ttsPriming = false
-                else { putSilence(dst, want); return }
-            }
-            var filled = 0
-            while (filled < want) {
-                var head = ttsHead
-                if (head == null || ttsHeadPos >= head.size) {
-                    head = ttsChunks.poll()
-                    ttsHead = head; ttsHeadPos = 0
-                    if (head == null) {
-                        // Queue ran dry mid-playback (a sentence boundary, the next
-                        // sentence not yet synthesized). Re-enter priming so we wait
-                        // for a fresh cushion before resuming — turning a stutter into
-                        // a slightly later, smooth resume instead of a blip.
-                        ttsPriming = true
-                        break
-                    }
+        if (ttsPaused) { putSilence(dst, want); return }
+        // PRIMING: while withholding playback to build the jitter cushion, output
+        // pure silence. Resume draining only once enough is queued (or the tail
+        // is so small it's clearly the final bit — don't strand the last words).
+        if (ttsPriming) {
+            val q = queuedBytesLocked()
+            if (q >= PREBUFFER_BYTES) ttsPriming = false
+            else { putSilence(dst, want); return }
+        }
+        var filled = 0
+        while (filled < want) {
+            var head = ttsHead
+            if (head == null || ttsHeadPos >= head.size) {
+                head = ttsChunks.poll()
+                ttsHead = head; ttsHeadPos = 0
+                if (head == null) {
+                    // Queue ran dry mid-playback (a sentence boundary, the next
+                    // sentence not yet synthesized). Re-enter priming so we wait
+                    // for a fresh cushion before resuming — turning a stutter into
+                    // a slightly later, smooth resume instead of a blip.
+                    ttsPriming = true
+                    break
                 }
-                val n = minOf(want - filled, head.size - ttsHeadPos)
-                dst.put(head, ttsHeadPos, n)
-                ttsHeadPos += n; filled += n
             }
-            putSilence(dst, want - filled) // pad this callback's remainder
+            val n = minOf(want - filled, head.size - ttsHeadPos)
+            dst.put(head, ttsHeadPos, n)
+            ttsHeadPos += n; filled += n
+        }
+        putSilence(dst, want - filled) // pad this callback's remainder
     }
 
     /** Drop any TTS PCM not yet rendered (barge-in / stop). Playback goes silent
