@@ -689,6 +689,10 @@ export interface TranscriptApi {
    *  talking — fired after ~240ms of sustained voice, long before the final).
    *  Drives the barge-in "polite pause": hold TTS while the bot is mid-reply. */
   onSpeechStart(fn: (e: { botId: string; at: number }) => void): void;
+  /** the brain calls this once to receive BARGE-CONFIRM events: SUSTAIN_MS of
+   *  cumulative loud audio inside one utterance, only ever after its onset —
+   *  a real interruption, not a cough. The brain cuts the ducked reply on it. */
+  onSpeechSustained(fn: (e: { botId: string; at: number; loudMs: number }) => void): void;
   /** the brain registers HOW to check "is bot X in a listening/followup turn" — the
    *  gate that decides whether interims are produced at all (bounds the GPU cost to
    *  active turns, not ambient speech). Until set, NO interims fire. */
@@ -844,6 +848,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   let interimHandler: ((t: InterimTranscript) => void) | undefined;
   let listeningResolver: ((botId: string) => boolean) | undefined;
   let speechStartHandler: ((e: { botId: string; at: number }) => void) | undefined;
+  let speechSustainedHandler: ((e: { botId: string; at: number; loudMs: number }) => void) | undefined;
   // Echo-gate: a bot is "speaking" while its TTS plays AND for a short tail after
   // (TTS reverb + AEC settle still leak into the mic just after speech-status off).
   // Map botId → epoch ms until which it counts as speaking.
@@ -917,6 +922,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
     },
     onInterim: (fn) => { interimHandler = fn; },
     onSpeechStart: (fn) => { speechStartHandler = fn; },
+    onSpeechSustained: (fn) => { speechSustainedHandler = fn; },
     setListeningResolver: (fn) => { listeningResolver = fn; },
   };
   // AUDIO ENRICHER (production split, docs/findings/recall-reliability.md): each
@@ -980,9 +986,12 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
     (e) => bgAddressedHandler?.({ botId: e.botId, directive: e.directive, transcript: e.text, conf: e.conf }),
     registerEnrichPathSink, // live speech / non-speech trigger gates → each detector
     voiceId, // 🎙→👤 voice fingerprint on finals (observe-only)
-    // SPEECH ONSET → brain (barge-in "polite pause"): someone started talking —
-    // if the bot is mid-reply the brain holds its TTS until the final decides.
+    // SPEECH ONSET → brain (barge-in duck): someone started talking —
+    // if the bot is mid-reply the brain ducks its TTS while the confirm decides.
     (e) => speechStartHandler?.(e),
+    // BARGE CONFIRM → brain: sustained loud voice proved a real interruption —
+    // the brain cuts the ducked reply outright.
+    (e) => speechSustainedHandler?.(e),
     // CAPTURE-TIME echo measurement (observe-only): did this utterance's AUDIO
     // overlap the bot's own TTS, and did the voice outlive the speaker?
     (botId, from, to) => ({ overlapMs: ttsOverlapMs(botId, from, to), ttsEnd: ttsEndFor(botId, from, to) }),

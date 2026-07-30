@@ -193,6 +193,10 @@ class PerceptionWiring(
                         // Debug AEC self-test is handled in BotScreen (it owns
                         // the Speaker). Nothing to do here; keeps when exhaustive.
                     }
+                    is PerceptionEvent.RunApmProbe -> {
+                        // Debug APM probe is handled in BotScreen (it owns the
+                        // MediaStreamer). Nothing to do here; keeps when exhaustive.
+                    }
                     is PerceptionEvent.WakeWord -> {
                         // Tap (or a debug/dev wake) = the user TOGGLING addressed
                         // listening. Report it up (onWake → agent.addressed()); the

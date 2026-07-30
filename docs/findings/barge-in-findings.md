@@ -71,6 +71,40 @@ No server needed. A **local loopback** of two PeerConnections, in-process:
 ~6× lower peak, ~5× lower RMS, and the dock's voice is no longer recognizable
 speech → VAD won't fire on it → **barge-in stops self-interrupting**.
 
+> ### ⚠️ Correction (2026-07-30): the numbers are real, the mechanism above is not
+>
+> Both WAVs in that table were written from `SamplesReadyCallback`
+> (`EchoLoopTest.kt:108`) — and that callback is **upstream of WebRTC's APM**, so
+> AEC3 provably never touched either recording. Verified in the shipped bytecode
+> (`io.github.webrtc-sdk:android:125.6422.07`,
+> `WebRtcAudioRecord$AudioRecordThread.run()`): `AudioRecord.read` @366 →
+> `audioBufferCallback.onBuffer` @584 → `nativeDataIsRecorded` @630 (native copies
+> into its own buffer; the APM runs downstream, no write-back) →
+> `samplesReadyCallback(Arrays.copyOfRange(byteBuffer…))` @684.
+>
+> So "WebRTC's software AEC (AEC3) is far stronger — IF it gets the reference" is
+> not what this table shows. The 5× is more likely the **device HAL's own**
+> voice-comm canceller: rendering TTS through WebRTC moved it onto the voice-comm
+> playout endpoint the HAL references, where `TextToSpeech` on the media path was
+> not (this doc's own "same endpoint" rule). Render level/route is a second
+> candidate. Neither has been isolated.
+>
+> **What this changes.** Routing TTS through WebRTC's render is still right — it
+> is what makes the *published* track clean, and the APM does run on that track.
+> But step 2 of "productionize" below **cannot work as written**: feeding
+> `SamplesReadyCallback` into `MicCapture` yields the raw mic no matter how the
+> loopback is arranged, so local VAD keeps hearing the dock at ~0.98 and
+> `BARGE_IN_ENABLED` must stay false. A post-APM tap needs
+> `ExternalAudioProcessingFactory.setCapturePostProcessing` (wired via
+> `PeerConnectionFactory.Builder.setAudioProcessingFactory`, both present in this
+> AAR), or the trigger moves Brain-side onto the streamed audio.
+>
+> Re-measure with `ApmProbe` (`adb shell am broadcast -a
+> dev.orbit.dock.debug.APMPROBE`, run while the dock is speaking): it prints
+> libwebrtc's resolved `ApplyOptions` line, the APM's `echoReturnLoss`/ERLE off the
+> published source, and the raw-tap RMS to compare against the Brain's turn-audio
+> for the same span.
+
 ## What's left: productionize
 
 Make the dock's **real** TTS + mic run through this loopback permanently (not
@@ -88,3 +122,49 @@ just the test):
 
 Debug harness lives in `EchoLoopTest.kt` + `LoopbackProbe.kt`
 (`adb shell am broadcast -a dev.orbit.dock.ECHO_LOOP` / `…LOOPBACK_PROBE`).
+
+---
+
+## v2 SHIPPED: duck → confirm → stop (2026-07-30)
+
+The polite-pause hold machine (pause TTS on onset, then resolve resume/cancel/
+yield with timers, a cooldown and a words-heard split) is REPLACED. The wrong
+case is now cheap instead of managed:
+
+```
+onset  (240ms contiguous ≥ ONSET_RMS, unchanged clap-reject gate)
+   → DUCK: taper playback volume to 12% over ~450ms (WebRtcAudio gain ramp
+     inside the TTS drain — nothing pauses, playback keeps moving)
+sustained  (BARGE_SUSTAIN_MS=700ms CUMULATIVE loud in the same utterance —
+     word gaps don't reset it; vad-endpoint `onSpeechSustained`)
+   → CONFIRMED: cut the reply outright + open listening (barge-yield). The
+     final then runs as a NORMAL turn; stop-intent stays only as the cheap
+     pre-gate — the LLM answers "stop" itself if that misses.
+neither
+   → release timer (BARGE_DUCK_RELEASE_MS=1500) fades volume back. No
+     cooldown, no yield, no timeout split: noise can't stop a reply because
+     nothing stops on noise.
+```
+
+**Honest history:** the phone reports each sentence's PLAYBACK completion
+(`tts-spoken`, echoing the speak frame's turnId+seq); on a confirmed barge the
+session rewrites the cut reply's assistant message to the spoken prefix +
+`[interrupted here — the rest was never spoken aloud]` (sanitizeHistory seam).
+Verified sentence-exact live: 10 tts-spoken reports ⇒ history reads "One. …
+Ten. [interrupted …]".
+
+**Volume always comes back** (explicit requirement): the release frame, a gain
+reset on every cut/stop/new-reply, and a 6s failsafe timer on the phone.
+
+Live rounds (laptop-speaker driver, conv-events ground truth): 2/2 sustained
+barges confirmed at loudMs=720 and cut ~0.85s after duck (barge text ran as a
+turn at conf .98); 2/2 short "hey" bursts left the reply playing (one duck →
+timeout release, one no-onset at all). A quiet "Hey." at conf .886 was
+withheld by the STT_MIN_CONFIDENCE=0.90 floor (records + Studio row, never a
+turn) — the accepted tradeoff: a sub-90% "stop" transcript can't dismiss, the
+sustain path cuts instead.
+
+**Status: shipped + first human test positive; still under observation** —
+open watch items: sustained ROOM chatter over a reply WILL cut it (accepted
+for now; `BARGE_SUSTAIN_MS` or the addressed score are the levers), and the
+one-word duck is deliberately coin-flip at laptop-replay levels.

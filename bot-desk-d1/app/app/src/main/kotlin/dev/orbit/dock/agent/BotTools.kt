@@ -199,14 +199,20 @@ class BotTools(
      * set it. Sanitized like [speak].
      */
     @JvmOverloads
-    fun speakSentence(text: String, onPlaybackStart: (() -> Unit)? = null): String {
+    fun speakSentence(
+        text: String,
+        onPlaybackStart: (() -> Unit)? = null,
+        /** Speak-frame identity (turnId+seq) — carried to TTS so playback progress
+         *  reports upstream as `tts-spoken` (the barge-cut spoken-prefix truth). */
+        meta: dev.orbit.dock.tts.UtteranceMeta? = null,
+    ): String {
         val clean = sanitizeForSpeech(text)
         if (clean.isBlank()) return "ok"
         Timber.i("tool.speakSentence: \"$clean\"")
         spokeThisTurn.set(true)
         lastSpoken = if (lastSpoken.isNullOrBlank()) clean else "$lastSpoken $clean"
         face.speak()
-        tts.enqueueSentence(clean, onPlaybackStart)
+        tts.enqueueSentence(clean, onPlaybackStart, meta)
         return "spoken"
     }
 
@@ -380,6 +386,14 @@ class BotTools(
     fun holdSpeech(hold: Boolean): String {
         Timber.i("tool.holdSpeech hold=$hold")
         if (hold) tts.pause() else tts.resume()
+        return "ok"
+    }
+
+    /** Barge v2: taper the reply's volume down/up (nothing pauses — playback keeps
+     *  moving under the dip). WebRtcAudio owns the ramp + its own failsafe restore. */
+    fun duckSpeech(on: Boolean): String {
+        Timber.i("tool.duckSpeech on=$on")
+        dev.orbit.dock.perception.WebRtcAudio.duckTts(on)
         return "ok"
     }
 

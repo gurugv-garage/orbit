@@ -44,8 +44,8 @@ export const fmtT = (ms: number) =>
 
 /** verdicts that mean "something was silently eaten" — the rows this view exists for. */
 const BAD = new Set(['voiced-fraction', 'min-utterance', 'hallucination', 'beep-artifact',
-  'low-conf-backchannel', 'no-words', 'skip:garbage', 'skip:no-words', 'skip:not-addressed',
-  'skip:stale', 'skip:dismissed', 'stt:unreachable']);
+  'low-conf-backchannel', 'no-words', 'low-confidence', 'skip:garbage', 'skip:no-words',
+  'skip:not-addressed', 'skip:stale', 'skip:dismissed', 'stt:unreachable']);
 const GOOD = new Set(['RAN-TURN', 'drain:ran', 'wake', 'wake+command']);
 
 /** Plain-language WHY for a brain verdict — the ✕/✓ must explain itself. */

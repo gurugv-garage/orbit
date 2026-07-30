@@ -24,6 +24,10 @@ import timber.log.Timber
  *                                                                # inject a final transcript
  *                                                                # (drives the agent as if heard)
  *   adb shell am broadcast -a dev.orbit.dock.debug.SPEAKING -e active true|false
+ *   adb shell am broadcast -a dev.orbit.dock.debug.APMPROBE     # is WebRTC's APM on?
+ *                                                                # what is it removing? is the
+ *                                                                # on-device tap in front of it?
+ *                                                                # (run while the dock talks)
  *   adb shell am broadcast -a dev.orbit.dock.debug.PAUSETTS   # hold TTS mid-reply
  *   adb shell am broadcast -a dev.orbit.dock.debug.RESUMETTS  # continue where held
  *   adb shell am broadcast -a dev.orbit.dock.debug.FEEDBACK -e reason "head didn't move"
@@ -59,6 +63,14 @@ object DebugTestReceiver {
                         // Silence residual → A1 works in the real ADM. (AecPocTest.kt)
                         Timber.i("DEBUG aec-poc test")
                         (ctx ?: context).let { dev.orbit.dock.perception.AecPocTest.run(it) }
+                    }
+                    "${PREFIX}APMPROBE" -> {
+                        // Is WebRTC's APM on (and with what), how much is its echo
+                        // canceller removing, and is the on-device tap in front of it?
+                        // Logs under APM:* + libwebrtc:*; run it while the dock TALKS.
+                        // (ApmProbe.kt — BotScreen owns the MediaStreamer it needs.)
+                        Timber.i("DEBUG apm probe")
+                        PerceptionBus.emit(PerceptionEvent.RunApmProbe)
                     }
                     "${PREFIX}AECPROD" -> {
                         // A1 PROD loopback test: feed a probe through the REAL
@@ -175,6 +187,7 @@ object DebugTestReceiver {
             addAction("${PREFIX}ECHOLOOP")
             addAction("${PREFIX}AECPOC")
             addAction("${PREFIX}AECPROD")
+            addAction("${PREFIX}APMPROBE")
             addAction("${PREFIX}STOP")
             addAction("${PREFIX}SAY")
             addAction("${PREFIX}SPEAKING")

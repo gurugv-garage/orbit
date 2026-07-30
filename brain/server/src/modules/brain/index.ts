@@ -718,64 +718,42 @@ export function brainModule(w: BrainWiring): StationModule {
           sttFinalAt: u.sttFinalAt, detail: { mode, tier: u.confTier ?? '?' },
         });
       };
-      // ── BARGE-IN "POLITE PAUSE" ── someone starts talking while the bot is
-      // mid-reply (speech ONSET from the station VAD, ~240ms of sustained voice —
-      // long before the STT final) → HOLD the bot's TTS so the rest of their
-      // utterance lands on silence. Overlapped speech wrecks STT (live 2026-07-15:
-      // "WAIT" over the bot's own story transcribed as "Hey", so stop-intent
-      // never saw it). The final then decides at the trace() chokepoint:
-      // stop/dismiss/supersede cancel outright (their `cancelled` frame kills the
-      // audio — no resume), anything else RELEASES the hold and the reply
-      // continues (content waits in the busy queue for settle, as always). If no
-      // final ever lands (a bump, brief noise), the timeout resumes playback.
-      // Kill-switch: brainBargeHold=false. Requires STT_ECHO_GATE unset (the
-      // default): the echo-gate drops mic audio while the bot speaks — the
-      // very audio that triggers and resolves the hold.
-      // `heardWords` = did the STT produce ANY intelligible words during this hold?
-      // It decides the timeout outcome (see resolveBargeHold): words-but-no-stop is
-      // an ambiguous interruption (yield), no words at all is noise (resume).
-      const bargeHolds = new Map<string, { at: number; timer: NodeJS.Timeout; heardWords: boolean }>();
-      const BARGE_MAX_HOLD_MS = 6_000;
-      // After a RESUMED hold, ignore new onsets briefly: in a noisy room every
-      // ambient utterance would otherwise re-hold the reply and it plays in
-      // fragments. (A cancel doesn't set this — nothing left to protect.)
-      const bargeCooldownUntil = new Map<string, number>();
-      const BARGE_COOLDOWN_MS = 2_500;
-      // Three ways a barge-hold ends:
-      //   'resume'    — a final landed and was NOT a stop → play the rest of the reply on.
-      //   'cancelled' — a stop/dismiss/supersede decision killed the audio via its own
-      //                 `cancelled` frame; leave it dead (don't un-hold).
-      //   'yield'     — the hold GAVE UP without a clean stop word (timeout). The user
-      //                 sustained a barge for the full window — don't plow on over them
-      //                 (RCA barge-stop-continues: STT mangled their "stop"). Abort the
-      //                 reply and open a listening window so they can just say it again;
-      //                 strictly safer than resuming (never talks over the user). Any
-      //                 content they gave waits in the busy queue and drains at settle.
-      type BargeEnd = 'resume' | 'cancelled' | 'yield';
-      const resolveBargeHold = (bot: string, why: string, end: BargeEnd) => {
-        const h = bargeHolds.get(bot);
-        if (!h) return;
-        // TIMEOUT SPLIT (2026-07-23): a hold that expires WITHOUT the STT ever
-        // producing words was noise — a cough, a door, room sound, the bot's own
-        // echo — not someone interrupting. Yielding there stops a reply nobody
-        // asked to stop (measured: 5 of 13 live barges took this path). Resume
-        // instead. When words DID arrive but weren't a clean stop, the user
-        // demonstrably said something to us, so keep Fix A's yield (never plow
-        // over a sustained real interruption — RCA barge-stop-continues).
-        // This distinction only became reliable once finals started arriving
-        // DURING the reply (the dual silence floor, same day) — before that, a
-        // missing final meant "endpointing was blocked", not "there were no words".
-        if (end === 'yield' && !h.heardWords) { end = 'resume'; why = `${why}:no-words`; }
-        bargeHolds.delete(bot);
-        clearTimeout(h.timer);
-        if (end === 'resume') {
-          session(bot).ttsHold(false);
-          bargeCooldownUntil.set(bot, Date.now() + BARGE_COOLDOWN_MS);
-        } else if (end === 'yield') {
-          session(bot).tapOpen('barge-yield'); // abort the (paused) reply + open listening — yield the floor
-        }
-        pushAddrTrace({ botId: bot, text: `(held ${Date.now() - h.at}ms)`, startedAt: h.at, endedAt: Date.now() },
-          `barge:release:${why}`, session(bot).conversation().mode);
+      // ── BARGE-IN v2: DUCK → CONFIRM → STOP (2026-07-30, replaces the "polite
+      // pause" hold machine — five outcomes, two timers, a cooldown and a
+      // words-heard split, all of it scaffolding for a pause that could be wrong).
+      // The redesign makes the wrong case CHEAP instead of managed:
+      //
+      //   onset (~240ms voice)  → DUCK the reply's volume (a taper, not a pause —
+      //                           playback keeps moving under it)
+      //   sustained (~700ms of  → confirmed real interruption → CUT the reply
+      //     cumulative loud       outright + open listening; the final then runs
+      //     audio, vad-endpoint    as a normal turn against a history that says
+      //     SUSTAIN_MS)            exactly how much of the reply was spoken
+      //   neither               → the release timer fades the volume back up.
+      //                           A cough now costs a 1.5s volume dip — nothing
+      //                           to resolve, so no cooldown, no yield, no
+      //                           timeout split. Noise can no longer stop a
+      //                           reply because nothing stops on noise.
+      //
+      // Stop-intent stays as the CHEAP gate on the final (classifyStopIntent);
+      // an under-floor "stop" (<STT_MIN_CONFIDENCE) is withheld upstream and the
+      // sustain path stops the reply anyway — accepted 2026-07-30.
+      // Kill-switch: brainBargeHold=false (name kept — console/config churn is
+      // not worth it; code names lag domain names on purpose).
+      const ducked = new Map<string, { at: number; release: NodeJS.Timeout }>();
+      const DUCK_RELEASE_MS = Number(process.env.BARGE_DUCK_RELEASE_MS ?? 1_500);
+      // Confirm recency for classifyStopIntent's relaxed matching: the final that
+      // CAUSED a confirm lands seconds after it (endpoint + STT lag), so "during a
+      // barge" must outlive the duck entry itself.
+      const lastBargeConfirmAt = new Map<string, number>();
+      const unduck = (bot: string, why: string) => {
+        const d = ducked.get(bot);
+        if (!d) return;
+        clearTimeout(d.release);
+        ducked.delete(bot);
+        session(bot).ttsDuck(false);
+        pushAddrTrace({ botId: bot, text: `(ducked ${Date.now() - d.at}ms)`, startedAt: d.at, endedAt: Date.now() },
+          `barge:duck-release:${why}`, session(bot).conversation().mode);
       };
       // The drain: called from the session's onSettled (lane quiet, any turn kind).
       // Runs the survivors DIRECTLY via handleTurnRequest — never back through
@@ -851,21 +829,13 @@ export function brainModule(w: BrainWiring): StationModule {
             sttFinalAt: t.sttFinalAt,
             detail: { mode: pre.mode, tier: t.confTier ?? '?', msToExpiry: pre.msToExpiry, ...extra },
           });
-          // A pending barge hold resolves on this bot's next final — but only
-          // a final whose utterance ENDED after the hold was placed (with
-          // slack): a straggler transcription of speech that finished BEFORE
-          // the onset must not release the hold while the barging user is
-          // still mid-sentence (resuming over them re-mangles their STT — the
-          // exact failure the hold exists to prevent). Cancelling decisions
-          // (stop/dismiss/supersede) kill the audio via their own `cancelled`
-          // frame — don't resume under them; every other decision releases the
-          // hold and the reply plays on.
-          const hold = bargeHolds.get(t.botId);
-          if (hold) hold.heardWords = true; // a final reached the brain ⇒ real words were spoken
-          if (hold && t.endedAt >= hold.at - 500) {
-            const cancels = decision === 'stop:dismiss' || decision === 'stop:pause' || decision === 'merge:supersede';
-            resolveBargeHold(t.botId, decision, cancels ? 'cancelled' : 'resume');
-          }
+          // A live duck resolves on this bot's next final: the utterance ended
+          // below the sustain bar (or the confirm would have cut the reply
+          // already), so whatever the decision, the reply's volume comes back.
+          // Cancelling decisions (stop/dismiss/supersede) kill the audio via
+          // their own `cancelled` frame — the unduck under them is a no-op-safe
+          // reset, not a resume.
+          if (ducked.has(t.botId)) unduck(t.botId, decision);
           // STAMP the addressed decision onto the speech snapshot (docs/TODO.md §3.0), so the
           // summarizer / fact-extraction / ego can tell "said to the bot" from room chatter.
           // ran-a-turn / wake ⇒ addressed; explicitly not-addressed ⇒ overheard. Ambiguous skips
@@ -962,10 +932,13 @@ export function brainModule(w: BrainWiring): StationModule {
         // Re-engage via tap/palm/wake. Deliberately narrow (stop-intent.ts):
         // content sentences are handled normally. Kill-switch: brainVoiceStop=false.
         if (pre.mode !== 'idle' && w.config('brainVoiceStop') !== false) {
-          // duringBarge: a barge-hold is active → the user demonstrably interrupted,
-          // so classifyStopIntent relaxes (trailing "…stop" with leading STT garbage
-          // from the bot's own TTS tail still dismisses — RCA barge-stop-continues).
-          const stop = classifyStopIntent(t.text, bargeHolds.has(t.botId));
+          // duringBarge: a duck is live or a confirm just fired → the user
+          // demonstrably interrupted, so classifyStopIntent relaxes (trailing
+          // "…stop" with leading STT garbage from the bot's own TTS tail still
+          // dismisses — RCA barge-stop-continues).
+          const duringBarge = ducked.has(t.botId)
+            || Date.now() - (lastBargeConfirmAt.get(t.botId) ?? 0) < 5_000;
+          const stop = classifyStopIntent(t.text, duringBarge);
           if (stop === 'dismiss') {
             trace('stop:dismiss');
             for (const u of busyQueue.take(t.botId)) pushAddrTrace(u, 'skip:dismissed', pre.mode);
@@ -1131,7 +1104,7 @@ export function brainModule(w: BrainWiring): StationModule {
       // are cosmetic: interims never start or alter a turn (that's onAddressedFinal).
       getTranscriptApi()?.setListeningResolver((bot) => session(bot).isListening());
       getTranscriptApi()?.onInterim((t) => { session(t.botId).sendInterim(t.text, t.seq); });
-      // SPEECH ONSET → the barge-in polite pause (see bargeHolds above).
+      // SPEECH ONSET → the barge-in DUCK (see the barge v2 block above).
       // SELF-MOTION MUTE: the bot's own servos are loud enough (structure-borne
       // into the mic) to read as a voice onset — with Fix 5 gesturing mid-story,
       // every mood beat paused the reply it was choreographing. The station
@@ -1142,20 +1115,42 @@ export function brainModule(w: BrainWiring): StationModule {
       // a gesture loses only the pause — the STT final + stop-intent still work.
       const BARGE_MOTION_MUTE_MS = 1_800;
       getTranscriptApi()?.onSpeechStart(({ botId }) => {
-        if (w.config('brainBargeHold') === false) return; // kill-switch
-        if (bargeHolds.has(botId)) return;
-        if (Date.now() < (bargeCooldownUntil.get(botId) ?? 0)) return; // post-resume cooldown
-        if (session(botId).conversation().mode !== 'speaking') return; // nothing audible to yield
+        if (w.config('brainBargeHold') === false) return; // kill-switch (name predates the duck)
+        if (ducked.has(botId)) return;
+        if (session(botId).conversation().mode !== 'speaking') return; // nothing audible to duck
         if (w.motion.recentlyMoved(botId, BARGE_MOTION_MUTE_MS)) {
           pushAddrTrace({ botId, text: '(speech onset during reply)', startedAt: Date.now(), endedAt: Date.now() },
             'barge:skip:self-motion', 'speaking');
           return;
         }
-        session(botId).ttsHold(true);
-        const timer = setTimeout(() => resolveBargeHold(botId, 'timeout', 'yield'), BARGE_MAX_HOLD_MS);
-        bargeHolds.set(botId, { at: Date.now(), timer, heardWords: false });
+        session(botId).ttsDuck(true);
+        // The release timer is a FADE-BACK, not a decision: if the confirm never
+        // comes, the dip simply ends. No cooldown — a re-onset just dips again,
+        // which is the correct behaviour in a noisy room (fragments were a
+        // pause-machine problem; a volume dip doesn't fragment anything).
+        const release = setTimeout(() => unduck(botId, 'timeout'), DUCK_RELEASE_MS);
+        ducked.set(botId, { at: Date.now(), release });
         pushAddrTrace({ botId, text: '(speech onset during reply)', startedAt: Date.now(), endedAt: Date.now() },
-          'barge:hold', 'speaking');
+          'barge:duck', 'speaking');
+      });
+      // BARGE CONFIRM: sustained loud voice inside one utterance — a real
+      // interruption. Cut the reply outright (no waiting for the final): the
+      // session records how much was actually spoken and opens listening; the
+      // final then runs as a normal turn against an honest history. The LLM
+      // handles "stop" content itself if stop-intent's cheap gate misses it.
+      getTranscriptApi()?.onSpeechSustained(({ botId, loudMs }) => {
+        const d = ducked.get(botId);
+        if (!d) return; // never confirmed what never ducked (self-motion/mode gates)
+        clearTimeout(d.release);
+        ducked.delete(botId);
+        if (session(botId).conversation().mode !== 'speaking') {
+          session(botId).ttsDuck(false); // reply ended under the duck — just restore
+          return;
+        }
+        lastBargeConfirmAt.set(botId, Date.now());
+        pushAddrTrace({ botId, text: `(sustained voice ${loudMs}ms during reply)`,
+          startedAt: d.at, endedAt: Date.now() }, 'barge:confirmed', 'speaking');
+        session(botId).bargeStop();
       });
 
       bus.on('agent', (msg) => {
@@ -1200,6 +1195,13 @@ export function brainModule(w: BrainWiring): StationModule {
             // ts (station arrival) — their difference ≈ skew + transit, enough to
             // align phone events against station events per incident.
             const { event, deviceTs, ...detail } = (p ?? {}) as { event?: string; deviceTs?: number } & Record<string, unknown>;
+            // TTS PLAYBACK PROGRESS (barge v2): the phone reports each sentence
+            // whose audio FINISHED playing (turnId+seq echo the speak frame). The
+            // session tracks it so a barge-cut reply's history says exactly what
+            // was spoken — not what the LLM wrote. Also lands as a conv event below.
+            if (event === 'tts-spoken' && typeof detail.seq === 'number') {
+              session(bot).noteTtsSpoken(String(detail.turnId ?? ''), detail.seq);
+            }
             if (typeof event === 'string') {
               recordConvEvent({
                 botId: bot, lane: 'phone', type: `phone:${event}`,

@@ -180,12 +180,17 @@ class PerceptionPipeline(private val appContext: Context) {
             Timber.tag("VAD_LIVE").i("maxP=%.4f thresh=0.05".format(maxP))
             maxP = 0f
         }
-        // Voice barge-in is DISABLED: the phone's hardware AEC is too weak — it
-        // leaves the dock's own voice in the mic at VAD ~0.98, so a VAD-during-TTS
-        // trigger SELF-INTERRUPTS the dock on its own speech. The fix (route TTS
-        // through a WebRTC loopback so software AEC cancels it — proven in
-        // EchoLoopTest, see docs/findings/barge-in-findings.md) isn't productionized yet.
-        // Until then, interruption is tap-only. Keep BARGE_IN_ENABLED=false.
+        // Voice barge-in is DISABLED: the dock's own voice reaches this VAD at ~0.98, so a
+        // VAD-during-TTS trigger SELF-INTERRUPTS the dock on its own speech.
+        //
+        // ⚠️ The frames reaching here are the RAW mic — WebRTC's APM is downstream of the
+        // SamplesReadyCallback tap (bytecode-verified; see the WebRtcAudio KDoc), and the
+        // hardware AEC that WAS upstream of it is now switched off. So this path has NO
+        // cancellation at all, and the fix once written here — "route TTS through a WebRTC
+        // loopback so software AEC cancels it" (docs/findings/barge-in-findings.md) — cannot
+        // clean THIS signal however well it cleans the published track. Re-enabling local
+        // barge-in needs a post-APM tap (ExternalAudioProcessingFactory.setCapturePostProcessing)
+        // or a Brain-side trigger off the streamed audio. Keep BARGE_IN_ENABLED=false.
         @Suppress("ConstantConditionIf")
         if (BARGE_IN_ENABLED && dockSpeaking) {
             val sinceStart = System.currentTimeMillis() - speakStartMs

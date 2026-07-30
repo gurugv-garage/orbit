@@ -474,6 +474,20 @@ export type ConfTier = 'good' | 'shaky' | 'garbage';
 const CONF_GARBAGE = Number(process.env.STT_CONF_GARBAGE ?? 0.72);
 const CONF_SHAKY = Number(process.env.STT_CONF_SHAKY ?? 0.85);
 
+/** Below this engine confidence an utterance is RECORDED but never becomes a turn.
+ *
+ *  The tiers above only TAG; this one withholds. Rationale, measured 2026-07-30 on a
+ *  Redmi 6 Pro: the bot's own TTS reaches the mic as a faint residual (31 s of the bot
+ *  counting raised the raw mic level 1.01× over the room floor, and the same audio
+ *  transcribes to EMPTY), but that residual is still loud enough to endpoint clips and
+ *  trip Silero (maxP 0.92 mid-reply). What comes back from those clips is exactly the
+ *  shaky-transcript band — words the engine is unsure of, because there were no words.
+ *  So a confidence floor separates cleanly: real speech clears it, residual cannot.
+ *
+ *  Applies ONLY when the engine reports its own confidence (parakeet). Whisper and old
+ *  sidecars report null and are left alone — gating them here would withhold everything. */
+const CONF_MIN_FOR_TURN = Number(process.env.STT_MIN_CONFIDENCE ?? 0.90);
+
 export function confidenceTier(t: {
   avgLogprob: number | null; noSpeechProb: number | null; compressionRatio: number | null; text: string;
   engineConf?: number | null;
@@ -597,10 +611,14 @@ export function speechWatchProcessor(
    *  request a speaker embedding from the sidecar and the label lands on the snapshot
    *  as `voice: {name, score}`. voice/service.ts owns matching + the enroll ring. */
   voiceId?: import('../voice/service.js').VoiceIdService,
-  /** SPEECH ONSET (barge-in "polite pause"): fired once per utterance after
+  /** SPEECH ONSET (barge-in duck): fired once per utterance after
    *  ~ONSET_SUSTAIN_MS of sustained voice — long before the endpoint/transcript.
-   *  The brain holds the bot's TTS on it when the bot is mid-reply. */
+   *  The brain DUCKS the bot's TTS on it when the bot is mid-reply. */
   onSpeechStart?: (e: { botId: string; at: number }) => void,
+  /** BARGE CONFIRM: fired at most once per utterance, only after onSpeechStart, when
+   *  SUSTAIN_MS of cumulative loud audio proves a real interruption (not a cough/door).
+   *  The brain cuts the ducked reply outright on it. */
+  onSpeechSustained?: (e: { botId: string; at: number; loudMs: number }) => void,
   /** CAPTURE-TIME echo measurement (no gate reads this yet). Given an utterance's audio
    *  window, report how much of it overlapped the bot's OWN TTS playback and when that
    *  playback ended. `isSpeaking` above answers the same question at the WRONG instant —
@@ -866,7 +884,14 @@ export function speechWatchProcessor(
           : isHallucination(tr.text) ? 'hallucination'
           : isLowConfBackchannel(tr.text, lowConfidence) ? 'low-conf-backchannel'
           : hasNoWords(tr.text) ? 'no-words'
+          // Last in the chain so the SPECIFIC reasons above still win the label — this
+          // one is the catch-all floor (CONF_MIN_FOR_TURN). Recorded, never a turn.
+          : (tr.engineConf != null && tr.engineConf < CONF_MIN_FOR_TURN) ? 'low-confidence'
           : null;
+        // Stamp the verdict onto the RECORD as well, not just the conv-event stream: the
+        // Studio row is where you actually look at an utterance, and it had no way to show
+        // that this one was kept for the record but never delivered onward.
+        if (withheld) store.update(rec, { withheld });
         // Conv-event either way: a FINAL that reached the brain, or the explicit
         // withheld reason (the snapshot alone never said WHY it wasn't a turn).
         recordConvEvent({
@@ -918,6 +943,17 @@ export function speechWatchProcessor(
             audioStartAt: startedAt.getTime(),
           });
           onSpeechStart({ botId: ctx.botId, at: startedAt.getTime() });
+        };
+      }
+      if (onSpeechSustained) {
+        detector.onSpeechSustained = (startedAt, loudMs) => {
+          // the CONFIRM edge, at the source — recorded whether or not the brain
+          // acts on it, so "why did/didn't the reply stop?" is answerable.
+          recordConvEvent({
+            botId: ctx.botId, lane: 'perception', type: 'vad:sustained',
+            audioStartAt: startedAt.getTime(), detail: { loudMs },
+          });
+          onSpeechSustained({ botId: ctx.botId, at: startedAt.getTime(), loudMs });
         };
       }
       // DUAL SILENCE FLOOR: while the bot speaks, raise the endpointer's silence

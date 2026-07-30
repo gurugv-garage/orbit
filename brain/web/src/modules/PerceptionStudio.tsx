@@ -56,6 +56,10 @@ interface Snapshot {
     echo?: boolean; // model's self-flag: this segment MAY be reference-context leaking, not fresh audio
     audioKindConf?: number; salienceConf?: number; addressConf?: number;
     bgTranscript?: string; gatedProbes?: number; confTier?: string;
+    // Set when the utterance was RECORDED but withheld from the brain — the value is
+    // the reason ('low-confidence', 'hallucination', 'no-words', …). Rows carrying it
+    // never became a turn (speech-watch's `withheld` chain).
+    withheld?: string;
     // summary pulses: exact lineage (the stitched input the summarizer digested).
     inputs?: string; inputCount?: number;
     // vision: why this analysis ran (scene-change / local-change / sense-wake / heartbeat).
@@ -2273,6 +2277,16 @@ export function PerceptionStudio() {
                           )}
                         </div>
                       </details>
+                    )}
+                    {/* DROPPED: recorded here, never handed to the brain. The row stays visible
+                        on purpose — this view exists to show what the pipeline ate — but nothing
+                        downstream saw it, so it could not have started a turn or reached memory. */}
+                    {isStt && p.withheld && (
+                      <span title={`withheld from the brain: ${p.withheld} — kept for the record, never delivered onward (it could not start a turn)`}
+                        style={{ marginLeft: 6, fontSize: 10, color: '#ff9c9c', background: '#3a1414',
+                          border: '1px solid #7a2b2b', borderRadius: 4, padding: '0 4px', fontWeight: 600 }}>
+                        dropped · {p.withheld}
+                      </span>
                     )}
                     {/* confidence tier pills — garbage = the engine itself doesn't believe these
                         words (calibrated non-transcribable tail); shaky = tagged, still usable. */}

@@ -18,6 +18,15 @@ interface Speaker {
      */
     fun enqueueSentence(text: String, onPlaybackStart: (() -> Unit)?) = enqueueSentence(text)
 
+    /**
+     * Queue a sentence carrying its speak-frame identity (turnId + seq), so the
+     * implementation can report playback progress upstream — the brain uses those
+     * reports to know exactly how much of a barge-cut reply was actually spoken.
+     * The default drops the meta; fakes and simple speakers are unaffected.
+     */
+    fun enqueueSentence(text: String, onPlaybackStart: (() -> Unit)?, meta: UtteranceMeta?) =
+        enqueueSentence(text, onPlaybackStart)
+
     /** Stop speaking immediately and drop anything queued. */
     fun stop()
 
@@ -38,3 +47,7 @@ interface Speaker {
     fun onTurnBegin() {}
     fun onTurnEnd() {}
 }
+
+/** A sentence's speak-frame identity: which turn and which sentence within it.
+ *  Echoed back to the brain in `tts-spoken` progress reports. */
+data class UtteranceMeta(val turnId: String, val seq: Int)

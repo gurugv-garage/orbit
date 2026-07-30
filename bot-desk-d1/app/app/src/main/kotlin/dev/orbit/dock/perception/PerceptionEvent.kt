@@ -23,6 +23,10 @@ sealed class PerceptionEvent {
     /** Debug-only: run the acoustic echo-cancellation self-test (AecSelfTest). */
     data object RunAecTest : PerceptionEvent()
 
+    /** Debug-only: run the APM probe — is WebRTC's audio processing on, what is it
+     *  removing, and is the on-device tap in front of it? (ApmProbe). */
+    data object RunApmProbe : PerceptionEvent()
+
     /**
      * The user spoke while the dock was talking → barge-in. Detected by the
      * pipeline (VAD active during TTS, on echo-cancelled audio so it isn't the

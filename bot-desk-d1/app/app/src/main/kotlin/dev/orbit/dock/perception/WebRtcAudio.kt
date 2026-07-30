@@ -9,6 +9,7 @@ import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
 import org.webrtc.IceCandidate
+import org.webrtc.Logging
 import org.webrtc.MediaConstraints
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
@@ -20,29 +21,52 @@ import timber.log.Timber
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
- * The dock's on-device audio engine, backed by WebRTC's **audio half** only —
- * no PeerConnection, no signaling, no server. We use WebRTC purely as a local
- * DSP front-end: a [JavaAudioDeviceModule] captures the mic through the device's
- * `VOICE_COMMUNICATION` path with **hardware AEC + noise suppression**, so the
- * mic no longer hears the dock's own TTS playback. That echo-cancelled audio is
- * what unlocks voice barge-in (the mic can stay live while the dock speaks).
+ * The dock's on-device audio engine. A single [JavaAudioDeviceModule] captures the
+ * mic through the device's `VOICE_COMMUNICATION` path and feeds BOTH the local
+ * perception pipeline and the published WebRTC track — one capture, no time-share.
  *
- * Processed mic frames arrive via [JavaAudioDeviceModule.SamplesReadyCallback]
- * as 10 ms PCM-16 mono chunks; [MicCapture] reframes them to the 512-sample
- * frames the rest of the pipeline expects.
+ * ## ⚠️ Where the processing actually happens (verified in the shipped bytecode)
  *
- * **Streaming-ready by design:** the shared [PeerConnectionFactory] native init
- * and the single [JavaAudioDeviceModule] live here, owned once. When we later
- * send audio/video to brain, the PeerConnection + audio track attach to
- * *this* same factory/ADM — the clean, AEC'd capture is exactly what we'd want
- * to publish, so nothing here has to be torn up. We deliberately do NOT create a
- * PeerConnection or any network surface now.
+ * The two builder flags below turn OFF the **hardware** audio effects
+ * (`AcousticEchoCanceler`/`NoiseSuppressor` `AudioEffect`s attached inside the
+ * `AudioRecord` session). They say nothing about WebRTC's **APM** (Audio Processing
+ * Module: AEC3 + NS + AGC + high-pass), which is configured separately — see
+ * [captureConstraints].
  *
- * AEC reference: hardware AEC cancels against the device's playback HAL, so the
- * existing Android [android.speech.tts.TextToSpeech] playback is referenced
- * automatically as long as capture uses `VOICE_COMMUNICATION` — capture and
- * playback share the device's voice-comm path (the "same endpoint" rule). No
- * change to TTS routing is required.
+ * And the APM is **not in the path of [sink]**. `WebRtcAudioRecord$AudioRecordThread.run()`
+ * in `io.github.webrtc-sdk:android:125.6422.07` does, in order:
+ *
+ *   1. `AudioRecord.read(byteBuffer, …)`
+ *   2. `audioBufferCallback.onBuffer(…)`        ← the TTS-injection hook
+ *   3. `nativeDataIsRecorded(…)`                ← handoff to native; the APM runs
+ *                                                 downstream of here, on native's OWN
+ *                                                 copy (no write-back to this buffer)
+ *   4. `samplesReadyCallback(Arrays.copyOfRange(byteBuffer …))`  ← **our [sink]**
+ *
+ * So [sink] delivers the **RAW** mic — no AEC, no NS, no AGC — and everything built on
+ * it ([MicCapture] → [SileroVad], the RMS meter, the `MIC_LIVE` peak, the barge-in
+ * check) sees the dock's own TTS at full acoustic level. Only the **published track**
+ * gets the APM. Before this file switched to software AEC, the local tap DID get
+ * cancellation, because the hardware effect sat upstream of the callback at step 1;
+ * turning it off to fix the streamed path removed it from the local path. If the local
+ * pipeline ever needs cancelled audio, the seam is `ExternalAudioProcessingFactory`
+ * (`setCapturePostProcessing`) via `PeerConnectionFactory.Builder.setAudioProcessingFactory`
+ * — that callback fires AFTER the APM. See [ApmProbe] to measure any of this.
+ *
+ * ## AEC reference
+ *
+ * Echo cancellation needs a clean copy of what's being played. TTS is therefore
+ * rendered THROUGH this module's playout ([renderTtsPcm] → [TtsAecLoopback]) so it
+ * lands on the same voice-comm endpoint the cancellers reference, instead of playing
+ * out `android.speech.tts.TextToSpeech`'s own (media) path. NOTE: the residual numbers
+ * in docs/findings/barge-in-findings.md were measured on the SamplesReadyCallback —
+ * i.e. on the pre-APM signal — so they cannot be AEC3's work; the likeliest mechanism
+ * is the device HAL's own voice-comm canceller finally getting TTS on its endpoint.
+ * The routing is still right; the stated reason was not. Re-measure with [ApmProbe].
+ *
+ * **Streaming-ready by design:** the shared [PeerConnectionFactory] native init and
+ * the single [JavaAudioDeviceModule] live here, owned once, so the factory outlives
+ * PeerConnection rebuilds.
  */
 object WebRtcAudio {
 
@@ -68,12 +92,49 @@ object WebRtcAudio {
     /** The one factory streaming attaches to (ADM + video). Built lazily. */
     private var factory: PeerConnectionFactory? = null
 
-    /** A consumer of processed (AEC'd) mic frames as raw PCM-16 little-endian bytes. */
+    /** A consumer of RAW (pre-APM) mic frames as PCM-16 little-endian bytes. */
     fun interface FrameSink {
         fun onFrame(pcm16: ByteArray, sampleRate: Int)
     }
 
     @Volatile private var sink: FrameSink? = null
+
+    /** A SECOND, temporary tap on the same raw frames — [ApmProbe] uses it to dump what
+     *  the on-device pipeline actually hears without disturbing [sink]. Null when idle. */
+    @Volatile internal var probeSink: FrameSink? = null
+
+    // ── APM (WebRTC's Audio Processing Module) ───────────────────────────────────
+    // AEC3 / NS / AGC / high-pass, applied to the PUBLISHED audio track only. These are
+    // NOT set by the JavaAudioDeviceModule builder flags (those are the hardware effects);
+    // they come from the constraints handed to createAudioSource.
+    //
+    // ⚠️ A bare MediaConstraints() does NOT mean "libwebrtc's sensible defaults" — MEASURED
+    // on a Redmi 6 Pro 2026-07-30, it means NOTHING IS ON. The engine's own line reads
+    // `ApplyOptions: AudioOptions {audio_jitter_buffer_max_packets: 50, …}` with no aec/ns/
+    // agc/hf at all; setting the four keys below gives `AudioOptions {aec: 1, agc: 1, ns: 1,
+    // hf: 1, …}`. libwebrtc M125 applies no audio-processing defaults of its own, so for as
+    // long as this app passed bare constraints the station was fed UNCANCELLED mic.
+    //
+    // Changing one of these is still a MEASURED decision, not a free knob — NS gates quiet
+    // room audio the perception pipeline may want, and AGC sits in front of every RMS
+    // threshold the Brain tunes (speech-watch's SILENCE_RMS et al). Re-check with [ApmProbe].
+    internal const val APM_AEC = true
+    internal const val APM_NS = true
+    internal const val APM_AGC = true
+    internal const val APM_HPF = true
+
+    /** Constraints for the published mic track's audio source — the APM config, explicit.
+     *  Use this instead of a bare `MediaConstraints()` for any source that carries the MIC. */
+    fun captureConstraints(): MediaConstraints = MediaConstraints().apply {
+        mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "$APM_AEC"))
+        mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "$APM_NS"))
+        mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "$APM_AGC"))
+        mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "$APM_HPF"))
+        Timber.tag("APM").i(
+            "capture constraints requested: aec=$APM_AEC ns=$APM_NS agc=$APM_AGC hpf=$APM_HPF " +
+                "(what the engine APPLIED prints from its own ApplyOptions line — run ApmProbe)",
+        )
+    }
 
     /** One-time native library init for the WebRTC factory. Idempotent. */
     @Synchronized
@@ -84,6 +145,21 @@ object WebRtcAudio {
                 .builder(context.applicationContext)
                 .createInitializationOptions(),
         )
+        // Debug builds turn on libwebrtc's OWN logging, so the `WebRtcVoiceEngine::
+        // ApplyOptions: AudioOptions {…}` line — the only place the engine states which APM
+        // blocks it actually enabled — is on the record from a plain cold start. Without it
+        // the line appears only if something enables logging later, which is how "is AEC
+        // on?" stayed unanswerable for so long. INFO is ~tens of lines per stream start,
+        // well under the OEM logcat rate caps.
+        //
+        // ORDER MATTERS: Logging is a native method, and the .so is not loaded until
+        // initialize() above has run. Calling it first throws UnsatisfiedLinkError inside
+        // startCapture → the mic flow dies and the dock goes deaf with only a buried stack
+        // trace to show for it (done exactly once, 2026-07-30).
+        if (dev.orbit.dock.BuildConfig.DEBUG) {
+            runCatching { Logging.enableLogToDebugOutput(Logging.Severity.LS_INFO) }
+                .onFailure { Timber.w(it, "libwebrtc log enable failed — continuing without it") }
+        }
         nativeInitialized = true
         Timber.d("WebRtcAudio native init done")
     }
@@ -115,14 +191,18 @@ object WebRtcAudio {
             }
         }.onFailure { Timber.w(it, "WebRtcAudio: could not set communication audio mode") }
 
-        // A1 AEC (docs/perception-to-brain.md): use WebRTC's SOFTWARE AEC, not the
-        // hardware one. Proven (AecPocTest, residual 0.0002 vs HW-AEC leak): the
-        // software AEC cancels the dock's own TTS from the STREAMED mic — but ONLY
-        // when the TTS is rendered through THIS module's playout (the loopback fed by
-        // BotTts, see [renderTtsPcm]). HW AEC referenced only the device's vague
-        // "speaker mix" and left the dock's voice in the WebRTC stream (the station
-        // transcribed itself). Software AEC + WebRTC-rendered TTS reference fixes it.
-        Timber.i("WebRtcAudio: source=VOICE_COMMUNICATION SOFTWARE-AEC (HW AEC off)")
+        // A1 AEC (docs/perception-to-brain.md): detach the HARDWARE effects so WebRTC's
+        // software APM owns cancellation on the published track. HW AEC referenced only
+        // the device's vague "speaker mix" and left the dock's voice in the WebRTC stream
+        // (the station transcribed itself); rendering TTS through THIS module's playout
+        // (the loopback fed by BotTts, see [renderTtsPcm]) puts it on the endpoint the
+        // cancellers actually reference.
+        //
+        // ⚠️ These two flags ONLY disable the hardware effects. They do not configure the
+        // APM (that's [captureConstraints]), and the APM does not reach [sink] at all —
+        // see the class KDoc. Turning HW AEC off left the LOCAL pipeline with no
+        // cancellation of any kind.
+        Timber.i("WebRtcAudio: source=VOICE_COMMUNICATION, HW AEC/NS off (APM owns the sent track)")
 
         val module = JavaAudioDeviceModule.builder(context.applicationContext)
             .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
@@ -130,8 +210,9 @@ object WebRtcAudio {
             .setUseHardwareAcousticEchoCanceler(false) // ← WebRTC software AEC (see above)
             .setUseHardwareNoiseSuppressor(false)
             .setSamplesReadyCallback { samples ->
-                // 10 ms mono PCM-16 frames, already AEC'd. Forward to the sink.
+                // 10 ms mono PCM-16 frames, RAW (pre-APM — see the class KDoc).
                 this.sink?.onFrame(samples.data, samples.sampleRate)
+                this.probeSink?.onFrame(samples.data, samples.sampleRate)
             }
             .setAudioRecordErrorCallback(object : JavaAudioDeviceModule.AudioRecordErrorCallback {
                 override fun onWebRtcAudioRecordInitError(msg: String) =
@@ -258,6 +339,79 @@ object WebRtcAudio {
     private var ttsHead: ByteArray? = null   // current chunk being drained
     private var ttsHeadPos = 0               // offset into ttsHead
     private val ttsLock = Any()
+
+    // ── DUCK (barge v2) ── the brain lowers the reply's volume the moment someone
+    // starts talking over it (tts-duck frame), and either cuts the reply (sustained
+    // voice → `cancelled`) or restores it (a cough/door → tts-duck off). A gain
+    // ramp applied INSIDE the drain callback: playback keeps moving under the dip
+    // (nothing pauses, no state machine), and the taper is sample-clock-accurate.
+    //
+    // SAFETY (explicit requirement): the volume must ALWAYS come back. Three
+    // independent restores — the brain's off-frame, [stopTtsRender] (a cut reply
+    // resets gain for the NEXT reply), and a dumb 6s failsafe timer armed at every
+    // duck-on. A lost frame or a dead brain can cost at most 6s of quiet tail.
+    private const val DUCK_LEVEL = 0.12f      // audible ghost — clearly yielding, not gone
+    private const val DUCK_DOWN_STEP = 0.02f  // per 10ms callback ≈ full→duck in ~450ms ("slowly taper")
+    private const val DUCK_UP_STEP = 0.05f    // ≈ duck→full in ~180ms (coming back should feel prompt)
+    private const val DUCK_FAILSAFE_MS = 6_000L
+    @Volatile private var ttsGainTarget = 1f
+    private var ttsGain = 1f                  // audio-callback thread only
+    private val duckHandler by lazy { Handler(android.os.Looper.getMainLooper()) }
+    private var duckFailsafe: Runnable? = null
+
+    /** Brain-driven duck on/off. Idempotent; every ON re-arms the failsafe. */
+    fun duckTts(on: Boolean) {
+        ttsGainTarget = if (on) DUCK_LEVEL else 1f
+        duckHandler.post {
+            duckFailsafe?.let { duckHandler.removeCallbacks(it) }
+            duckFailsafe = null
+            if (on) {
+                val r = Runnable {
+                    Timber.tag("DUCK").w("failsafe restore — no un-duck arrived in ${DUCK_FAILSAFE_MS}ms")
+                    ttsGainTarget = 1f
+                    duckFailsafe = null
+                }
+                duckFailsafe = r
+                duckHandler.postDelayed(r, DUCK_FAILSAFE_MS)
+            }
+        }
+        Timber.tag("DUCK").i(if (on) "duck → ${DUCK_LEVEL}" else "duck → restore")
+    }
+
+    /** Snap gain to full instantly (stop/cancel/new-reply paths — audio there is
+     *  gone or new, a ramp would be wrong) and disarm the failsafe. */
+    private fun resetTtsDuck() {
+        ttsGainTarget = 1f
+        synchronized(ttsLock) { ttsGain = 1f }
+        duckHandler.post {
+            duckFailsafe?.let { duckHandler.removeCallbacks(it) }
+            duckFailsafe = null
+        }
+    }
+
+    /** Ramp [ttsGain] one 10ms step toward [ttsGainTarget] and scale the PCM16
+     *  region [from, to) of `dst` in place. Little-endian, clamped. Fast-path
+     *  no-op at steady full volume. Caller holds [ttsLock] (audio thread). */
+    private fun applyTtsGain(dst: java.nio.ByteBuffer, from: Int, to: Int) {
+        val target = ttsGainTarget
+        if (ttsGain == 1f && target == 1f) return
+        ttsGain = when {
+            ttsGain < target -> minOf(target, ttsGain + DUCK_UP_STEP)
+            ttsGain > target -> maxOf(target, ttsGain - DUCK_DOWN_STEP)
+            else -> ttsGain
+        }
+        if (ttsGain == 1f) return
+        var i = from
+        while (i + 1 < to) {
+            val lo = dst.get(i).toInt() and 0xff
+            val hi = dst.get(i + 1).toInt()
+            val s = ((hi shl 8) or lo) * ttsGain
+            val v = s.toInt().coerceIn(-32768, 32767)
+            dst.put(i, (v and 0xff).toByte())
+            dst.put(i + 1, ((v shr 8) and 0xff).toByte())
+            i += 2
+        }
+    }
     // JITTER BUFFER (anti-blip). TTS is enqueued one SENTENCE at a time; the next
     // sentence is still being synthesized+resampled when the previous one finishes
     // playing, so the queue briefly runs dry AT SENTENCE BOUNDARIES → the drain
@@ -307,6 +461,18 @@ object WebRtcAudio {
      *  Bulk array copies, no per-byte boxing — smooth for the audio callback. */
     private fun drainTts(dst: java.nio.ByteBuffer, want: Int) {
         synchronized(ttsLock) {
+            val regionStart = dst.position()
+            try {
+                drainTtsLocked(dst, want)
+            } finally {
+                // Duck gain over EVERYTHING this callback emitted (audio + padding —
+                // scaling silence is free and keeps the region arithmetic trivial).
+                applyTtsGain(dst, regionStart, dst.position())
+            }
+        }
+    }
+
+    private fun drainTtsLocked(dst: java.nio.ByteBuffer, want: Int) {
             if (ttsPaused) { putSilence(dst, want); return }
             // PRIMING: while withholding playback to build the jitter cushion, output
             // pure silence. Resume draining only once enough is queued (or the tail
@@ -336,7 +502,6 @@ object WebRtcAudio {
                 ttsHeadPos += n; filled += n
             }
             putSilence(dst, want - filled) // pad this callback's remainder
-        }
     }
 
     /** Drop any TTS PCM not yet rendered (barge-in / stop). Playback goes silent
@@ -346,6 +511,8 @@ object WebRtcAudio {
             ttsChunks.clear(); ttsHead = null; ttsHeadPos = 0; ttsPriming = true
             ttsPaused = false
         }
+        // A cut/stopped reply must not leave a duck behind for the NEXT reply.
+        resetTtsDuck()
     }
 
     /** Hold TTS playback (silence within one ADM buffer) without dropping the
@@ -391,7 +558,17 @@ private class TtsAecLoopback(
     private var pcSend: PeerConnection? = null
     private var pcRecv: PeerConnection? = null
     // Re-pins TTS to the speaker whenever the OS drifts routing off it (API 31+).
-    private var commDeviceListener: AudioManager.OnCommunicationDeviceChangedListener? = null
+    //
+    // ⚠️ Typed `Any?`, and every mention of the API-31 listener type is quarantined in
+    // [CommDeviceWatcher]. Naming `AudioManager.OnCommunicationDeviceChangedListener` as a
+    // FIELD TYPE here made ART fail to resolve it on API < 31 — the SDK_INT guards protect
+    // the calls, but a field's type is resolved when the class loads, before any guard runs.
+    // The resulting NoClassDefFoundError killed TtsAecLoopback at CONSTRUCTION, so TTS was
+    // never rendered through WebRTC, the AEC had NO REFERENCE SIGNAL, and the station was
+    // fed the dock's own voice at peak 0.84 while the local mic saw only 0.16.
+    // Measured on a Redmi 6 Pro (API 28) 2026-07-30 — it had been silently broken on every
+    // pre-Android-12 device since the listener landed.
+    private var commDeviceWatcher: Any? = null
 
     fun start() {
         // Pin speaker routing for the LIFE of the session, not just once on the first
@@ -463,18 +640,15 @@ private class TtsAecLoopback(
     private fun pinSpeakerRouting(context: Context) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         assertSpeaker(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && commDeviceListener == null) {
-            val l = AudioManager.OnCommunicationDeviceChangedListener { dev ->
-                // If routing moved off the speaker (e.g. back to the earpiece), snap it back.
-                if (dev?.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
-                    Timber.i("TtsAecLoopback: comm routing drifted to ${dev?.type} → re-pinning speaker")
-                    assertSpeaker(context)
-                }
-            }
-            try {
-                am.addOnCommunicationDeviceChangedListener({ main.post(it) }, l)
-                commDeviceListener = l
-            } catch (t: Throwable) { Timber.w(t, "addOnCommunicationDeviceChangedListener failed") }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && commDeviceWatcher == null) {
+            // Constructing CommDeviceWatcher is the FIRST touch of the API-31 type, and it
+            // happens only inside this guard — that is the whole point (see the field).
+            runCatching {
+                commDeviceWatcher = CommDeviceWatcher(
+                    am,
+                    java.util.concurrent.Executor { main.post(it) },
+                ) { assertSpeaker(context) }
+            }.onFailure { Timber.w(it, "comm-device watcher unavailable — speaker pin is one-shot") }
         }
     }
 
@@ -502,13 +676,13 @@ private class TtsAecLoopback(
 
     /** Unregister the comm-device listener. Call when the loopback is torn down. */
     fun releaseSpeakerPin() {
-        val l = commDeviceListener ?: return
-        commDeviceListener = null
+        val w = commDeviceWatcher ?: return
+        commDeviceWatcher = null
+        // Same quarantine rule as the field: only cast to the API-31-touching type once
+        // we know we are on API 31+, or resolving it throws on older devices.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.removeOnCommunicationDeviceChangedListener(l)
-            } catch (t: Throwable) { Timber.w(t, "removeOnCommunicationDeviceChangedListener failed") }
+            runCatching { (w as CommDeviceWatcher).unregister() }
+                .onFailure { Timber.w(it, "removeOnCommunicationDeviceChangedListener failed") }
         }
     }
 
@@ -550,4 +724,34 @@ private class TtsAecLoopback(
         override fun onCreateFailure(e: String?) { Timber.w("TtsAecLoopback $w createFail $e") }
         override fun onSetFailure(e: String?) { Timber.w("TtsAecLoopback $w setFail $e") }
     }
+}
+
+/**
+ * QUARANTINE for `AudioManager.OnCommunicationDeviceChangedListener` — an **API 31** type.
+ *
+ * Every reference to that type lives in this class and nowhere else, so it is resolved only
+ * when this class is first loaded, which [TtsAecLoopback] does exclusively behind an
+ * `SDK_INT >= S` check. Mentioning it in [TtsAecLoopback] itself (even as a field type, with
+ * every *call* correctly guarded) is enough to make ART fail resolution on older devices:
+ * a class's field types resolve at load time, before any runtime guard executes. That failure
+ * took the whole TTS→WebRTC render path down on API < 31, leaving the echo canceller with no
+ * reference signal — see the note on [TtsAecLoopback.commDeviceWatcher].
+ */
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+private class CommDeviceWatcher(
+    private val am: AudioManager,
+    executor: java.util.concurrent.Executor,
+    private val onDrift: () -> Unit,
+) {
+    private val listener = AudioManager.OnCommunicationDeviceChangedListener { dev ->
+        // If routing moved off the speaker (e.g. back to the earpiece), snap it back.
+        if (dev?.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+            Timber.i("TtsAecLoopback: comm routing drifted to ${dev?.type} → re-pinning speaker")
+            onDrift()
+        }
+    }
+
+    init { am.addOnCommunicationDeviceChangedListener(executor, listener) }
+
+    fun unregister() { am.removeOnCommunicationDeviceChangedListener(listener) }
 }

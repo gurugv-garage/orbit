@@ -19,10 +19,10 @@ import org.webrtc.VideoSource
 import timber.log.Timber
 
 /**
- * Streams the dock's live A/V (AEC'd mic + camera) to brain's WebRTC SFU.
+ * Streams the dock's live A/V (APM-processed mic + camera) to brain's WebRTC SFU.
  *
- * Builds a sendonly [PeerConnection] on [WebRtcAudio]'s shared factory (so the
- * audio track carries the echo-cancelled `VOICE_COMMUNICATION` mic), adds a video
+ * Builds a sendonly [PeerConnection] on [WebRtcAudio]'s shared factory (this track is
+ * the one and only path WebRTC's APM runs on — see [WebRtcAudio]), adds a video
  * track fed by [FaceTracker] frames via [FaceFrameCapturer], and runs the
  * producer-side offer/ICE handshake over the station `media` topic:
  *
@@ -59,6 +59,26 @@ class MediaStreamer(
     // it survives a track re-create (stream restart / reconnect) — applied in start().
     @Volatile private var muted = false
 
+    // APM constraint mode for the published mic track. false = a bare MediaConstraints();
+    // true = WebRtcAudio.captureConstraints(). MEASURED on a Redmi 6 Pro (API 28) 2026-07-30
+    // from the engine's own WebRtcVoiceEngine::ApplyOptions lines, per cold-start build:
+    //
+    //   both  → AudioOptions {aec: 1, agc: 1, ns: 1, hf: 1, swap: 0, jitter 200}  ← engine init
+    //   true  → AudioOptions {aec: 1, agc: 1, ns: 1, hf: 1, …, jitter 50}         ← + our ask
+    //
+    // The engine applies its OWN defaults at init with all four already on, so `true` is
+    // probably redundant rather than a fix — it makes the config explicit and greppable,
+    // nothing more. (An earlier read of this said the bare path left everything off; that
+    // was an artefact of enabling native logging only AFTER init, which hid the defaults.)
+    //
+    // ⚠️ Either way the echo canceller is NOT demonstrably working on this device: over a
+    // 40s reply, the published audio measured rms 0.01097 / peak 0.4433 against the raw
+    // pre-APM tap's 0.00925 / 0.5347 — the same signal, envelope for envelope — and
+    // RTCAudioSourceStats reports no echoReturnLoss/ERLE in any mode. Fixing the dead
+    // TtsAecLoopback (see WebRtcAudio) got the reference signal rendering again but did not
+    // change those numbers. Open question; do not read `true` here as "AEC works now".
+    @Volatile var apmConstraintsExplicit = true
+
     // Recovery: ICE can DISCONNECT/FAIL (network blip, SFU restart). The dead
     // PeerConnection never heals itself, leaving the station with no video
     // (producers:[]) until the app restarts — the cause of "I don't see anyone".
@@ -70,6 +90,41 @@ class MediaStreamer(
 
     /** True once the PeerConnection + tracks are up. */
     fun isStreaming(): Boolean = started
+
+    /**
+     * Ask the APM what it is actually doing on the published track, and log it.
+     *
+     * `echoReturnLoss` / `echoReturnLossEnhancement` are emitted by `RTCAudioSourceStats`
+     * ONLY while the APM's echo canceller is running — so their presence is the assertion
+     * ("AEC is on") and their values are the measurement (ERLE in dB = how much of our own
+     * TTS it removed). Absent members mean the canceller is not running, whatever the
+     * constraints asked for. Meaningful only while the dock is speaking; run it mid-reply.
+     */
+    fun logApmStats() {
+        val connection = pc ?: run {
+            Timber.tag("APM").w("logApmStats: no PeerConnection (stream not started)")
+            return
+        }
+        connection.getStats { report ->
+            val sources = report.statsMap.values.filter {
+                it.type == "media-source" && it.members["kind"] == "audio"
+            }
+            if (sources.isEmpty()) {
+                Timber.tag("APM").w("logApmStats: no audio media-source in the report yet")
+                return@getStats
+            }
+            for (s in sources) {
+                val m = s.members
+                val erl = m["echoReturnLoss"]
+                val erle = m["echoReturnLossEnhancement"]
+                Timber.tag("APM").i(
+                    "audio source ${s.id}: aecRunning=${erl != null || erle != null} " +
+                        "echoReturnLoss=$erl echoReturnLossEnhancement=$erle " +
+                        "audioLevel=${m["audioLevel"]} totalAudioEnergy=${m["totalAudioEnergy"]}",
+                )
+            }
+        }
+    }
 
     /** Mic mute — the REAL switch. Disables/enables the WebRTC audio track so the
      *  station receives silence (no STT, no listening) when muted. Idempotent;
@@ -153,17 +208,32 @@ class MediaStreamer(
         }
         pc = connection
 
-        // Audio: AEC'd mic, published over WebRTC to the station's always-on STT
+        // Audio: the mic, published over WebRTC to the station's always-on STT
         // (A1, the always-on-mic shift — docs/perception-to-brain.md). This is now
         // safe because the on-device Android SpeechRecognizer is GONE: the mic is
         // no longer time-shared, so the shared ADM captures continuously and the
         // audio source draws from that one capture (Option B′ — one ADM feeds both
         // the local perception pipeline and this track; NO second
-        // VOICE_COMMUNICATION session). The track carries the hardware-AEC'd
-        // VOICE_COMMUNICATION mic, so the station won't transcribe the dock's own
-        // TTS. createAudioSource() with no extra constraints — the ADM already
-        // applies HW AEC/NS; we don't want WebRTC's software NS gating room audio.
-        val audioSource = factory.createAudioSource(MediaConstraints())
+        // VOICE_COMMUNICATION session).
+        //
+        // THIS TRACK IS THE ONLY PLACE THE APM RUNS. Hardware AEC/NS are off
+        // (WebRtcAudio), and WebRTC's software APM sits between the ADM capture and
+        // this source — so what the station hears is echo-cancelled while what the
+        // local pipeline hears (the SamplesReadyCallback tap) is raw.
+        //
+        // A bare MediaConstraints() inherits libwebrtc's own defaults SILENTLY — which
+        // is how "we don't want WebRTC's software NS gating room audio" survived in this
+        // comment for months without anyone knowing whether NS was on. The explicit
+        // alternative is WebRtcAudio.captureConstraints(). Which one is live is a runtime
+        // toggle (default = inherit = the shipped behaviour) rather than a code change,
+        // because NOBODY HAS YET SEEN which sub-blocks the engine actually applies in
+        // either mode: constraints are a request, not a switch. ApmProbe flips this and
+        // restarts, so one install prints libwebrtc's ApplyOptions line for both. Promote
+        // explicit to the default once that measurement says what it costs — AGC and NS
+        // sit in front of every RMS threshold the Brain tunes (speech-watch SILENCE_RMS).
+        val audioSource = factory.createAudioSource(
+            if (apmConstraintsExplicit) WebRtcAudio.captureConstraints() else MediaConstraints(),
+        )
         this.audioSource = audioSource
         val audioTrack = factory.createAudioTrack("dock-audio", audioSource)
         this.audioTrack = audioTrack

@@ -492,6 +492,15 @@ class RemoteBrain(
                 trace("QUIET $on")
             }
             "transcript-interim" -> onTranscriptInterim(payload)
+            "tts-duck" -> {
+                // Barge v2: someone may be talking over the reply — taper the volume
+                // down while the sustain gate decides (on=false ramps it back; a
+                // confirmed barge arrives as `cancelled` instead, which resets gain
+                // via stopTtsRender). The phone keeps its own failsafe restore.
+                val on = payload.bool("on")
+                tools.duckSpeech(on)
+                trace("tts-duck on=$on")
+            }
             "tts-hold" -> {
                 // Station-driven pause/continue of the reply mid-flight (the
                 // barge-in "polite pause"). hold=true silences playback but keeps
@@ -657,12 +666,17 @@ class RemoteBrain(
         // on the same audio clock the moods ride.
         val mood = p.str("mood")
         val wantsAck = p.bool("ack")
+        // Speak-frame identity → TTS, so each sentence's PLAYBACK completion reports
+        // upstream (tts-spoken). The brain needs it on every sentence — a barge can
+        // cut any reply — so it rides both branches below.
+        val frameMeta = (p["seq"] as? JsonPrimitive)?.content?.toIntOrNull()
+            ?.let { dev.orbit.dock.tts.UtteranceMeta(p.str("turnId"), it) }
         if (mood.isEmpty() && !wantsAck) {
-            tools.speakSentence(text)
+            tools.speakSentence(text, null, frameMeta)
         } else {
             val turnId = p.str("turnId")
             val seq = (p["seq"] as? JsonPrimitive)?.content?.toIntOrNull()
-            tools.speakSentence(text) {
+            val onStart: () -> Unit = {
                 if (mood.isNotEmpty()) {
                     tools.moodLive(mood)
                     link.publish("agent", "mood-active", buildJsonObject {
@@ -680,6 +694,7 @@ class RemoteBrain(
                     trace("UTTERANCE live (seq ${seq ?: "?"})")
                 }
             }
+            tools.speakSentence(text, onStart, frameMeta)
         }
     }
 

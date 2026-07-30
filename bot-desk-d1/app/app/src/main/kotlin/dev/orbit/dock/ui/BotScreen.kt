@@ -743,6 +743,11 @@ fun BotScreen() {
     LaunchedEffect(Unit) {
         PerceptionBus.events.collect { event ->
             if (event is PerceptionEvent.RunAecTest) aecTest.run()
+            // The APM probe needs the streamer (it restarts the stream to force a fresh
+            // ApplyOptions log line, and reads echoReturnLoss off the published source).
+            if (event is PerceptionEvent.RunApmProbe) {
+                dev.orbit.dock.perception.ApmProbe.run(ctx, mediaStreamerRef.value)
+            }
         }
     }
 

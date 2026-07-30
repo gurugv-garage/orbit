@@ -111,6 +111,13 @@ export const ONSET_SUSTAIN_MS = Number(process.env.STT_ONSET_SUSTAIN_MS ?? 240);
  *  uses SILENCE_RMS (unchanged). Tune up if small noises still pause, down if a
  *  real close "stop" doesn't. Env-tunable for live iteration. */
 export const ONSET_RMS = Number(process.env.STT_ONSET_RMS ?? 0.035);
+/** BARGE CONFIRM threshold (the duck→stop redesign, 2026-07-30): once the onset
+ *  fired (the reply starts DUCKING, not pausing), this much CUMULATIVE loud audio
+ *  (≥ ONSET_RMS, gaps simply don't count) inside the same utterance confirms a real
+ *  interruption → the brain cuts the reply outright. Cumulative, not contiguous:
+ *  "stop it" / "wait, listen" have word gaps a contiguous run would never survive,
+ *  while a clap's decay or a door never accumulates 700ms of LOUD frames. */
+export const SUSTAIN_MS = Number(process.env.BARGE_SUSTAIN_MS ?? 700);
 /** Dropout tolerance for the contiguous-voice onset: real voice has micro-gaps
  *  (stop consonants, glottal closures) of a frame or two, so a single silent
  *  frame must NOT reset the onset run. Past this the run is considered broken (a
@@ -151,6 +158,7 @@ export interface VadMark { atMs: number; k: VadMarkKind; v?: number }
 export type VadMarkKind =
   | 'speech-on'      // #inSpeech ← true (first voiced frame; preroll prepended behind it)
   | 'onset'          // the barge-in onset gate fired (ONSET_SUSTAIN_MS contiguous ≥ ONSET_RMS)
+  | 'sustained'      // barge CONFIRM: SUSTAIN_MS cumulative loud audio after the onset. v = loud ms
   | 'endpoint-arm'   // the silence countdown started (first sub-floor frame of a run)
   | 'blip'           // a voiced transient TOLERATED inside a silence run (endpointBlipMs)
   | 'endpoint'       // the countdown completed → utterance committed. v = voiced ms
@@ -336,6 +344,10 @@ export class UtteranceDetector {
   // or any transcription. The consumer (brain) uses it to hold the bot's TTS the
   // moment someone starts talking over it. Opt-in; transport-free like the others.
   onSpeechStart?: (startedAt: Date) => void;
+  // BARGE CONFIRM (fires at most once per utterance, only ever after onSpeechStart):
+  // SUSTAIN_MS of cumulative LOUD audio — this is no cough, someone is really
+  // talking. The consumer (brain) cuts the ducked reply outright on this signal.
+  onSpeechSustained?: (startedAt: Date, loudMs: number) => void;
   /** "Is the bot speaking right now?" — selects the elevated silence floor so an
    *  interruption can endpoint DURING the reply (see SILENCE_RMS_SPEAKING). Unset
    *  ⇒ always the normal floor, i.e. exactly the pre-2026-07-23 behaviour. */
@@ -386,6 +398,8 @@ export class UtteranceDetector {
   #voicedMs = 0;        // CONTIGUOUS voiced ms for the onset (resets on a real gap; NOT cumulative)
   #onsetGapMs = 0;      // running silence within the voiced run (tolerated up to ONSET_GAP_TOLERANCE_MS)
   #onsetFired = false;
+  #loudMs = 0;          // CUMULATIVE loud ms this utterance (the barge-confirm counter; gaps don't reset it)
+  #sustainFired = false;
   // INTERIM hook: called at ~INTERIM_INTERVAL_MS while in-speech with the partial
   // utterance PCM, ONLY when shouldInterim() returns true (the listening gate). The
   // processor wires this to transcribe()+emit; the detector stays transport-free so
@@ -597,6 +611,9 @@ export class UtteranceDetector {
       // which the run resets — so a clap's decay, and the gap between two claps,
       // never accumulate to the threshold. (Only matters until the onset fires.)
       const loud = rms >= ONSET_RMS;
+      // Barge-confirm counter: every LOUD frame of the utterance counts, gaps simply
+      // don't add (cumulative — see SUSTAIN_MS for why contiguous would be wrong here).
+      if (loud) this.#loudMs += FRAME_MS;
       if (!this.#onsetFired) {
         if (loud) {
           this.#voicedMs += FRAME_MS;
@@ -610,6 +627,13 @@ export class UtteranceDetector {
           this.#onsetGapMs += FRAME_MS;
           if (this.#onsetGapMs > ONSET_GAP_TOLERANCE_MS) this.#voicedMs = 0;
         }
+      } else if (!this.#sustainFired && this.#loudMs >= SUSTAIN_MS) {
+        // Only ever AFTER the onset (the duck is already in), at most once per
+        // utterance. The counter includes the onset run itself, so for continuous
+        // speech this lands ~(SUSTAIN_MS − ONSET_SUSTAIN_MS) after the duck began.
+        this.#sustainFired = true;
+        this.#mark('sustained', this.#loudMs);
+        this.onSpeechSustained?.(this.#startedAt ?? new Date(), this.#loudMs);
       }
       if (this.#silenceMs >= (this.endpointMs ?? ENDPOINT_MS) || this.#utterMs >= MAX_UTTERANCE_MS) {
         if (this.#utterMs >= MAX_UTTERANCE_MS) this.#mark('max-utterance', this.#utterMs);
@@ -625,6 +649,7 @@ export class UtteranceDetector {
       // not merely voiced (>= SILENCE_RMS) — a quiet-start utterance must build the
       // onset run from its first genuinely loud frame, not get a free 30ms.
       this.#voicedMs = rms >= ONSET_RMS ? FRAME_MS : 0; this.#onsetGapMs = 0; this.#onsetFired = false;
+      this.#loudMs = this.#voicedMs; this.#sustainFired = false; // confirm counter starts with the utterance
       this.#lastInterimMs = 0; // fresh utterance → interim cadence restarts
       this.#startedAt = new Date();
       this.#utter = [...this.#preroll, frame];

@@ -46,13 +46,19 @@ class BotTts(
     private val appCtx = context.applicationContext
 
     private val ready = AtomicBoolean(false)
-    private val pending = mutableListOf<Pair<String, (() -> Unit)?>>()
+    private val pending = mutableListOf<Triple<String, (() -> Unit)?, UtteranceMeta?>>()
     // The active per-face voice. Buffered until the engine is ready, then
     // (re-)applied whenever the face changes. setPitch/setSpeechRate affect
     // SUBSEQUENTLY queued utterances, so a mid-stream face swap takes effect
     // from the next sentence — the desired behaviour.
     @Volatile private var voice: VoiceProfile = VoiceProfile()
     private val activeUtterances = mutableSetOf<String>()
+    // Speak-frame identity per queued utterance (id → turnId+seq), reported upstream
+    // as `tts-spoken` when THAT sentence's audio finishes playing — the brain's
+    // ground truth for "how much of the reply was actually spoken" (barge v2).
+    // Entries for cut/errored utterances are dropped WITHOUT a report: unplayed
+    // audio must never count as spoken.
+    private val utterMeta = ConcurrentHashMap<String, UtteranceMeta>()
     // A1: per-utterance synth output files (id → wav) awaiting render, and a
     // scheduler that ends the speaking signal at the PCM's real playback duration.
     private val synthFiles = ConcurrentHashMap<String, File>()
@@ -228,6 +234,7 @@ class BotTts(
             finishTimers.remove(utteranceId)?.future?.cancel(false)
             startTimers.remove(utteranceId)?.future?.cancel(false)
             startHooks.remove(utteranceId)
+            utterMeta.remove(utteranceId) // unplayed/cut → dropped WITHOUT a tts-spoken report
         }
         if (queueDrained() && gate.onQueueDrained()) {
             face.silence()
@@ -246,6 +253,10 @@ class BotTts(
         // would defer every sentence of this turn into pausedFeeds — a silent
         // reply until the hold times out. New turn ⇒ start unpaused.
         resume()
+        // Same rule for a stale DUCK (barge v2): a new reply starts at full volume
+        // — the brain's release timer + the failsafe cover most paths, this covers
+        // the race where a new turn begins inside the dip.
+        WebRtcAudio.duckTts(false)
         gate.onTurnOpened()
     }
 
@@ -258,16 +269,19 @@ class BotTts(
         }
     }
 
-    override fun enqueueSentence(text: String) = enqueueSentence(text, null)
+    override fun enqueueSentence(text: String) = enqueueSentence(text, null, null)
 
-    override fun enqueueSentence(text: String, onPlaybackStart: (() -> Unit)?) {
+    override fun enqueueSentence(text: String, onPlaybackStart: (() -> Unit)?) =
+        enqueueSentence(text, onPlaybackStart, null)
+
+    override fun enqueueSentence(text: String, onPlaybackStart: (() -> Unit)?, meta: UtteranceMeta?) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         if (!ready.get()) {
-            synchronized(pending) { pending.add(trimmed to onPlaybackStart) }
+            synchronized(pending) { pending.add(Triple(trimmed, onPlaybackStart, meta)) }
             return
         }
-        speakNow(trimmed, onPlaybackStart)
+        speakNow(trimmed, onPlaybackStart, meta)
     }
 
     override fun stop() {
@@ -292,6 +306,7 @@ class BotTts(
             WebRtcAudio.stopTtsRender()
             synchronized(activeUtterances) { activeUtterances.clear() }
             synchronized(pending) { pending.clear() }
+            utterMeta.clear() // queued-but-never-played sentences must not report as spoken
             // delete any orphaned synth WAVs (synthesized but not yet rendered) so a
             // barge-in mid-synthesis doesn't leak files in cacheDir; reset the clock.
             synthFiles.values.forEach { runCatching { it.delete() } }
@@ -342,7 +357,7 @@ class BotTts(
 
     private fun flushPending() {
         synchronized(pending) {
-            for ((chunk, hook) in pending) speakNow(chunk, hook)
+            for ((chunk, hook, meta) in pending) speakNow(chunk, hook, meta)
             pending.clear()
         }
     }
@@ -354,10 +369,11 @@ class BotTts(
     // own voice. The speaking signal (face + the station gate) is driven by PLAYBACK
     // timing (PCM duration), NOT synthesis completion (synthesizeToFile's onDone
     // fires when the file is written, well before playback ends).
-    private fun speakNow(text: String, onPlaybackStart: (() -> Unit)? = null) {
+    private fun speakNow(text: String, onPlaybackStart: (() -> Unit)? = null, meta: UtteranceMeta? = null) {
         val id = UUID.randomUUID().toString()
         synchronized(activeUtterances) { activeUtterances.add(id) }
         if (onPlaybackStart != null) startHooks[id] = onPlaybackStart
+        if (meta != null) utterMeta[id] = meta
         val file = File(appCtx.cacheDir, "tts-$id.wav")
         synthFiles[id] = file
         val params = Bundle().apply {
@@ -457,6 +473,12 @@ class BotTts(
                     return@schedule
                 }
                 finishTimers.remove(id)
+            }
+            // NATURAL playback completion — the only path that may report this
+            // sentence as SPOKEN (stop/error route through finishUtterance directly,
+            // which drops the meta unreported: cut audio never counts as spoken).
+            utterMeta.remove(id)?.let { m ->
+                onClientEvt("tts-spoken", mapOf("turnId" to m.turnId, "seq" to m.seq))
             }
             finishUtterance(id)
         }, delay, java.util.concurrent.TimeUnit.MILLISECONDS)

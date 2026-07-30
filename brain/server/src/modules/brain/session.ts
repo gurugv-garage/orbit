@@ -263,6 +263,19 @@ export class BotBrainSession {
   #triggerKind = 'user';
   /** the sentences actually SPOKEN this turn (for the self-remark feedback loop). */
   #spokenSentences: string[] = [];
+  /** Highest speak-seq whose audio the phone reported FINISHED playing this turn
+   *  (`tts-spoken` client events; −1 = none). #spokenSentences[i] carries seq i, so
+   *  the barge-cut prefix is #spokenSentences.slice(0, #ttsSpokenSeq + 1). */
+  #ttsSpokenSeq = -1;
+  /** The turn whose sentences fill #spokenSentences. NOT #activeTurnId: that clears
+   *  at turn END while TTS keeps draining for seconds — progress reports for the
+   *  tail must still count, or a barge into the tail amends history with a stale
+   *  (too-short) spoken prefix. Persists until the NEXT turn resets it. */
+  #speakTurnId: string | undefined;
+  /** A confirmed barge cut this reply: what was ACTUALLY spoken before the cut.
+   *  Applied to the last assistant history message by #sanitizeHistory on the next
+   *  prompt (the one seam that already rewrites history), then cleared. */
+  #speechCut: { spoken: string } | undefined;
   #triggerVia: string | undefined; // the raising source (mood bit / gate key / …) — obs only
   #triggerWindow: AdmitTrace | undefined; // the admit verdict for addressed user turns — obs only
   #triggerUtterance: string | undefined; // the admitting utterance's correlation id — obs only
@@ -635,6 +648,39 @@ export class BotBrainSession {
    *  through the normal stop-intent/busy-queue paths. */
   ttsHold(hold: boolean): void {
     this.#sendToVoice('tts-hold', { hold });
+  }
+
+  /** Barge v2: taper the reply's playback volume down (on) / back up (off) —
+   *  playback keeps moving under the dip, nothing pauses. The phone also carries
+   *  its own failsafe restore, so a lost off-frame can't leave it quiet. */
+  ttsDuck(on: boolean): void {
+    this.#sendToVoice('tts-duck', { on });
+  }
+
+  /** The phone reported a sentence's audio FINISHED playing (turnId+seq echo its
+   *  speak frame). Keyed on #speakTurnId (not #activeTurnId) so the reply's TTS
+   *  TAIL — playback after the turn closed — still counts; a straggler from an
+   *  OLDER turn can never inflate the current reply's spoken prefix. */
+  noteTtsSpoken(turnId: string, seq: number): void {
+    if (turnId && turnId === this.#speakTurnId && seq > this.#ttsSpokenSeq) {
+      this.#ttsSpokenSeq = seq;
+    }
+  }
+
+  /** CONFIRMED barge (sustained voice over the reply): cut the reply NOW and open
+   *  listening — and remember how much of it was actually spoken, so history stops
+   *  claiming the bot said words that never left the speaker. The user's utterance
+   *  then runs as a normal turn against that honest history; anything stop-shaped
+   *  the cheap gate misses, the LLM answers itself ("okay, stopping"). */
+  bargeStop(now = Date.now()): void {
+    const sent = this.#spokenSentences.length;
+    const spokenCount = Math.min(this.#ttsSpokenSeq + 1, sent);
+    // Only amend when the cut actually swallowed words: a barge into the reply's
+    // final tail (everything already played) leaves history true as-is.
+    if (sent > 0 && spokenCount < sent) {
+      this.#speechCut = { spoken: this.#spokenSentences.slice(0, spokenCount).join(' ') };
+    }
+    this.tapOpen('barge-yield', now);
   }
 
   /** Pre-warm on streamed transcript partials: open/load the session and
@@ -1087,6 +1133,8 @@ export class BotBrainSession {
     this.#spokeThisTurn = false;
     this.#moodEnabled = this.#d.config('brainInlineMood') !== false;
     this.#spokenSentences = [];
+    this.#ttsSpokenSeq = -1;
+    this.#speakTurnId = req.turnId;
     this.#toolRanThisTurn = false;
     this.#streamer = new SentenceStreamer();
     this.#speakSeq = 0;
@@ -1524,6 +1572,33 @@ export class BotBrainSession {
     // so at most ONE message changes per request → the cache prefix keeps
     // everything before it.
     let strippedAny = false;
+    // BARGE CUT (v2): a confirmed barge cancelled the last reply mid-playback.
+    // History still holds the FULL text the LLM wrote — including sentences that
+    // never left the speaker — so the model would believe it said things the user
+    // never heard. Rewrite the last assistant message down to what actually
+    // played (sentence-granular, from the phone's tts-spoken reports) + a short
+    // factual marker. Tool calls on that message are kept — they really ran.
+    if (this.#speechCut) {
+      const cut = this.#speechCut;
+      this.#speechCut = undefined;
+      for (let i = repaired.length - 1; i >= 0; i--) {
+        const m = repaired[i] as { role?: string; content?: unknown };
+        if (m.role !== 'assistant' || !Array.isArray(m.content)) continue;
+        if (!m.content.some((c) => (c as { type?: string }).type === 'text')) continue;
+        const marker = cut.spoken.length > 0
+          ? `${cut.spoken} [interrupted here — the rest was never spoken aloud]`
+          : '[reply interrupted before any of it was spoken]';
+        repaired[i] = {
+          ...m,
+          content: [
+            { type: 'text', text: marker },
+            ...m.content.filter((c) => (c as { type?: string }).type !== 'text'),
+          ],
+        } as AgentMessage;
+        strippedAny = true;
+        break;
+      }
+    }
     // stale camera frames → text placeholders (see pruneStaleImages). At most a
     // handful of messages change, each exactly once (when it ages past the TTL)
     // — and at this bot's traffic the implicit cache is expired by then anyway.
