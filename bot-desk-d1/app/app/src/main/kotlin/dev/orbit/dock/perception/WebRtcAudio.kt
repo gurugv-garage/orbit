@@ -352,7 +352,12 @@ object WebRtcAudio {
     // independent restores — the brain's off-frame, [stopTtsRender] (a cut reply
     // resets gain for the NEXT reply), and a dumb 6s failsafe timer armed at every
     // duck-on. A lost frame or a dead brain can cost at most 6s of quiet tail.
-    private const val DUCK_LEVEL = 0.12f      // audible ghost — clearly yielding, not gone
+    // 0.40, raised from 0.12 (2026-07-31): the room produces onset-shaped audio
+    // constantly during long replies (overheard speech, noise — measured 7 dips in
+    // one 160s reply), so the dip must read as a polite "lean back", not a
+    // near-mute pump. A real barge still confirms and CUTS — depth only shapes
+    // how false dips feel.
+    private const val DUCK_LEVEL = 0.40f
     private const val DUCK_DOWN_STEP = 0.02f  // per 10ms callback ≈ full→duck in ~450ms ("slowly taper")
     private const val DUCK_UP_STEP = 0.05f    // ≈ duck→full in ~180ms (coming back should feel prompt)
     private const val DUCK_FAILSAFE_MS = 6_000L

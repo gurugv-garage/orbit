@@ -167,7 +167,7 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
   dormant under parakeet (null logprob/no_speech/compression).
 - Windows (conversation-state.ts): LISTEN 8s, FOLLOWUP 8s, GRACE 2.5s,
   VAD_HOLD 30s, INTERIM_HOLD 8s, SPEAK_MAX 30s, THINK_MAX 60s.
-- Brain barge (v2, duck→confirm→stop): onset ducks TTS volume to 12%;
+- Brain barge (v2, duck→confirm→stop): onset ducks TTS volume to 40%;
   BARGE_SUSTAIN_MS (700) cumulative loud confirms → cut + listening;
   BARGE_DUCK_RELEASE_MS (1500) un-ducks when no confirm; self-motion mute 1.8s
   (gates the onset). No cooldown, no hold timer — those were v1.

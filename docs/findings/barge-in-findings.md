@@ -145,7 +145,7 @@ case is now cheap instead of managed:
 
 ```
 onset  (240ms contiguous ≥ ONSET_RMS, unchanged clap-reject gate)
-   → DUCK: taper playback volume to 12% over ~450ms (WebRtcAudio gain ramp
+   → DUCK: taper playback volume to 40% (was 12%; room-noise dips pump — 2026-07-31) over ~300ms (WebRtcAudio gain ramp
      inside the TTS drain — nothing pauses, playback keeps moving)
 sustained  (BARGE_SUSTAIN_MS=700ms CUMULATIVE loud in the same utterance —
      word gaps don't reset it; vad-endpoint `onSpeechSustained`)
