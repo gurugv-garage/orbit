@@ -74,6 +74,11 @@ import { dataPath } from '../../core/data-dir.js';
  *  same-instance signals (notify+finish) coalesce into one turn. Tiny vs. the
  *  settle gap + the model turn; imperceptible for delivery. */
 const COALESCE_WINDOW_MS = 60;
+/** Barge-duck depth (0..1 of full volume) — brain policy shipped on every
+ *  tts-duck ON frame. 0.40 measured 2026-07-31: the room trips onset-shaped
+ *  dips constantly during long replies, so the dip must read as a lean-back,
+ *  not a near-mute pump; a real barge still confirms and CUTS regardless. */
+const DUCK_LEVEL = Math.min(1, Math.max(0, Number(process.env.BARGE_DUCK_LEVEL ?? 0.40)));
 /** How often to tick the conversation state while in a timed mode, so window/speak
  *  expiries emit their transition promptly (phone beep-off/idle on time). */
 const CONV_TICK_MS = 500;
@@ -83,7 +88,7 @@ const CONV_TICK_MS = 500;
 export type SpeechStopReason =
   | 'voice-stop'      // spoken dismissal ("stop", "shut up") — stand down to idle
   | 'voice-pause'     // spoken "wait"/"hold on" — abort, then listen
-  | 'barge-yield'     // sustained barge with words, no clean stop → yielded the floor
+  | 'barge-yield'     // sustained barge confirmed → cut the reply, yielded the floor
   | 'tap-interrupt'   // a screen TAP during the reply
   | 'palm-interrupt'  // the palm gesture during the reply
   | 'wake-interrupt'  // a wake phrase spoken during the reply opened a new window
@@ -652,9 +657,12 @@ export class BotBrainSession {
 
   /** Barge v2: taper the reply's playback volume down (on) / back up (off) —
    *  playback keeps moving under the dip, nothing pauses. The phone also carries
-   *  its own failsafe restore, so a lost off-frame can't leave it quiet. */
+   *  its own failsafe restore, so a lost off-frame can't leave it quiet.
+   *  `level` rides every ON frame so duck depth is BRAIN policy (tsx-watch
+   *  hot-tunable via BARGE_DUCK_LEVEL, no app build); app builds ≤63 ignore it
+   *  and use their compiled-in default. */
   ttsDuck(on: boolean): void {
-    this.#sendToVoice('tts-duck', { on });
+    this.#sendToVoice('tts-duck', on ? { on, level: DUCK_LEVEL } : { on });
   }
 
   /** The phone reported a sentence's audio FINISHED playing (turnId+seq echo its

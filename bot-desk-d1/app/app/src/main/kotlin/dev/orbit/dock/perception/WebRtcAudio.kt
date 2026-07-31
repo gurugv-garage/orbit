@@ -352,11 +352,9 @@ object WebRtcAudio {
     // independent restores — the brain's off-frame, [stopTtsRender] (a cut reply
     // resets gain for the NEXT reply), and a dumb 6s failsafe timer armed at every
     // duck-on. A lost frame or a dead brain can cost at most 6s of quiet tail.
-    // 0.40, raised from 0.12 (2026-07-31): the room produces onset-shaped audio
-    // constantly during long replies (overheard speech, noise — measured 7 dips in
-    // one 160s reply), so the dip must read as a polite "lean back", not a
-    // near-mute pump. A real barge still confirms and CUTS — depth only shapes
-    // how false dips feel.
+    // FALLBACK depth only — the brain ships `level` on every ON frame (its
+    // BARGE_DUCK_LEVEL policy, hot-tunable server-side); this constant covers
+    // older brains and local callers. 0.40 = a polite lean-back, not a mute.
     private const val DUCK_LEVEL = 0.40f
     private const val DUCK_DOWN_STEP = 0.02f  // per 10ms callback ≈ full→duck in ~450ms ("slowly taper")
     private const val DUCK_UP_STEP = 0.05f    // ≈ duck→full in ~180ms (coming back should feel prompt)
@@ -366,9 +364,11 @@ object WebRtcAudio {
     private val duckHandler by lazy { Handler(android.os.Looper.getMainLooper()) }
     private var duckFailsafe: Runnable? = null
 
-    /** Brain-driven duck on/off. Idempotent; every ON re-arms the failsafe. */
-    fun duckTts(on: Boolean) {
-        ttsGainTarget = if (on) DUCK_LEVEL else 1f
+    /** Brain-driven duck on/off. Idempotent; every ON re-arms the failsafe.
+     *  `level` = the brain's duck depth for THIS dip (0..1); null (older brain,
+     *  local callers) → [DUCK_LEVEL]. Clamped — a bad frame must not mute or boost. */
+    fun duckTts(on: Boolean, level: Float? = null) {
+        ttsGainTarget = if (on) (level ?: DUCK_LEVEL).coerceIn(0.05f, 1f) else 1f
         duckHandler.post {
             duckFailsafe?.let { duckHandler.removeCallbacks(it) }
             duckFailsafe = null
@@ -382,7 +382,7 @@ object WebRtcAudio {
                 duckHandler.postDelayed(r, DUCK_FAILSAFE_MS)
             }
         }
-        Timber.tag("DUCK").i(if (on) "duck → ${DUCK_LEVEL}" else "duck → restore")
+        Timber.tag("DUCK").i(if (on) "duck → $ttsGainTarget" else "duck → restore")
     }
 
     /** Snap gain to full instantly (stop/cancel/new-reply paths — audio there is

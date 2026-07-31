@@ -390,10 +390,11 @@ class BotTools(
     }
 
     /** Barge v2: taper the reply's volume down/up (nothing pauses — playback keeps
-     *  moving under the dip). WebRtcAudio owns the ramp + its own failsafe restore. */
-    fun duckSpeech(on: Boolean): String {
-        Timber.i("tool.duckSpeech on=$on")
-        dev.orbit.dock.perception.WebRtcAudio.duckTts(on)
+     *  moving under the dip). WebRtcAudio owns the ramp + its own failsafe restore.
+     *  `level` = brain-sent duck depth (0..1); null → the compiled-in default. */
+    fun duckSpeech(on: Boolean, level: Float? = null): String {
+        Timber.i("tool.duckSpeech on=$on level=$level")
+        dev.orbit.dock.perception.WebRtcAudio.duckTts(on, level)
         return "ok"
     }
 

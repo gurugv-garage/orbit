@@ -497,9 +497,12 @@ class RemoteBrain(
                 // down while the sustain gate decides (on=false ramps it back; a
                 // confirmed barge arrives as `cancelled` instead, which resets gain
                 // via stopTtsRender). The phone keeps its own failsafe restore.
+                // Depth is BRAIN policy: `level` (0..1) rides the ON frame; absent
+                // (older brain) → the app's compiled-in default.
                 val on = payload.bool("on")
-                tools.duckSpeech(on)
-                trace("tts-duck on=$on")
+                val level = (payload["level"] as? JsonPrimitive)?.content?.toFloatOrNull()
+                tools.duckSpeech(on, level)
+                trace("tts-duck on=$on level=${level ?: "default"}")
             }
             "tts-hold" -> {
                 // Station-driven pause/continue of the reply mid-flight (the
