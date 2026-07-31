@@ -214,6 +214,11 @@ export interface TurnRecord {
    *  voice-stop | voice-pause | barge-yield | tap-interrupt | superseded).
    *  Absent ⇒ the reply finished on its own. */
   speechStopped?: string;
+  /** How much of the cut reply had actually been HEARD: sentences whose audio the
+   *  phone reported finished playing (tts-spoken) vs sentences sent to TTS, plus
+   *  the last one that fully played. Absent on turns that finished on their own
+   *  or replies that never produced a sentence. */
+  speechCut?: { spoken: number; total: number; lastSpoken?: string };
   /** STT evidence for the admitting utterance (heard turns): the engine's own
    *  confidence tier/metrics + the voice fingerprint. The clip itself is at
    *  GET /api/perception/utterance-audio/<bot>/<audioStartMs> (audioStartMs =

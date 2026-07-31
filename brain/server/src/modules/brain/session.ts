@@ -499,7 +499,20 @@ export class BotBrainSession {
     // render as a plain 'done' — indistinguishable from one that finished
     // naturally, which is exactly the "why did it stop talking?" question the
     // trace exists to answer (user, 2026-07-23).
-    this.#shipObsMarker('SpeechStopped', { reason: why });
+    // HOW MUCH had been heard rides along: sentences whose audio the phone
+    // reported finished (tts-spoken) vs sentences sent to TTS — the same numbers
+    // the honest-history amend uses. An app build that never reports reads as
+    // "cut before the first sentence finished"; the count claims only what the
+    // reports support.
+    const total = this.#spokenSentences.length;
+    const spoken = Math.min(this.#ttsSpokenSeq + 1, total);
+    this.#shipObsMarker('SpeechStopped', {
+      reason: why,
+      ...(total > 0 ? {
+        spokenSentences: spoken, totalSentences: total,
+        ...(spoken > 0 ? { lastSpoken: this.#spokenSentences[spoken - 1]!.slice(0, 160) } : {}),
+      } : {}),
+    });
     if (this.#turnActive) this.cancel();
     else this.#sendToVoice('cancelled', { turnId: '' });
   }

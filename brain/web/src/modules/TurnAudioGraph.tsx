@@ -656,13 +656,19 @@ export function TurnAudioGraph({ bot, turnId, audio, rules, speak, view, onView 
             {MARK_ICON[m.k] ?? '•'}
           </span>
         ))}
-        {rules.filter((r) => onPlot(r.atMs)).map((r, i) => (
+        {/* The 🛑 cut can legitimately sit PAST the recording (the tail cap stops
+            the capture 45s after TurnEnd; a long reply's TTS runs longer, and the
+            cut ends it later still). onPlot would drop it while the key still
+            counts it — a ① with no mark anywhere. Pin it to the edge instead,
+            and only while the view actually shows the recording's end, so a
+            zoomed-in window never wears a cut that happened outside it. */}
+        {rules.filter((r) => onPlot(r.atMs) || (r.k === 'stop' && r.atMs > total && vTo >= total)).map((r, i) => (
           <span
             key={`r${i}`}
             className={`tag-mark k-rule${cls(`mark:${r.k}`)}`}
             style={{ left: pctMark(r.atMs) }}
-            title={`${r.label} @ +${(r.atMs / 1000).toFixed(2)}s\n\n${RULE_EXPLAIN[r.k] ?? ''}`}
-            onClick={() => seekTo(r.atMs)}
+            title={`${r.label} @ +${(r.atMs / 1000).toFixed(2)}s${r.atMs > total ? ` — ${((r.atMs - total) / 1000).toFixed(1)}s AFTER this recording ends (the capture's tail cap stopped short of the cut)` : ''}\n\n${RULE_EXPLAIN[r.k] ?? ''}`}
+            onClick={() => seekTo(Math.min(r.atMs, total))}
           >
             {RULE_ICON[r.k] ?? '│'}
           </span>

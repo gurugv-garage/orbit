@@ -116,6 +116,13 @@ export class ObsStore {
       }
       case 'SpeechStopped':
         if (typeof ev.data?.reason === 'string') turn.speechStopped = ev.data.reason;
+        // the honest progress at the cut: sentences fully played vs sent to TTS.
+        if (typeof ev.data?.spokenSentences === 'number' && typeof ev.data?.totalSentences === 'number') {
+          turn.speechCut = {
+            spoken: ev.data.spokenSentences, total: ev.data.totalSentences,
+            ...(typeof ev.data?.lastSpoken === 'string' ? { lastSpoken: ev.data.lastSpoken } : {}),
+          };
+        }
         break;
       case 'TurnSettled':
         // TTS tail drained after TurnEnd — the real end of the UX turn.

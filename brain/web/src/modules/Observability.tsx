@@ -24,11 +24,14 @@ interface SttVM { confTier?: string; avgLogprob?: number | null; noSpeechProb?: 
  *  Absent on turns recorded before this existed and on turns whose audio the ring
  *  had already dropped — the view falls back to the single trigger clip. */
 type AudioVM = TurnAudioMeta;
-interface TurnVM { id: string; sessionId: string; source?: string; trigger?: TriggerVM; startedAt: number; endedAt?: number; settledAt?: number; ended: boolean; steps: StepVM[]; speech: SpeechVM[]; image?: string; stt?: SttVM; speechStopped?: string; audio?: AudioVM }
+interface TurnVM { id: string; sessionId: string; source?: string; trigger?: TriggerVM; startedAt: number; endedAt?: number; settledAt?: number; ended: boolean; steps: StepVM[]; speech: SpeechVM[]; image?: string; stt?: SttVM; speechStopped?: string; speechCut?: SpeechCutVM; audio?: AudioVM }
+/** Progress of the reply at the moment it was cut: sentences whose audio finished
+ *  playing (phone tts-spoken reports) vs sentences sent to TTS. */
+interface SpeechCutVM { spoken: number; total: number; lastSpoken?: string }
 
 interface StoredTool { toolCallId: string; toolName: string; args?: unknown; result?: string; isError?: boolean; startedAt?: number; endedAt?: number }
 interface StoredStep { index: number; model?: string; stopReason?: string; text?: string; rawText?: string; tools: StoredTool[]; usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number; cost?: number; cacheRead?: number; thinkingTokens?: number }; thinkingMs?: number; startedAt?: number; streamStartedAt?: number; endedAt?: number }
-interface StoredTurn { turnId: string; sessionId: string; trigger?: TriggerVM; speech?: { startedAt: number; endedAt?: number }[]; startedAt: number; endedAt?: number; settledAt?: number; steps: StoredStep[]; image?: string; stt?: SttVM; speechStopped?: string; audio?: AudioVM }
+interface StoredTurn { turnId: string; sessionId: string; trigger?: TriggerVM; speech?: { startedAt: number; endedAt?: number }[]; startedAt: number; endedAt?: number; settledAt?: number; steps: StoredStep[]; image?: string; stt?: SttVM; speechStopped?: string; speechCut?: SpeechCutVM; audio?: AudioVM }
 interface StoredSession { sessionId: string; source?: string; turns: StoredTurn[] }
 interface SessionSummary { sessionId: string; source?: string }
 
@@ -978,8 +981,9 @@ function TurnRow({ turn, open, onToggle, feedback, bot }: { turn: TurnVM; open: 
         {silentTurnInfo(turn) && <span className="pill sm" title="finished cleanly, chose to say nothing (expand for why)">🤫 silent</span>}
         {turn.speechStopped && (
           <span className="pill sm" style={{ borderColor: 'rgba(255,138,128,0.7)' }}
-            title={STOP_EXPLAIN[turn.speechStopped] ?? turn.speechStopped}>
+            title={`${STOP_EXPLAIN[turn.speechStopped] ?? turn.speechStopped}${turn.speechCut ? `\n\nHEARD ${turn.speechCut.spoken} of ${turn.speechCut.total} sentences before the cut${turn.speechCut.lastSpoken ? ` — last fully played: “${turn.speechCut.lastSpoken}”` : ''}. The rest never left the speaker (the turn's history says so too).` : ''}`}>
             {STOP_LABEL[turn.speechStopped] ?? `⏹ ${turn.speechStopped}`}
+            {turn.speechCut ? ` · said ${turn.speechCut.spoken}/${turn.speechCut.total}` : ''}
           </span>
         )}
         {err && <span className="dot off" title="error" />}
@@ -1533,7 +1537,7 @@ function hasHeardRow(turn: TurnVM): boolean {
 
 function storedToVM(t: StoredTurn, source?: string): TurnVM {
   return {
-    id: t.turnId, sessionId: t.sessionId, source, trigger: t.trigger, startedAt: t.startedAt, endedAt: t.endedAt, settledAt: t.settledAt, ended: t.endedAt != null, image: t.image, stt: t.stt, speechStopped: t.speechStopped, audio: t.audio,
+    id: t.turnId, sessionId: t.sessionId, source, trigger: t.trigger, startedAt: t.startedAt, endedAt: t.endedAt, settledAt: t.settledAt, ended: t.endedAt != null, image: t.image, stt: t.stt, speechStopped: t.speechStopped, speechCut: t.speechCut, audio: t.audio,
     speech: t.speech ?? [],
     steps: t.steps.map((s) => ({
       idx: s.index, model: s.model, stopReason: s.stopReason, text: s.text, rawText: s.rawText,
@@ -1554,6 +1558,12 @@ function applyEvent(turn: TurnVM, ev: AgentEventDto): void {
     case 'TurnEnd': turn.ended = true; turn.endedAt = ev.ts; break;
     case 'SpeechStopped':
       if (typeof ev.data?.reason === 'string') turn.speechStopped = ev.data.reason as string;
+      if (typeof ev.data?.spokenSentences === 'number' && typeof ev.data?.totalSentences === 'number') {
+        turn.speechCut = {
+          spoken: ev.data.spokenSentences, total: ev.data.totalSentences,
+          ...(typeof ev.data?.lastSpoken === 'string' ? { lastSpoken: ev.data.lastSpoken } : {}),
+        };
+      }
       break;
     case 'StepStart': turn.steps.push({ idx: turn.steps.length, tools: [], startedAt: ev.ts }); break;
     case 'StepEnd':
