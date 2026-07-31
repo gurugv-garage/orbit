@@ -164,7 +164,20 @@ export type VadMarkKind =
   | 'endpoint'       // the countdown completed → utterance committed. v = voiced ms
   | 'max-utterance'  // MAX_UTTERANCE_MS cap force-flushed a monologue. v = utterance ms
   | 'flush'          // flushNow() force-committed (Summarize flush), not a real endpoint
+  | 'vad-close'      // a real VAD said the tail has no speech → force-closed. v = utterance ms
   | 'min-utterance'; // committed span was under MIN_UTTERANCE_MS → dropped. v = voiced ms
+
+/** WHY an utterance ended, handed to the commit callback so the record can say so.
+ *  Only 'endpoint' is the normal path (ENDPOINT_MS of contiguous sub-floor audio);
+ *  the rest each mean the RMS state machine did NOT reach a natural conclusion, and
+ *  a reader comparing transcripts across them should know which is which. */
+export type EndReason =
+  | 'endpoint'       // normal: the silence run completed
+  | 'max-utterance'  // MAX_UTTERANCE_MS cap force-flushed a monologue
+  | 'flush'          // flushNow() (Summarize flush)
+  | 'vad-close';     // a real VAD found no speech in the tail (see speech-watch.ts)
+// (no 'min-utterance' here on purpose: that span is DROPPED, never committed, so it
+//  can never reach the commit callback.)
 
 /** What `sliceWav` hands back: audio on a wall clock, plus an honest account of what
  *  is missing from it. `gaps` are stretches with NO frame retained (a stalled stream,
@@ -270,7 +283,7 @@ export class UtteranceDetector {
   #silenceMs = 0;
   #blipMs = 0;      // run-length of the current voiced blip inside a silence span
   #utterMs = 0;
-  #onUtterance: (pcm: Int16Array, startedAt: Date, endedAt: Date) => void | Promise<void>;
+  #onUtterance: (pcm: Int16Array, startedAt: Date, endedAt: Date, endReason: EndReason) => void | Promise<void>;
   #startedAt: Date | null = null;
   // INTERIM streaming state. #lastInterimMs = utterance-ms at the last interim tick;
   // #interimInFlight guards against piling up re-transcriptions if one is slow (the
@@ -338,7 +351,7 @@ export class UtteranceDetector {
 
   // Same as onUtterance but awaitable — used by flushNow so the caller knows the
   // transcript is persisted. Set alongside the constructor callback.
-  commit?: (pcm: Int16Array, startedAt: Date, endedAt: Date) => Promise<void>;
+  commit?: (pcm: Int16Array, startedAt: Date, endedAt: Date, endReason: EndReason) => Promise<void>;
   // SPEECH-ONSET hook (barge-in "polite pause"): fired ONCE per utterance, as soon
   // as ONSET_SUSTAIN_MS of voiced audio has accumulated — long before the endpoint
   // or any transcription. The consumer (brain) uses it to hold the bot's TTS the
@@ -363,7 +376,16 @@ export class UtteranceDetector {
    *  longer and still resets. The endpoint's mirror of ONSET_GAP_TOLERANCE_MS (the
    *  clap-reject). Unset/0 ⇒ strict contiguous silence — the prior behaviour. Built
    *  for un-denoised sources (the sense node's raw PDM feed); the bot's Android
-   *  audio front-end suppresses these transients before we ever see them. */
+   *  audio front-end suppresses these transients before we ever see them.
+   *
+   *  SCOPE LIMIT (measured 2026-07-31, before reaching for this on a new source):
+   *  a tolerated blip HOLDS #silenceMs, it never grows it — only sub-floor frames
+   *  do. So against REPEATING noise the close time is set by how much of each cycle
+   *  is sub-floor, not by the tolerance. Table-banging (~260ms hits every ~400ms)
+   *  leaves ~140ms of silence per cycle and needs ~3.7s of wall time to reach
+   *  ENDPOINT_MS at ANY tolerance — 8.1s @150ms vs 7.5s @800ms, ideal 4.1s. This
+   *  knob buys short ambient ticks, not sustained noise; that needs a speech-aware
+   *  voiced test. See the UNRESOLVED note in speech-watch.ts's detector setup. */
   endpointBlipMs?: number;
   /** Per-instance endpoint silence override (ms). The 1300 default protects natural
    *  mid-sentence pauses in conversation; a console-ish source can trade a little
@@ -413,7 +435,7 @@ export class UtteranceDetector {
   // lead-up included. Speech endpoints stay on the onUtterance path. Opt-in.
   onAcousticTrigger?: (kind: 'impulse' | 'sustained', windowPcm: Int16Array, at: Date) => void;
 
-  constructor(onUtterance: (pcm: Int16Array, startedAt: Date, endedAt: Date) => void | Promise<void>) {
+  constructor(onUtterance: (pcm: Int16Array, startedAt: Date, endedAt: Date, endReason: EndReason) => void | Promise<void>) {
     this.#onUtterance = onUtterance;
   }
 
@@ -636,8 +658,9 @@ export class UtteranceDetector {
         this.onSpeechSustained?.(this.#startedAt ?? new Date(), this.#loudMs);
       }
       if (this.#silenceMs >= (this.endpointMs ?? ENDPOINT_MS) || this.#utterMs >= MAX_UTTERANCE_MS) {
-        if (this.#utterMs >= MAX_UTTERANCE_MS) this.#mark('max-utterance', this.#utterMs);
-        this.#endUtterance(); return;
+        const capped = this.#utterMs >= MAX_UTTERANCE_MS;
+        if (capped) this.#mark('max-utterance', this.#utterMs);
+        this.#endUtterance(capped); return;
       }
       this.#maybeInterim();
     } else if (voiced) {
@@ -759,7 +782,9 @@ export class UtteranceDetector {
    *  interpret+persist completes (success or failure), like #interimInFlight for interims. */
   enrichDone(): void { this.#batchFiring = false; }
 
-  #endUtterance(): void {
+  /** `cappedByMax` = this close was the MAX_UTTERANCE_MS backstop, not a real
+   *  silence run. Decided by the caller, since #utterMs is reset below. */
+  #endUtterance(cappedByMax = false): void {
     const frames = this.#utter;
     const ms = this.#utterMs - this.#silenceMs; // voiced span
     const startedAtMs = this.#startedAt?.getTime() ?? Date.now();
@@ -778,7 +803,10 @@ export class UtteranceDetector {
     // it). So we just mark the cut and hand the utterance off; arming waits for the verdict.
     if (this.onEnrich) this.#lastEndpointOffMs = this.#batchMs;
     this.#mark('endpoint', ms);
-    this.#onUtterance(concatFrames(frames), this.#startedAt ?? new Date(), new Date());
+    // The cap and the natural close share this path; the mark above already
+    // distinguished them, and the commit callback gets the same distinction.
+    this.#onUtterance(concatFrames(frames), this.#startedAt ?? new Date(), new Date(),
+      cappedByMax ? 'max-utterance' : 'endpoint');
     this.#startedAt = null;
   }
 
@@ -809,11 +837,32 @@ export class UtteranceDetector {
     }
   }
 
+  /** Is an utterance open right now, and how long has it been running? Read-only
+   *  windows for an OUT-OF-BAND supervisor (the VAD force-close in speech-watch).
+   *  This module stays pure DSP — it never does I/O — so anything needing a model
+   *  or a network call polls these instead of being invoked from inside frame(). */
+  get inSpeech(): boolean { return this.#inSpeech; }
+  get utteranceMs(): number { return this.#utterMs; }
+
+  /** The last `ms` of the in-progress utterance as contiguous PCM (null if no
+   *  utterance is open). Used to ask a real VAD "has this person actually stopped
+   *  talking?" — a question RMS cannot answer, since a knock and a vowel both clear
+   *  the floor. Returns the whole utterance when it is shorter than `ms`. */
+  tailPcm(ms: number): Int16Array | null {
+    if (!this.#inSpeech || !this.#utter.length) return null;
+    const want = Math.max(1, Math.ceil(ms / FRAME_MS));
+    return concatFrames(this.#utter.slice(-want));
+  }
+
   /** Force-commit an in-progress utterance NOW (don't wait for the silence
-   *  endpoint). Used by the Summarize flush so the thing you're mid-saying lands
-   *  in the store before we summarize. No-op if not currently in speech. Awaits
-   *  the commit (via `commit`) so the caller knows the transcript is persisted. */
-  async flushNow(): Promise<void> {
+   *  endpoint). No-op if not currently in speech. Awaits the commit (via `commit`)
+   *  so the caller knows the transcript is persisted. Two callers today:
+   *  the Summarize flush (so the thing you're mid-saying lands in the store before
+   *  we summarize) and the VAD force-close in speech-watch. `reason` selects the
+   *  timeline mark and is forwarded to the commit callback so the record can say
+   *  which it was — the audio, the min-utterance guard and the downstream contract
+   *  are identical either way. */
+  async flushNow(reason: 'flush' | 'vad-close' = 'flush'): Promise<void> {
     if (!this.#inSpeech) return;
     const frames = this.#utter;
     const ms = this.#utterMs - this.#silenceMs;
@@ -823,10 +872,10 @@ export class UtteranceDetector {
       this.onDrop?.({ reason: 'min-utterance', voicedMs: ms, startedAt: this.#startedAt?.getTime() ?? Date.now() });
       return;
     }
-    this.#mark('flush', ms);
+    this.#mark(reason, ms);
     const started = this.#startedAt ?? new Date();
     this.#startedAt = null;
-    await (this.commit ?? this.#onUtterance)(concatFrames(frames), started, new Date());
+    await (this.commit ?? this.#onUtterance)(concatFrames(frames), started, new Date(), reason);
   }
 
   /** Drop any in-progress utterance + buffers WITHOUT committing. Used by the

@@ -38,7 +38,7 @@ import {
   UtteranceDetector, SAMPLE_RATE, ENDPOINT_MS, wavHeader,
   SILENCE_RMS, SILENCE_RMS_SPEAKING, ONSET_RMS, ONSET_SUSTAIN_MS, MIN_UTTERANCE_MS,
 } from './vad-endpoint.js';
-import type { AudioSlice, VadSlice } from './vad-endpoint.js';
+import type { AudioSlice, VadSlice, EndReason } from './vad-endpoint.js';
 import type { EnrichContext, EnrichResult } from './audio-enricher.js';
 import { mkdirSync, writeFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -344,6 +344,13 @@ interface Transcription {
   engineConf: number | null;
   /** speaker embedding (unit-norm, sidecar --embed-model) — only when requested. */
   embedding: number[] | null;
+  /** % of the clip a real VAD (silero, in the sidecar) calls speech. OBSERVE-ONLY:
+   *  nothing gates on it. It exists because neither the endpointer (broadband RMS)
+   *  nor parakeet's confidence can tell a transcript-worth-trusting from a confident
+   *  decode of a rumble — see SpeechVad in models/perception-sidecar/sidecar.py.
+   *  Null on an older sidecar or if silero failed to load. */
+  vadSpeechPct: number | null;
+  vadSpeechMs: number | null;
 }
 
 /** The STT model label: the sidecar's own report wins (per-call `model`, else its
@@ -392,7 +399,7 @@ async function transcribe(pcm: Int16Array, embed = false): Promise<TranscribeRes
     const j = (await r.json()) as {
       text?: string; model?: string; avg_logprob?: number | null; no_speech_prob?: number | null;
       compression_ratio?: number | null; latency_ms?: number; embedding?: number[];
-      confidence?: number | null;
+      confidence?: number | null; vad_speech_pct?: number | null; vad_speech_ms?: number | null;
     };
     const text = j.text?.trim();
     if (!text) return { ok: true, transcription: null };
@@ -409,6 +416,8 @@ async function transcribe(pcm: Int16Array, embed = false): Promise<TranscribeRes
         inferMs: j.latency_ms != null ? Math.round(j.latency_ms) : null,
         engineConf: typeof j.confidence === 'number' ? j.confidence : null,
         embedding: Array.isArray(j.embedding) ? j.embedding : null,
+        vadSpeechPct: typeof j.vad_speech_pct === 'number' ? j.vad_speech_pct : null,
+        vadSpeechMs: typeof j.vad_speech_ms === 'number' ? j.vad_speech_ms : null,
       },
     };
   } catch (e) {
@@ -528,6 +537,67 @@ interface StreamState {
   rtpCount?: number;
   /** unregister this detector from the live enrich-path gate (called on stream end). */
   unregisterEnrichPaths?: () => void;
+  /** VAD force-close poller (see the VAD FORCE-CLOSE block below, and where the
+   *  interval is created in onStreamStart) — cleared on stream end. */
+  vadCloseTimer?: ReturnType<typeof setInterval>;
+}
+
+// ── VAD FORCE-CLOSE ────────────────────────────────────────────────────────────
+// The endpointer closes an utterance after ENDPOINT_MS of CONTIGUOUS sub-floor
+// audio, judged on broadband RMS. RMS cannot tell a knock from a vowel, so in a
+// room with repeating noise (banging, a fan clicking, cutlery) the silence run
+// keeps resetting and the utterance never closes: measured 2026-07-31 on
+// dock-redmi, one ran 27.8s carrying 4.2s of speech across three phrases and
+// committed as a single run-on turn. Neither a higher floor nor endpointBlipMs
+// fixes it — see the UNRESOLVED note at the detector setup below for why.
+//
+// This is the out-of-band answer: leave the RMS path exactly as it is, and when an
+// utterance overruns, ask a real VAD (silero, already loaded in the STT sidecar)
+// "has this person actually stopped talking?" If the tail holds no speech, commit
+// through the normal flush path. It fires ONLY on the pathology — utterances that
+// close normally never pay for it — and the audio, the min-utterance guard and the
+// downstream contract are identical to any other commit.
+//
+// Cost, measured: silero is 5.9ms on a 2s tail and the sidecar round-trip is 0.3ms,
+// against ~1,570 checks/day at these defaults (26% of utterances ever get checked)
+// — about 11 seconds of CPU per day. It runs on a timer, never inside frame(), and
+// silero is CPU-side so it never contends with parakeet on the single MLX thread.
+//
+// Failure direction is safe: if the sidecar is down or silero absent, the check
+// no-ops and behaviour degrades to exactly today's. The risk to bound is the
+// opposite — a false "no speech" force-closing over someone who is still talking,
+// which is why the trailing-silence requirement is deliberately generous (2s) and
+// why we look at a WINDOW ending now rather than a single instant.
+/** Utterance must exceed this before we check at all — below it, normal endpointing
+ *  is working and the check is pure waste. */
+const VAD_CLOSE_AFTER_MS = Number(process.env.STT_VAD_CLOSE_AFTER_MS ?? 5000);
+/** Required trailing non-speech before force-closing. Must comfortably exceed
+ *  ENDPOINT_MS (1300) so this NEVER pre-empts a normal endpoint — it is a backstop
+ *  for the case RMS can't see, not a second, faster endpointer. */
+const VAD_CLOSE_SILENCE_MS = Number(process.env.STT_VAD_CLOSE_SILENCE_MS ?? 2000);
+/** How often to re-check while an utterance is overrunning. */
+const VAD_CLOSE_POLL_MS = Number(process.env.STT_VAD_CLOSE_POLL_MS ?? 1000);
+/** Tail sent to the VAD. Must exceed VAD_CLOSE_SILENCE_MS so there is context
+ *  around the decision, and stay small so the call stays single-digit ms. */
+const VAD_CLOSE_TAIL_MS = Number(process.env.STT_VAD_CLOSE_TAIL_MS ?? 3000);
+const VAD_CLOSE_ENABLED = process.env.STT_VAD_CLOSE !== '0';
+
+/** Ask the sidecar how much speech is in `pcm` and how long since it ended.
+ *  Returns null on ANY failure — a VAD that cannot be reached must never disturb
+ *  the STT path, it just means no force-close happens. */
+async function vadTail(pcm: Int16Array): Promise<{ trailingSilenceMs: number; speechMs: number } | null> {
+  try {
+    const buf = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+    const r = await fetch(`${SIDECAR_URL}/vad`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pcm_b64: buf.toString('base64'), sample_rate: SAMPLE_RATE }),
+      signal: AbortSignal.timeout(2000), // a slow VAD is worthless here — skip this tick
+    });
+    if (!r.ok) return null;
+    const j = (await r.json()) as { trailing_silence_ms?: number; speech_ms?: number };
+    if (typeof j.trailing_silence_ms !== 'number') return null;
+    return { trailingSilenceMs: j.trailing_silence_ms, speechMs: j.speech_ms ?? 0 };
+  } catch { return null; }
 }
 
 /** A final transcript + its utterance window, handed to the A1.2 transcript hook. */
@@ -696,7 +766,8 @@ export function speechWatchProcessor(
       console.log(`[speech-watch] onStreamStart: bot=${ctx.botId} streamId=${ctx.streamId} — speech detector attached`);
       // Each completed (or force-flushed) utterance → one transcription → snapshot.
       // Returns a Promise so flushNow() can await the commit before summarizing.
-      const commit = async (pcm: Int16Array, startedAt: Date, endedAt: Date): Promise<void> => {
+      const commit = async (pcm: Int16Array, startedAt: Date, endedAt: Date,
+                            endReason: EndReason = 'endpoint'): Promise<void> => {
         // Voice fingerprint: piggyback on the same sidecar call. Sub-VOICE_MIN_S
         // utterances skip it — embeddings on <0.8s far-field slivers are noise
         // (trial-measured), and the enroll ring shouldn't collect them either.
@@ -830,6 +901,15 @@ export function speechWatchProcessor(
             // keep the raw metrics on the record for the playground to inspect/tune
             avgLogprob: tr.avgLogprob, noSpeechProb: tr.noSpeechProb, compressionRatio: tr.compressionRatio,
             inferMs: tr.inferMs,
+            // how much of the clip a real VAD heard as speech. Nothing gates on this
+            // yet — it rides the record so the Studio can show where a confident
+            // transcript sits on top of audio containing no speech at all.
+            ...(tr.vadSpeechPct != null ? { vadSpeechPct: tr.vadSpeechPct, vadSpeechMs: tr.vadSpeechMs } : {}),
+            // WHY this utterance ended. Only 'endpoint' is the normal silence-run
+            // close; the others mean the RMS state machine never reached one, which
+            // changes how much to trust the segmentation (and often the transcript).
+            // Recorded always — a reader comparing rows shouldn't have to infer it.
+            endReason,
             // wall-clock (ms epoch) the transcript committed — pairs with interval.to
             // (speech end) so the console can show the spoken-end → transcript-ready lag.
             sttDoneAt,
@@ -920,7 +1000,7 @@ export function speechWatchProcessor(
           });
         }
       };
-      const detector = new UtteranceDetector((pcm, startedAt, endedAt) => { void commit(pcm, startedAt, endedAt); });
+      const detector = new UtteranceDetector((pcm, startedAt, endedAt, endReason) => { void commit(pcm, startedAt, endedAt, endReason); });
       detector.commit = commit; // flushNow awaits this; the live path stays fire-and-forget
       // Per-source endpointing for the rover's raw PDM mic (decoded /sense
       // ingest, ids "sense-<mac>"): no Android NS/AGC upstream, so the
@@ -929,6 +1009,40 @@ export function speechWatchProcessor(
       // silence run → 7.8 s to endpoint). Knobs proven in the bot-rover-r1 POC.
       // Interim home per terminology.md open item 3 (component config vs
       // stream-health per-source config — env-tunable here until decided).
+      // ── WHY endpointBlipMs IS NOT SET FOR THE PHONE (2026-07-31) ──
+      // Read this before adding it here: it was tried, measured, and reverted. The
+      // room case it was meant to fix is now handled by the VAD FORCE-CLOSE above.
+      // Symptom: one dock-redmi utterance ran 27.8s carrying 4.2s of speech across
+      // three phrases and committed as a single run-on turn. Cause is NOT the floor —
+      // the room's transients keep clearing 0.012, so the 1300ms CONTIGUOUS silence
+      // run never completes (longest run 1160ms, i.e. 140ms short). Raising
+      // STT_SILENCE_RMS does nothing: the longest run is unchanged from 0.012 all the
+      // way to 0.025, because the blocker is recurring spikes, not a raised floor.
+      //
+      // TRIED AND REVERTED: setting endpointBlipMs (the rover's 150ms) here too.
+      // INCONCLUSIVE — it fixes ambient tick/hum (median burst 80ms; that 27.8s clip
+      // replays to a 7.7s close) but NOT sustained banging, which is the case that
+      // actually reproduces on demand. A hand on a table rings 160-280ms per hit, so
+      // most hits exceed any sane tolerance, and — the structural part — a tolerated
+      // blip only HOLDS the silence counter, it never grows it. With hits every
+      // ~400ms occupying ~260ms each, only ~140ms per cycle accrues as silence, so
+      // reaching 1300ms takes ~3.7s of wall time regardless of the tolerance:
+      // measured 8.1s @150ms, 7.5s @300ms, 7.5s @800ms, against an ideal 4.1s. No
+      // knob setting fixes it. (Safety was fine — mid-phrase cuts stayed flat at 2%
+      // from 0→150ms over 89 VAD-confirmed speech clips — it just didn't solve it.)
+      //
+      // The limit is that an RMS floor cannot distinguish a knock from a vowel, and
+      // every workaround inherits that. Silero heard ZERO speech across the whole
+      // 5.3s banging stretch, so only a speech-aware test can close it — which is
+      // what the VAD FORCE-CLOSE above does (verified live: the same banging test
+      // now closes ~3s after the last word instead of running on).
+      //
+      // STILL OPEN: the force-close is a BACKSTOP — it waits VAD_CLOSE_AFTER_MS
+      // before it even looks, so a noisy-room utterance still runs several seconds
+      // longer than it should. The full fix is streaming silero AS the `voiced`
+      // test in vad-endpoint.ts, which needs onnxruntime-node in the Brain (silero
+      // lives in Python today). The observe-only vadSpeechPct tag on every speech
+      // record is the instrument for judging whether that's worth building.
       if (ctx.streamId.startsWith('sense-')) {
         detector.silenceFloor = Number(process.env.SENSE_SILENCE_FLOOR ?? 0.016);
         detector.endpointBlipMs = Number(process.env.SENSE_ENDPOINT_BLIP_MS ?? 150);
@@ -1127,7 +1241,50 @@ export function speechWatchProcessor(
       // Live enrich-path gates (console speech / non-speech toggles). The registrar seeds the
       // detector with current state immediately and pushes future changes; keep the unregister.
       const unregisterEnrichPaths = registerEnrichPaths?.((p) => detector.setEnrichPaths(p), ctx.botId);
-      streams.set(ctx.streamId, { ctx, detector, muted: false, unregisterEnrichPaths });
+      // Backstop for utterances RMS can't close (see VAD FORCE-CLOSE above). One
+      // timer per stream, cleared in onStreamEnd. Re-entrancy: `checking` gates the
+      // whole async body, so a slow sidecar can never queue overlapping probes.
+      let checking = false;
+      const vadCloseTimer = VAD_CLOSE_ENABLED ? setInterval(() => {
+        if (checking) return;
+        const st = streams.get(ctx.streamId);
+        // Only while an utterance is genuinely overrunning. Re-read utteranceMs
+        // rather than trusting the tick — it may have closed since the last one.
+        if (!st || !st.detector.inSpeech || st.detector.utteranceMs < VAD_CLOSE_AFTER_MS) return;
+        const tail = st.detector.tailPcm(VAD_CLOSE_TAIL_MS);
+        if (!tail) return;
+        checking = true;
+        void (async () => {
+          try {
+            const v = await vadTail(tail);
+            if (!v || v.trailingSilenceMs < VAD_CLOSE_SILENCE_MS) return;
+            // Re-check the detector AFTER the await: the normal endpoint may have
+            // fired while the VAD was thinking, and flushing then would commit a
+            // fresh, unrelated utterance.
+            const cur = streams.get(ctx.streamId);
+            if (!cur || cur.detector !== st.detector || !cur.detector.inSpeech) return;
+            if (cur.detector.utteranceMs < VAD_CLOSE_AFTER_MS) return;
+            const utterMs = Math.round(cur.detector.utteranceMs);
+            console.warn(`[speech-watch] VAD force-close ${ctx.streamId}: `
+              + `${utterMs}ms utterance, no speech for `
+              + `${Math.round(v.trailingSilenceMs)}ms (RMS silence run never completed)`);
+            // A force-close is a SEGMENTATION decision the RMS timeline cannot
+            // explain — the voiced bitmap shows an utterance still in progress. Put
+            // it on the conversation timeline so "why did this turn end there?" is
+            // answerable without re-deriving it from the audio.
+            recordConvEvent({
+              botId: ctx.botId, lane: 'perception', type: 'vad:force-close',
+              verdict: 'no-speech-in-tail',
+              detail: { utteranceMs: utterMs,
+                trailingSilenceMs: Math.round(v.trailingSilenceMs),
+                tailSpeechMs: Math.round(v.speechMs),
+                thresholdMs: VAD_CLOSE_SILENCE_MS },
+            });
+            await cur.detector.flushNow('vad-close');
+          } finally { checking = false; }
+        })();
+      }, VAD_CLOSE_POLL_MS) : undefined;
+      streams.set(ctx.streamId, { ctx, detector, muted: false, unregisterEnrichPaths, vadCloseTimer });
     },
 
     onRtp(streamId: string, _kind: MediaKind, rtp: RtpPacket) {
@@ -1182,6 +1339,7 @@ export function speechWatchProcessor(
       const st = streams.get(streamId);
       st?.detector.stop();
       st?.unregisterEnrichPaths?.();
+      if (st?.vadCloseTimer) clearInterval(st.vadCloseTimer); // else the poller leaks per stream
       streams.delete(streamId);
     },
   };

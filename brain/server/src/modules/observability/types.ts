@@ -154,7 +154,10 @@ export interface TurnAudio {
     /** effective silence floor, recorded only where it CHANGED. */
     floors: { atMs: number; v: number }[];
     /** state-machine edges: speech-on | onset | endpoint-arm | blip | endpoint |
-     *  max-utterance | flush | min-utterance. */
+     *  max-utterance | flush | vad-close | min-utterance. `vad-close` is the odd one
+     *  out: it is NOT an RMS decision, so the voiced bitmap around it still reads
+     *  "in speech" — a real VAD closed the utterance because the tail held no
+     *  speech (see the VAD FORCE-CLOSE note in speech-watch.ts). */
     marks: { atMs: number; k: string; v?: number }[];
     /** thresholds actually in force — NOT the globals: a `sense-` stream rebinds
      *  all three, so a reader assuming defaults would mis-draw every rover turn. */
