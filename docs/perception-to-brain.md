@@ -237,6 +237,15 @@ a sentence), and pollutes the transcript. **Defense in depth:**
   output) and drop the echo.
 
 ### 2c.2 Barge-in — the USER interrupting the ROBOT
+
+> **RESOLVED 2026-07-30 differently than designed below** — barge v2 (duck →
+> confirm → stop, docs/findings/barge-in-findings.md §v2): the trigger is the
+> STATION endpointer (onset ducks volume, 700ms sustained loud cuts), NOT
+> phone voice-activity, and it does NOT depend on AEC quality — the open
+> questions below (sensitivity, resume-vs-drop, AEC-confidence threshold) are
+> answered by sustain-ms / always-drop-with-honest-history / not-needed.
+> Tap-to-interrupt remains the always-reliable fallback, as designed.
+
 The other direction from robot→robot (which we said *always wait*). The user talking over
 the robot's TTS should **stop it and listen** — essential UX. Today this is
 **tap-to-interrupt** (explicit); with always-on mic it should ALSO be **voice barge-in**.

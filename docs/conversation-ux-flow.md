@@ -157,6 +157,10 @@ window is "8 s of silence, OR until you stop talking."
 ## Not yet built (see the spec)
 
 - **Voice barge-in** — talking *over* the bot's reply to interrupt it *by voice*
-  (no tap). Parked: needs the real-phone AEC margin so the bot doesn't self-barge.
+  (no tap). **LIVE (v2, 2026-07-30, server-side)**: speech onset DUCKS the reply's
+  volume; ~700ms of sustained voice CUTS it and opens listening, and the utterance
+  runs as a normal turn against history amended to what was actually spoken.
+  No AEC margin needed — the trigger is the station endpointer, not the phone VAD.
+  docs/findings/barge-in-findings.md §v2.
 - The **attention gate** acting on *overheard* speech (interjecting unprompted).
 

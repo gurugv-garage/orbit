@@ -93,7 +93,8 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 - `POST /brain/:bot/debug/say {text}` — tap + addressed final → real turn
   (dock speaks!). `POST /brain/:bot/debug/hear {text,[confTier]}` — final with
   NO tap (exercises skip:not-addressed / queue:busy / stop-intent paths).
-- `POST /brain/:bot/debug/tts-hold {hold}` — drive the barge pause directly.
+- `POST /brain/:bot/debug/tts-hold {hold}` — drive the legacy TTS pause directly
+  (barge v2 ducks instead of pausing; this endpoint remains for debugging).
 - adb: `adb shell am broadcast -a dev.orbit.dock.debug.SAY -e text '…'`.
 - Laptop `say "…"` near the bot exercises the REAL audio path end-to-end.
 
@@ -111,8 +112,11 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 - perception · `stt:final` — a transcript reached the brain; detail {tier, conf}.
 - perception · `stt:empty` — VAD endpointed audio but the engine heard nothing.
 - perception · `stt:unreachable` — sidecar down (dock is deaf).
-- perception · `vad:onset` — ≥240ms contiguous ≥0.035-RMS voice (the barge
+- perception · `vad:onset` — ≥240ms contiguous ≥0.035-RMS voice (the barge DUCK
   trigger), fired whether or not the brain acted.
+- perception · `vad:sustained` — ≥BARGE_SUSTAIN_MS (700) CUMULATIVE loud ms in
+  one utterance, only ever after its onset (the barge CONFIRM trigger — cuts the
+  reply); detail {loudMs}.
 - perception · `audio:decode-fail` — opus decoder failing (audio vanishing).
 - INJECTED sources are tagged: `utteranceId` prefix `debug:` = the debug REST
   API (debug/say / debug/hear — no real audio); turn `via phone:turn-request` =
@@ -121,7 +125,8 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
 - brain · `addr` verdict — every admission decision: `RAN-TURN`, `wake`,
   `wake+command`, `skip:not-addressed|garbage|no-words|quiet|recording|stale|
   dismissed`, `queue:busy`, `drain:ran`, `merge:supersede`, `stop:dismiss|pause`,
-  `barge:hold`, `barge:release:<why>`, `barge:skip:self-motion`. detail carries
+  `barge:duck`, `barge:confirmed`, `barge:duck-release:<why>`,
+  `barge:skip:self-motion`. detail carries
   mode/tier/msToExpiry (+ via/admitRule/windowOpenedBy on RAN-TURN).
 - conv · `conv:<mode>` verdict `<reason>` — every ConversationState transition
   (tap, palm-address, reply-followup, addressed-utterance, window-timeout,
@@ -162,8 +167,12 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
   dormant under parakeet (null logprob/no_speech/compression).
 - Windows (conversation-state.ts): LISTEN 8s, FOLLOWUP 8s, GRACE 2.5s,
   VAD_HOLD 30s, INTERIM_HOLD 8s, SPEAK_MAX 30s, THINK_MAX 60s.
-- Brain barge: max hold 6s (timeout YIELDS → listening), cooldown 2.5s,
-  self-motion mute 1.8s. Busy-queue item staleness 20s; MERGE_MAX 2.
+- Brain barge (v2, duck→confirm→stop): onset ducks TTS volume to 12%;
+  BARGE_SUSTAIN_MS (700) cumulative loud confirms → cut + listening;
+  BARGE_DUCK_RELEASE_MS (1500) un-ducks when no confirm; self-motion mute 1.8s
+  (gates the onset). No cooldown, no hold timer — those were v1.
+  STT_MIN_CONFIDENCE (0.90): sub-floor finals land as stt:withheld
+  low-confidence, never turns. Busy-queue item staleness 20s; MERGE_MAX 2.
 
 ## How to debug an incident (recipe)
 

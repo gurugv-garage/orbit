@@ -97,3 +97,17 @@ for now — noted for the B work (a keyword-spot wouldn't need the motion mute).
 - [[barge-clap-onset-fix]] (2026-07-21) — the CLAP-pauses-reply half of this, already fixed
   (contiguous-voice onset gate). This RCA is the STOP-doesn't-land half.
 - [[barge-in-polite-pause]] · [[verify-user-perceivable-outcomes]] · [[agency-over-guards]]
+
+
+---
+
+## Resolution (2026-07-31): RESOLVED by barge v2
+
+The failure class ("pauses then CONTINUES") is structurally gone: barge v2
+(duck → confirm → stop, docs/findings/barge-in-findings.md §v2) cuts the reply
+on ~700ms of sustained voice WITHOUT needing the transcript at all — the exact
+mangled/absent-final path this RCA traced (5 queue:busy + 3 timeout, all
+resumed) no longer has a resume to fall back to, because there is no pause
+machine. A mangled "stop" still cuts; the transcript only decides what happens
+NEXT. Fix B (echo-gating the tail) became moot the same day: the mic measures
+1.01× room floor during TTS (the residual transcribes empty).
