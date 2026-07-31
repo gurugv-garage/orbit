@@ -165,6 +165,13 @@ session rewrites the cut reply's assistant message to the spoken prefix +
 Verified sentence-exact live: 10 tts-spoken reports ⇒ history reads "One. …
 Ten. [interrupted …]".
 
+*Update 2026-07-31:* the amend now applies to EVERY cut reason, not just the
+barge confirm — voice-stop/tap/palm/wake cuts funnel through the same
+`#interruptSpeech` and had been leaving the FULL text in history (live case: a
+"stop" 4 sentences into a story left the whole story as if heard). The same
+numbers land on the obs turn as `speechCut` — the stop pill reads
+`· said 4/12`, last-heard sentence on hover.
+
 **Volume always comes back** (explicit requirement): the release frame, a gain
 reset on every cut/stop/new-reply, and a 6s failsafe timer on the phone.
 

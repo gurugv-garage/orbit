@@ -277,9 +277,10 @@ export class BotBrainSession {
    *  tail must still count, or a barge into the tail amends history with a stale
    *  (too-short) spoken prefix. Persists until the NEXT turn resets it. */
   #speakTurnId: string | undefined;
-  /** A confirmed barge cut this reply: what was ACTUALLY spoken before the cut.
-   *  Applied to the last assistant history message by #sanitizeHistory on the next
-   *  prompt (the one seam that already rewrites history), then cleared. */
+  /** A cut (barge/voice-stop/tap/palm/wake) swallowed part of this reply: what was
+   *  ACTUALLY spoken before it. Applied to the last assistant history message by
+   *  #sanitizeHistory on the next prompt (the one seam that already rewrites
+   *  history), then cleared. */
   #speechCut: { spoken: string } | undefined;
   #triggerVia: string | undefined; // the raising source (mood bit / gate key / …) — obs only
   #triggerWindow: AdmitTrace | undefined; // the admit verdict for addressed user turns — obs only
@@ -513,6 +514,14 @@ export class BotBrainSession {
         ...(spoken > 0 ? { lastSpoken: this.#spokenSentences[spoken - 1]!.slice(0, 160) } : {}),
       } : {}),
     });
+    // HONEST HISTORY for EVERY cut, not just the barge. The amend was built for
+    // barge-yield (v2), but a voice-stop/tap/palm/wake cut swallows words the
+    // same way — seen live: "stop" 4 sentences into a 12-sentence story left
+    // the WHOLE story in history as if heard. Same guard as bargeStop carried:
+    // only amend when the cut actually swallowed words.
+    if (total > 0 && spoken < total) {
+      this.#speechCut = { spoken: this.#spokenSentences.slice(0, spoken).join(' ') };
+    }
     if (this.#turnActive) this.cancel();
     else this.#sendToVoice('cancelled', { turnId: '' });
   }
@@ -690,18 +699,11 @@ export class BotBrainSession {
   }
 
   /** CONFIRMED barge (sustained voice over the reply): cut the reply NOW and open
-   *  listening — and remember how much of it was actually spoken, so history stops
-   *  claiming the bot said words that never left the speaker. The user's utterance
+   *  listening. The honest-history amend (how much was actually heard) happens in
+   *  {@link #interruptSpeech}, shared by every cut reason. The user's utterance
    *  then runs as a normal turn against that honest history; anything stop-shaped
    *  the cheap gate misses, the LLM answers itself ("okay, stopping"). */
   bargeStop(now = Date.now()): void {
-    const sent = this.#spokenSentences.length;
-    const spokenCount = Math.min(this.#ttsSpokenSeq + 1, sent);
-    // Only amend when the cut actually swallowed words: a barge into the reply's
-    // final tail (everything already played) leaves history true as-is.
-    if (sent > 0 && spokenCount < sent) {
-      this.#speechCut = { spoken: this.#spokenSentences.slice(0, spokenCount).join(' ') };
-    }
     this.tapOpen('barge-yield', now);
   }
 
@@ -1594,12 +1596,13 @@ export class BotBrainSession {
     // so at most ONE message changes per request → the cache prefix keeps
     // everything before it.
     let strippedAny = false;
-    // BARGE CUT (v2): a confirmed barge cancelled the last reply mid-playback.
-    // History still holds the FULL text the LLM wrote — including sentences that
-    // never left the speaker — so the model would believe it said things the user
-    // never heard. Rewrite the last assistant message down to what actually
-    // played (sentence-granular, from the phone's tts-spoken reports) + a short
-    // factual marker. Tool calls on that message are kept — they really ran.
+    // SPEECH CUT: an interruption (barge confirm, voice-stop, tap/palm/wake)
+    // cancelled the last reply mid-playback. History still holds the FULL text
+    // the LLM wrote — including sentences that never left the speaker — so the
+    // model would believe it said things the user never heard. Rewrite the last
+    // assistant message down to what actually played (sentence-granular, from
+    // the phone's tts-spoken reports) + a short factual marker. Tool calls on
+    // that message are kept — they really ran.
     if (this.#speechCut) {
       const cut = this.#speechCut;
       this.#speechCut = undefined;

@@ -134,7 +134,9 @@ hardening); the older per-turn obs (Session/Turn/Step) predates it.
   detail {from, windowUntil}.
 - phone · `phone:<event>` — device-side (needs app build ≥58 sideloaded):
   `speech-status` {speaking}, `tts-pause`, `tts-resume`, `tts-auto-resume-timeout`
-  {heldMs}, `tts-play-start`, `speak-edge` {rising}, `face-state` {from,to},
+  {heldMs}, `tts-play-start`, `tts-spoken` {turnId,seq} (build ≥62 — a sentence's
+  audio FINISHED playing; feeds the honest-history cut prefix + `speechCut`),
+  `speak-edge` {rising}, `face-state` {from,to},
   `state-heal` {from}. Carries deviceTs; ts−deviceTs ≈ skew+transit.
 
 ## On disk (all self-pruning, cwd = brain)
@@ -249,10 +251,23 @@ LOG y-axis (linear would collapse 0.012 / 0.03 / 0.035 into the same pixels).
   also carries its count for this turn, and greys out at zero, so the key never
   implies something is on the plot when it isn't.
 - **Marker rows,** all click-to-seek, all self-explaining on hover: VAD edges
-  (`speech-on`/`onset`/`endpoint-arm`/`blip`/`endpoint`/`min-utterance`),
+  (`speech-on`/`onset`/`sustained` ✂ (the barge confirm)/`endpoint-arm`/`blip`/
+  `endpoint`/`min-utterance`),
   station-clocked decisions from `conv_events` (`addr` — the addressed verdict —
-  `stt:final|drop|empty|withheld`, `vad:onset`, conv-state transitions), and a
-  visually distinct phone row.
+  `stt:final|drop|empty|withheld`, `vad:onset`, `vad:sustained`, conv-state
+  transitions), and a visually distinct phone row.
+- **A cut reply says so.** `SpeechStopped` on the trace → the turn-header pill
+  (e.g. `⏹ you said stop · said 4/12` — sentences fully PLAYED / sent to TTS,
+  from `tts-spoken`; last-heard sentence on hover) and the 🛑 mark + key entry
+  (`reply cut short — <reason>`). Reasons (`SpeechStopReason`): `voice-stop` /
+  `voice-pause` / `barge-yield` / `tap-interrupt` / `palm-interrupt` /
+  `wake-interrupt` (`superseded` is in the union but never emitted today — a
+  merge-supersede fires while THINKING, nothing audible to cut). A cut ends the
+  retained audio, so the 🛑 pins to the plot's right edge; a cut past the
+  recording (the 45s tail cap stopped capture first) says how far past in its
+  hover. History gets the same honesty: the next prompt rewrites the cut reply
+  down to its spoken prefix + `[interrupted here — the rest was never spoken
+  aloud]` (all cut reasons, not just barge).
 - **The phone row is approximate.** Phone events are on the phone's clock;
   measured skew p50 ~0.87 s, p90 ~1.1 s, max 5.3 s over 2 951 events. The window's
   own median offset is subtracted and the residual is shown as a band rather than
