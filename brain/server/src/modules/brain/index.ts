@@ -1118,11 +1118,14 @@ export function brainModule(w: BrainWiring): StationModule {
         if (w.config('brainBargeHold') === false) return; // kill-switch (name predates the duck)
         if (ducked.has(botId)) return;
         if (session(botId).conversation().mode !== 'speaking') return; // nothing audible to duck
-        if (w.motion.recentlyMoved(botId, BARGE_MOTION_MUTE_MS)) {
-          pushAddrTrace({ botId, text: '(speech onset during reply)', startedAt: Date.now(), endedAt: Date.now() },
-            'barge:skip:self-motion', 'speaking');
-          return;
-        }
+        // NO self-motion gate here (moved to the CONFIRM, 2026-07-31): with the
+        // bot gesturing through its replies, the 1.8s mute blanked the whole
+        // reflex for much of every animated reply — measured over a day of live
+        // use: 11 of 28 in-reply onsets ate barge:skip:self-motion, and ~5 of
+        // those had a real user utterance behind them (the "sometimes it just
+        // doesn't kick in" complaint). A false DUCK costs a 1.5s volume dip, so
+        // it no longer needs the protection; the CUT still does — servo noise
+        // measurably reaches the sustain bar (4 of 6 servo onsets hit 720ms+).
         session(botId).ttsDuck(true);
         // The release timer is a FADE-BACK, not a decision: if the confirm never
         // comes, the dip simply ends. No cooldown — a re-onset just dips again,
@@ -1140,7 +1143,16 @@ export function brainModule(w: BrainWiring): StationModule {
       // handles "stop" content itself if stop-intent's cheap gate misses it.
       getTranscriptApi()?.onSpeechSustained(({ botId, loudMs }) => {
         const d = ducked.get(botId);
-        if (!d) return; // never confirmed what never ducked (self-motion/mode gates)
+        if (!d) return; // never confirmed what never ducked (mode gate / no onset)
+        // SELF-MOTION gate — HERE, not at the duck: the cut is the expensive
+        // mistake, and servo noise measurably reaches this bar. Leave the duck
+        // in place (the release timer will fade it back); a real barge that
+        // rides through a gesture still gets its dip + the normal final path.
+        if (w.motion.recentlyMoved(botId, BARGE_MOTION_MUTE_MS)) {
+          pushAddrTrace({ botId, text: `(sustained voice ${loudMs}ms during reply)`,
+            startedAt: d.at, endedAt: Date.now() }, 'barge:skip:self-motion', 'speaking');
+          return;
+        }
         clearTimeout(d.release);
         ducked.delete(botId);
         if (session(botId).conversation().mode !== 'speaking') {
