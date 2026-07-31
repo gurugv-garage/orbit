@@ -111,7 +111,8 @@ export const MARKER_EXPLAIN: Record<string, string> = {
 /** Edges in the endpointer's state machine (server: VadMarkKind). */
 export const VAD_MARK_EXPLAIN: Record<string, string> = {
   'speech-on': 'First voiced frame — an utterance opened here. Up to 200 ms of preroll before it is still included in the clip, so the first phoneme is not clipped.',
-  onset: 'The barge-in onset gate fired: the loud bar was held unbroken for the full sustain window. This is the moment the bot is told to pause, long before any transcript exists.',
+  onset: 'The barge-in onset gate fired: the loud bar was held unbroken for the full onset window. If the bot was mid-reply this is where its volume DUCKS (a taper — playback keeps moving under it), long before any transcript exists.',
+  sustained: 'The barge CONFIRM: cumulative loud voice over the ducked reply reached the sustain bar (v = ms). The duck became a real interruption — the reply was CUT outright and listening opened. Acoustic only: no transcript existed yet; the words (if any survive the gates) run as a normal turn later.',
   'endpoint-arm': 'Audio fell below the floor — the endpoint countdown starts here. If it survives ENDPOINT_MS the utterance commits.',
   blip: 'A voiced transient was TOLERATED inside the silence run: the countdown kept running instead of resetting. Invisible in the voiced bitmap alone (it shows a voiced frame and no reset), which is why it is marked.',
   endpoint: 'The countdown completed — the utterance committed and went to STT. v = voiced ms.',
@@ -123,7 +124,8 @@ export const VAD_MARK_EXPLAIN: Record<string, string> = {
 /** Decisions taken about this audio, from conv_events. These are the verdicts —
  *  the reason a stretch of sound did or did not become a turn. */
 export const CONV_EXPLAIN: Record<string, string> = {
-  'vad:onset': 'Sustained loud audio cleared the barge-in bar. If the bot was mid-reply this is where its TTS was told to hold.',
+  'vad:onset': 'Voice cleared the barge-in bar. If the bot was mid-reply this is where its volume ducked (a taper, not a pause).',
+  'vad:sustained': 'The barge CONFIRM — sustained loud voice kept coming over the ducked reply, so the reply was cut and listening opened. Acoustic only: no transcript existed yet, which is why the STT stream can be empty here.',
   'stt:final': 'A transcript came back with words. Note WHERE this sits: the sound stopped ~1.3 s earlier (endpoint silence) plus the round trip — every decision taken between those two instants was taken without any text.',
   'stt:empty': 'The engine returned nothing for this clip. Usually the honest answer for a non-speech noise that still cleared the RMS floor.',
   'stt:drop': 'The clip was discarded BEFORE transcription. The verdict says which gate: voiced-fraction (the density gate — mostly AEC residue), or min-utterance (too short to be a word).',
@@ -151,7 +153,7 @@ export const RULE_EXPLAIN: Record<string, string> = {
   'turn-end': 'The agent loop closed. The phone may still be speaking.',
   settled: 'The TTS tail finished draining — the real end of the turn as experienced in the room.',
   speak: "The bot's own voice was playing. What reaches the mic here is AEC residual, not the reply: TTS is synthesised on the phone and rendered as the AEC reference, never uplinked.",
-  stop: 'The reply was CUT SHORT here, and the reason says by what: voice-stop (you said stop) / voice-pause (the polite hold) / barge-yield (the hold timed out and it gave way) / tap-interrupt / superseded.',
+  stop: 'The reply was CUT SHORT here, and the reason says by what: barge-yield (you talked over it — the duck confirmed by sustained loud voice, no transcript needed) / voice-stop (a spoken dismissal) / voice-pause (a spoken "wait") / tap-, palm- or wake-interrupt (over the reply) / superseded (a newer turn replaced it). A cut ends the retained audio, so this mark lives at the recording\'s edge.',
 };
 
 /** Phone-lane events are stamped on the PHONE's clock. Measured over 2 951 events
@@ -251,8 +253,12 @@ export function TurnAudioGraph({ bot, turnId, audio, rules, speak, view, onView 
   const zoomed = view != null;
   /** ms → fraction of the visible window (0..1). Off-window values fall outside. */
   const frac = (ms: number): number => (ms - vFrom) / vSpan;
-  const pct = (ms: number): string => `${frac(ms) * 100}%`;
   const onPlot = (ms: number): boolean => frac(ms) >= -0.002 && frac(ms) <= 1.002;
+  /** Mark position, kept INSIDE the plot. A mark at the window's edge would render
+   *  half-clipped past the last pixel — and the 🛑 cut mark is ALWAYS there, because
+   *  a cut ends the retained audio. The hover keeps the honest time; only the icon
+   *  is pulled in. */
+  const pctMark = (ms: number): string => `${Math.min(0.995, Math.max(0.005, frac(ms))) * 100}%`;
   /** Clamp a proposed window to the recording and to a sane minimum span. */
   const setWindow = (from: number, to: number): void => {
     // Round at the boundary: these come from pixel arithmetic, and a fractional ms
@@ -643,7 +649,7 @@ export function TurnAudioGraph({ bot, turnId, audio, rules, speak, view, onView 
           <span
             key={i}
             className={`tag-mark k-${m.k}${cls(`mark:${m.k}`)}`}
-            style={{ left: pct(m.atMs - audio.t0) }}
+            style={{ left: pctMark(m.atMs - audio.t0) }}
             title={`${m.k}${m.v != null ? ` (${m.v})` : ''} @ +${(((m.atMs - audio.t0)) / 1000).toFixed(2)}s\n\n${VAD_MARK_EXPLAIN[m.k] ?? ''}`}
             onClick={() => seekTo(m.atMs - audio.t0)}
           >
@@ -654,7 +660,7 @@ export function TurnAudioGraph({ bot, turnId, audio, rules, speak, view, onView 
           <span
             key={`r${i}`}
             className={`tag-mark k-rule${cls(`mark:${r.k}`)}`}
-            style={{ left: pct(r.atMs) }}
+            style={{ left: pctMark(r.atMs) }}
             title={`${r.label} @ +${(r.atMs / 1000).toFixed(2)}s\n\n${RULE_EXPLAIN[r.k] ?? ''}`}
             onClick={() => seekTo(r.atMs)}
           >
@@ -674,7 +680,7 @@ export function TurnAudioGraph({ bot, turnId, audio, rules, speak, view, onView 
                 <span
                   key={e.id}
                   className={`tag-mark k-conv lane-${e.lane}${e.verdict?.startsWith('skip:') || e.type === 'stt:drop' ? ' bad' : ''}${cls(`mark:${e.type}`)}`}
-                  style={{ left: pct(at) }}
+                  style={{ left: pctMark(at) }}
                   title={[
                     `${e.type}${e.verdict ? ` · ${e.verdict}` : ''} @ +${(at / 1000).toFixed(2)}s`,
                     e.text ? `“${e.text}”` : '',
@@ -699,7 +705,7 @@ export function TurnAudioGraph({ bot, turnId, audio, rules, speak, view, onView 
                 <span
                   key={e.id}
                   className="tag-mark k-phone"
-                  style={{ left: pct(at) }}
+                  style={{ left: pctMark(at) }}
                   title={`${e.type}${e.verdict ? ` · ${e.verdict}` : ''} @ ~+${(at / 1000).toFixed(2)}s\n\n${CONV_EXPLAIN[e.type] ?? ''}\n\n${PHONE_SKEW_NOTE}`}
                   onClick={() => seekTo(at)}
                 >
@@ -753,11 +759,15 @@ export function TurnAudioGraph({ bot, turnId, audio, rules, speak, view, onView 
           <b>marks</b>
           {KEY_MARKS.map(([icon, label, k]) => {
             const n = countOf(k, audio, rules, conv);
+            // The cut mark sits AT the cut — the edge of the recording for every cut
+            // reply — so the key entry names the actual reason inline instead of
+            // sending the reader to hunt a hover target at the last pixel.
+            const why = k === 'stop' ? rules.find((r) => r.k === k)?.label.replace(/^reply cut short — /, '') : undefined;
             return (
               <span key={k} className={hi === `mark:${k}` ? 'hot' : n ? '' : 'absent'}
                 title={`${n === 0 ? 'none in this turn\n\n' : `${n} in this turn\n\n`}${VAD_MARK_EXPLAIN[k] ?? CONV_EXPLAIN[k] ?? RULE_EXPLAIN[k] ?? ''}`}
                 onMouseEnter={() => setHi(`mark:${k}`)} onMouseLeave={() => setHi(null)}>
-                <em>{icon}</em> {label}{n > 0 && <b className="tag-n">{n}</b>}
+                <em>{icon}</em> {label}{why ? ` — ${why}` : ''}{n > 0 && <b className="tag-n">{n}</b>}
               </span>
             );
           })}
@@ -795,6 +805,7 @@ function countOf(k: string, audio: TurnAudioMeta, rules: TurnRule[], conv: ConvE
 const KEY_MARKS: Array<[string, string, string]> = [
   ['▶', 'speech starts', 'speech-on'],
   ['⚡', 'barge-in onset fired', 'onset'],
+  ['✂', 'barge confirmed → cut', 'sustained'],
   ['⏳', 'silence countdown armed', 'endpoint-arm'],
   ['■', 'utterance committed → STT', 'endpoint'],
   ['✕', 'clip dropped before STT', 'stt:drop'],
@@ -804,7 +815,7 @@ const KEY_MARKS: Array<[string, string, string]> = [
 ];
 
 const MARK_ICON: Record<string, string> = {
-  'speech-on': '▶', onset: '⚡', 'endpoint-arm': '⏳', blip: '·',
+  'speech-on': '▶', onset: '⚡', sustained: '✂', 'endpoint-arm': '⏳', blip: '·',
   endpoint: '■', 'max-utterance': '⧉', flush: '⇥', 'min-utterance': '✕',
 };
 const RULE_ICON: Record<string, string> = {
@@ -812,7 +823,7 @@ const RULE_ICON: Record<string, string> = {
   settled: '⏹', stop: '🛑',
 };
 const CONV_ICON: Record<string, string> = {
-  'vad:onset': '⚡', 'stt:final': '📝', 'stt:empty': '∅', 'stt:drop': '✕',
+  'vad:onset': '⚡', 'vad:sustained': '✂', 'stt:final': '📝', 'stt:empty': '∅', 'stt:drop': '✕',
   'stt:withheld': '⊘', 'stt:unreachable': '⚠', addr: '🚦',
   'conv:listening': '👂', 'conv:thinking': '🧠', 'conv:speaking': '🔊',
   'conv:followup': '↩', 'conv:idle': '💤',
