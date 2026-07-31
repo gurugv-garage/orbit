@@ -317,7 +317,64 @@ class VoiceEmbedder:
         return (e / n).tolist() if n > 0 else e.tolist()
 
 
-def make_handler(stt: Stt, vision_holder: dict, temporal_holder: dict, embedder: "VoiceEmbedder | None" = None):
+class SpeechVad:
+    """Silero VAD — a real speech/non-speech classifier over the SAME pcm the STT
+    engine just transcribed. OBSERVE-ONLY: it never gates or alters the transcript,
+    it only reports how much of the clip actually contains speech, so the perception
+    console can show transcript-vs-speech disagreement.
+
+    Why it earns its place: the endpointer upstream decides "voiced" on broadband
+    RMS alone, so a low-frequency rumble (HVAC, handling, a thump) clears the floor
+    and gets transcribed. Parakeet is a transducer with no no_speech_prob, and its
+    `confidence` only measures how peaked the emitted tokens were — a fluent wrong
+    decode scores HIGH. Measured on real dock audio (2026-07-31, n=70 clips): the
+    audio-side features we already log barely separate (speech-band level 5.5dB
+    median gap, parakeet confidence 0.05), while Silero read 0ms of speech in a
+    10.3s clip that parakeet transcribed as a confident 12-word sentence at 0.924.
+    Cross-checked for false positives: it still finds speech in clean audio
+    attenuated to -50dB (79.6%) and low-passed to 400Hz (99.9%), so quiet and
+    muffled talkers survive; it only collapses below 300Hz.
+
+    Torch on CPU, off the MLX thread. Lazily loaded and soft-failing — a missing
+    silero-vad must cost nothing but the tag."""
+
+    def __init__(self):
+        import torch  # lazy: only needed when the VAD actually runs
+        from silero_vad import load_silero_vad, get_speech_timestamps
+        self._torch = torch
+        self._ts = get_speech_timestamps
+        self._m = load_silero_vad()
+        self._lock = _threading.Lock()
+
+    def analyze(self, pcm_i16: np.ndarray, sr: int) -> dict:
+        """Speech spans over the buffer. Silero is 16k/8k only — anything else is
+        resampled first (same linear interp the STT paths use).
+
+        `trailing_silence_ms` is the gap between the END of the last speech span and
+        the END of the buffer — i.e. "how long since this person actually stopped
+        talking", which is the question the endpoint force-close needs answered. A
+        buffer with NO speech at all reports its whole duration as trailing silence."""
+        x = pcm_i16.astype(np.float32) / 32768.0
+        if sr not in (8000, 16000):
+            n = int(len(x) * 16000 / sr)
+            x = np.interp(np.linspace(0, len(x), n, endpoint=False),
+                          np.arange(len(x)), x).astype(np.float32)
+            sr = 16000
+        with self._lock:
+            spans = self._ts(self._torch.from_numpy(x), self._m, sampling_rate=sr)
+        dur_ms = len(x) / sr * 1e3
+        speech_ms = sum(s["end"] - s["start"] for s in spans) / sr * 1e3
+        trailing = dur_ms - (spans[-1]["end"] / sr * 1e3) if spans else dur_ms
+        return {"speech_ms": speech_ms, "duration_ms": dur_ms, "spans": len(spans),
+                "trailing_silence_ms": trailing}
+
+    def speech_ms(self, pcm_i16: np.ndarray, sr: int) -> float:
+        """Total milliseconds of detected speech (the /transcribe tag)."""
+        return self.analyze(pcm_i16, sr)["speech_ms"]
+
+
+def make_handler(stt: Stt, vision_holder: dict, temporal_holder: dict, embedder: "VoiceEmbedder | None" = None,
+                 vad_holder: dict | None = None):
     def get_vision() -> Vision:
         if vision_holder.get("v") is None:
             vision_holder["v"] = Vision()
@@ -327,6 +384,21 @@ def make_handler(stt: Stt, vision_holder: dict, temporal_holder: dict, embedder:
         if temporal_holder.get("t") is None:
             temporal_holder["t"] = Temporal()
         return temporal_holder["t"]
+
+    def get_vad() -> "SpeechVad | None":
+        """Lazy + sticky-failure: if silero can't load we record the reason once and
+        never retry, so a missing dependency costs one log line, not a per-utterance
+        exception on the live STT path."""
+        if vad_holder is None:
+            return None
+        if "v" not in vad_holder:
+            try:
+                vad_holder["v"] = SpeechVad()
+                print("silero VAD loaded (observe-only speech tagging)", flush=True)
+            except Exception as e:
+                vad_holder["v"] = None
+                print(f"silero VAD DISABLED ({type(e).__name__}: {e}) — transcripts untagged", flush=True)
+        return vad_holder["v"]
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -390,6 +462,20 @@ def make_handler(stt: Stt, vision_holder: dict, temporal_holder: dict, embedder:
                     self._send(500, {"error": str(e)})
                     return
                 out["latency_ms"] = (time.perf_counter() - t0) * 1e3
+                # Speech tag: how much of this clip a real VAD calls speech. Purely
+                # observational — the transcript above is returned unchanged whatever
+                # this says. Soft-fail: the tag must never cost the transcript.
+                vad = get_vad()
+                if vad is not None:
+                    tv = time.perf_counter()
+                    try:
+                        ms = vad.speech_ms(pcm, sr)
+                        dur = len(pcm) / sr * 1e3
+                        out["vad_speech_ms"] = round(ms, 1)
+                        out["vad_speech_pct"] = round(100 * ms / dur, 1) if dur > 0 else 0.0
+                        out["vad_ms"] = (time.perf_counter() - tv) * 1e3
+                    except Exception as e:
+                        print(f"/transcribe vad failed: {e}", flush=True)
                 # Voice fingerprint: same PCM, one roundtrip. Requested per-call so
                 # the interim re-transcribe path never pays for it. Soft-fail: a
                 # broken embedder must never cost the transcript.
@@ -404,7 +490,36 @@ def make_handler(stt: Stt, vision_holder: dict, temporal_holder: dict, embedder:
                 # the STT engine actually hears in real conversation.
                 print(f"/transcribe [{getattr(stt,'model','?')}] "
                       f"{out['latency_ms']:.0f}ms  {len(pcm)/sr:.1f}s  "
-                      f"text={out.get('text')!r}", flush=True)
+                      + (f"speech={out['vad_speech_pct']:.0f}%  " if "vad_speech_pct" in out else "")
+                      + f"text={out.get('text')!r}", flush=True)
+                self._send(200, out)
+                return
+
+            # VAD-ONLY: speech spans over a buffer, no transcription. Serves the
+            # endpointer's force-close (speech-watch.ts): an RMS floor cannot tell a
+            # knock from a vowel, so an utterance in a banging/noisy room never
+            # accumulates its contiguous silence run and stays open. The caller polls
+            # this with the utterance tail and closes on trailing_silence_ms.
+            # Deliberately NOT part of /transcribe: this must be callable while the
+            # utterance is still open, many times, without paying for STT.
+            if self.path == "/vad":
+                vad = get_vad()
+                if vad is None:
+                    self._send(503, {"error": "vad not available (silero not loaded)"})
+                    return
+                try:
+                    pcm = np.frombuffer(base64.b64decode(req["pcm_b64"]), dtype=np.int16)
+                    sr = int(req.get("sample_rate", 16000))
+                except Exception as e:
+                    self._send(400, {"error": f"bad request: {e}"})
+                    return
+                t0 = time.perf_counter()
+                try:
+                    out = vad.analyze(pcm, sr)
+                except Exception as e:
+                    self._send(500, {"error": str(e)})
+                    return
+                out["vad_ms"] = (time.perf_counter() - t0) * 1e3
                 self._send(200, out)
                 return
 
@@ -548,7 +663,10 @@ def main():
             print(f"  ready in {time.perf_counter()-tv2:.1f}s")
         except Exception as e:
             print(f"  voice embedder DISABLED: {e}")
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(stt, vision_holder, temporal_holder, embedder))
+    # Speech tagging is only meaningful in an STT process; loaded on first transcribe.
+    vad_holder: dict | None = {} if stt is not None else None
+    srv = ThreadingHTTPServer((a.host, a.port),
+                              make_handler(stt, vision_holder, temporal_holder, embedder, vad_holder))
     print(f"perception-sidecar on http://{a.host}:{a.port}  (POST /transcribe, /api/generate, /temporal, GET /health)")
     try:
         srv.serve_forever()

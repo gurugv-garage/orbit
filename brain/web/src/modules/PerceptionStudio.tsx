@@ -56,6 +56,14 @@ interface Snapshot {
     echo?: boolean; // model's self-flag: this segment MAY be reference-context leaking, not fresh audio
     audioKindConf?: number; salienceConf?: number; addressConf?: number;
     bgTranscript?: string; gatedProbes?: number; confTier?: string;
+    // % of the clip a real VAD (silero, in the STT sidecar) calls speech. OBSERVE-ONLY —
+    // nothing gates on it. Low-with-confident-text is the tell that the endpointer's
+    // broadband RMS floor admitted non-speech and the engine decoded it anyway.
+    vadSpeechPct?: number; vadSpeechMs?: number;
+    // WHY the utterance ended. 'endpoint' = the normal silence-run close (not shown,
+    // it's the boring case); anything else means the RMS state machine never reached
+    // a natural conclusion and the segmentation is worth a second look.
+    endReason?: 'endpoint' | 'max-utterance' | 'flush' | 'vad-close';
     // Set when the utterance was RECORDED but withheld from the brain — the value is
     // the reason ('low-confidence', 'hallucination', 'no-words', …). Rows carrying it
     // never became a turn (speech-watch's `withheld` chain).
@@ -2344,6 +2352,46 @@ export function PerceptionStudio() {
                       style={isStt && p.confidence != null
                         ? { color: p.confidence < 0.72 ? '#ff8a8a' : p.confidence < 0.85 ? '#ffd9a0' : '#7ee0a0' } : undefined}>
                       ◷ {conf}</span>}
+                    {/* SPEECH TAG — how much of the clip a real VAD heard as speech. The pill
+                        is the transcript's second opinion: a HIGH ◷ confidence sitting on a LOW
+                        🗣 % means the engine decoded words out of audio containing little or no
+                        speech (the endpointer gates on broadband RMS, so rumble gets through and
+                        parakeet — a transducer with no no_speech_prob — always emits its best
+                        guess). Observe-only; nothing is dropped on account of it. */}
+                    {/* ENDPOINT REASON — only when it ISN'T the normal silence-run close.
+                        'endpoint' is the overwhelming majority and showing it would just
+                        add noise to every row; the exceptions are the whole point. */}
+                    {isStt && p.endReason && p.endReason !== 'endpoint' && (() => {
+                      const meta: Record<string, { icon: string; col: string; bd: string; tip: string }> = {
+                        'vad-close': { icon: '⏹ vad', col: '#9fd0ff', bd: '#2c4a6f',
+                          tip: 'force-closed by a real VAD: the RMS silence run never completed (repeating room noise), but silero found no speech in the tail. Segmentation is trustworthy; the cut point is the VAD\'s, not the endpointer\'s.' },
+                        'max-utterance': { icon: '⏱ cap', col: '#ff8a8a', bd: '#7a2c2c',
+                          tip: 'hit MAX_UTTERANCE_MS — the utterance NEVER endpointed and was cut by the hard cap. Expect a run-on transcript with several phrases merged.' },
+                        flush: { icon: '⇥ flush', col: '#ffd9a0', bd: '#5a4a20',
+                          tip: 'force-committed by a Summarize flush, not a real endpoint.' },
+                      };
+                      const m2 = meta[p.endReason];
+                      if (!m2) return null;
+                      return (
+                        <span title={m2.tip}
+                          style={{ fontSize: 10, fontWeight: 700, color: m2.col,
+                            border: `1px solid ${m2.bd}`, borderRadius: 4, padding: '0 4px' }}>
+                          {m2.icon}
+                        </span>
+                      );
+                    })()}
+                    {isStt && p.vadSpeechPct != null && (
+                      <span title={`silero VAD heard speech in ${p.vadSpeechPct}% of this clip`
+                        + (p.vadSpeechMs != null ? ` (${fmtMs(p.vadSpeechMs)})` : '')
+                        + '. Observe-only — the transcript was NOT gated on this.'
+                        + (p.vadSpeechPct < 20 && (p.confidence ?? 0) >= 0.85
+                          ? '\n\n⚠ confident transcript over near-silent audio — suspect these words.' : '')}
+                        style={{ color: p.vadSpeechPct < 20 ? '#ff8a8a' : p.vadSpeechPct < 50 ? '#ffd9a0' : '#7ee0a0',
+                          ...(p.vadSpeechPct < 20 && (p.confidence ?? 0) >= 0.85
+                            ? { fontWeight: 700, border: '1px solid #7a2c2c', borderRadius: 4, padding: '0 4px' } : {}) }}>
+                        🗣{Math.round(p.vadSpeechPct)}%
+                      </span>
+                    )}
                     {p.inferMs != null && <span title="inference latency (sidecar/in-process compute)">⚡{fmtMs(p.inferMs)}</span>}
                     {viewKind === 'vision' && p.frames != null && <span title="frames sampled this window">🎞{p.frames}</span>}
                     {viewKind === 'vision' && p.reused && <span title="reused a recently-analyzed near-identical view (no VLM call)" style={{ fontSize: 10, color: '#7ee0a0', border: '1px solid #2c6f4a', borderRadius: 4, padding: '0 5px' }}>♻ reused</span>}

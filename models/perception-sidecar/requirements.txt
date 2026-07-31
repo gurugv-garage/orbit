@@ -11,6 +11,11 @@
 #                                      ../moondream/bench)
 #   always                           → numpy ; mlx is pulled in transitively by
 #                                      the mlx-* packages (listed for clarity).
+#   speech tagging (observe-only)    → silero-vad + torch/torchaudio (CPU). Soft
+#                                      dependency: if it's missing the sidecar logs
+#                                      once and serves untagged transcripts. Keep
+#                                      torchaudio's minor version MATCHED to torch's
+#                                      or pip will move torch under the other models.
 
 parakeet-mlx==0.5.2
 mlx-whisper==0.4.3
@@ -19,3 +24,5 @@ numpy==2.2.6
 Pillow==10.4.0
 mlx==0.31.2
 sherpa-onnx==1.13.4
+silero-vad==6.2.1
+torchaudio==2.7.1
