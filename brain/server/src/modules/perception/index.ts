@@ -35,7 +35,7 @@ import { PerceiveStore, type PerceivePayload } from './perceive.js';
 import { TakeStore } from './takes.js';
 import { summarize, geminiText, stitch, summaryModelId, setSummaryModel } from './summarizer.js';
 import { pref, setPref } from './prefs.js';
-import { buildGrounding, memoryGroundingSlice, type LastSummary, isSalient } from './grounding.js';
+import { buildGrounding, memoryGroundingSlice, presentRelevantBeliefs, type LastSummary, isSalient } from './grounding.js';
 import { SidecarSupervisor } from './sidecars.js';
 import { MemoryStore, type MemoryRow, type MemoryType, type RecallFilter, type LineageEdge } from './memory/store.js';
 import { geminiEmbedder } from './memory/embedder.js';
@@ -1135,10 +1135,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           try {
             const present = presentNamesFromRecent(recent);   // names in the latest identity record
             const rows = memory.recent(botId, 40);            // active beliefs, recent-first
-            const cand = rows
-              // prefer beliefs about a present person; if we know nobody's here, keep all
-              // (high-confidence general facts still worth surfacing).
-              .filter((m) => present.length === 0 || !m.subject || present.includes(m.subject))
+            const cand = presentRelevantBeliefs(rows, present)
               .map((m) => ({ subject: m.subject, claim: m.claim, confidence: m.confidence }));
             memBlock = memoryGroundingSlice(cand);
           } catch { /* grounding must never fail on the memory read */ }

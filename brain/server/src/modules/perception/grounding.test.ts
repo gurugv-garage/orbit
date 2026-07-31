@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { makeSnapshot, isoIst, type SnapshotRecord, type SnapshotSource } from './snapshots.js';
 import {
   buildGrounding, staleness, RAW_FALLBACK_MS, MAX_RAW_LINES, type LastSummary,
-  memoryGroundingSlice, type GroundingBelief,
+  memoryGroundingSlice, presentRelevantBeliefs, type GroundingBelief,
 } from './grounding.js';
 
 const BOT = 'desk-1';
@@ -150,6 +150,28 @@ test('slice: a subjectless belief still renders (no "undefined:")', () => {
   const out = memoryGroundingSlice([b('', 'the kettle is broken', 0.7)], 0.4, 6);
   assert.match(out, /• the kettle is broken/);
   assert.doesNotMatch(out, /undefined/);
+});
+
+// ── presentRelevantBeliefs (the present-subject filter ahead of the slice) ───────
+
+test('present filter: gallery display case matches normalized subjects (the "Guru" vs "guru" drop)', () => {
+  const rows = [b('guru', 'is your creator', 0.7), b('sam', 'works on firmware', 0.6)];
+  // face gallery reports Title Case; memory subjects are stored lowercased. This
+  // exact pairing used to drop EVERY subject-bearing belief whenever a face was
+  // recognized.
+  const kept = presentRelevantBeliefs(rows, ['Guru']);
+  assert.deepEqual(kept.map((m) => m.subject), ['guru']);
+});
+
+test('present filter: nobody recognized → keep all; subject-less always passes', () => {
+  const rows = [b('guru', 'is your creator', 0.7), b('', 'the kettle is broken', 0.7)];
+  assert.equal(presentRelevantBeliefs(rows, []).length, 2);
+  assert.ok(presentRelevantBeliefs(rows, ['Sam']).some((m) => !m.subject), 'subject-less kept even when someone else is present');
+});
+
+test('present filter: whitespace/case variants of a name normalize to the same key', () => {
+  const rows = [b('mary jane', 'likes chess', 0.8)];
+  assert.equal(presentRelevantBeliefs(rows, ['  Mary  Jane ']).length, 1);
 });
 
 // ── coherent mode (coherence-layer.md step 1) ─────────────────────────────────

@@ -219,6 +219,7 @@ export const rememberFaceSchema = {
   type: 'object',
   properties: {
     name: { type: 'string', description: 'the person\'s name, e.g. "guru"' },
+    details: { type: 'string', description: 'anything else they said about themselves beyond the name — saved to your durable memory about them' },
   },
   required: ['name'],
 } as const;

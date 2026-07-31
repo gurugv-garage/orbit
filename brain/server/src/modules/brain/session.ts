@@ -360,6 +360,7 @@ export class BotBrainSession {
       motion: deps.motion,
       getFaces: deps.getFaces,
       getGrounding: deps.getGrounding,
+      getMemory: deps.getMemory,
       getGestures: () => gesturesFromConfig(deps.config('faceGestures')) as Record<string, MoveStep[]>,
       getTurnContext: () => this.#turnCtx,
       showOnFace: (jpegB64: string, ttlMs: number) => {

@@ -20,6 +20,7 @@
 import type { SnapshotRecord } from './snapshots.js';
 import { isoIst } from './snapshots.js';
 import { stitch } from './summarizer.js';
+import { normSubject } from './memory/store.js';
 
 /** A produced summary, cached for grounding. `window` is the IST range it covered;
  *  `computedAt` is wall-clock ms (for staleness). One per bot. */
@@ -162,6 +163,21 @@ export interface GroundingBelief { subject: string; claim: string; confidence: n
 export const GROUNDING_BELIEF_MIN_CONF = Number(process.env.PERCEPTION_GROUNDING_BELIEF_MIN_CONF ?? 0.4);
 /** Cap the slice so the per-turn prompt stays small. */
 export const GROUNDING_BELIEF_MAX = Number(process.env.PERCEPTION_GROUNDING_BELIEF_MAX ?? 6);
+
+/**
+ * Filter candidate beliefs to the people actually present. Present names arrive in
+ * face-gallery DISPLAY case ('Guru'); memory subjects are stored normSubject'd
+ * ('guru') — compare in normalized space, never raw (raw compare silently dropped
+ * every subject-bearing belief exactly when a face WAS recognized). No recognized
+ * names → keep all (general facts still surface); subject-less beliefs always pass.
+ */
+export function presentRelevantBeliefs<T extends { subject: string }>(
+  rows: T[], presentNames: string[],
+): T[] {
+  const present = new Set(presentNames.map(normSubject).filter(Boolean));
+  if (present.size === 0) return rows;
+  return rows.filter((m) => !m.subject || present.has(normSubject(m.subject)));
+}
 
 /**
  * Build the "what you already know about who's here" block from a candidate belief

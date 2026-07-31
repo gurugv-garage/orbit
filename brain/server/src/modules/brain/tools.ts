@@ -127,6 +127,9 @@ export interface ToolDeps {
   getFaces: () => FaceToolsApi | undefined;
   /** perception grounding facade (force_get_current). Undefined → tool not offered. */
   getGrounding?: () => PerceptionGroundingApi | undefined;
+  /** memory facade — remember_face dual-writes its `details` arg here so a fact
+   *  stated alongside a name survives even when the face capture fails. */
+  getMemory?: () => MemoryApi | undefined;
   getGestures: () => Record<string, MoveStep[]>;
   getTurnContext: () => ToolTurnContext;
   /** live video recording (record_video). Undefined → the tool isn't offered. */
@@ -1068,10 +1071,28 @@ export function buildBotTools(deps: ToolDeps): AgentTool<any>[] {
       }),
     ] : []),
 
-    tool('remember_face', S.REMEMBER_FACE_DESC, S.rememberFaceSchema, async (_id, args: { name: string }) => {
+    tool('remember_face', S.REMEMBER_FACE_DESC, S.rememberFaceSchema, async (_id, args: { name: string; details?: string }) => {
+      // The introduction often carries a fact beyond the name ("I'm guru, your
+      // creator"). Persist it to durable memory HERE, in code — the fact must not
+      // depend on the model making a second remember call, and must survive a
+      // blind camera (enroll failing is exactly when losing it hurts most).
+      const details = args.details?.trim();
+      let noted = '';
+      if (details) {
+        const mem = deps.getMemory?.();
+        if (mem) {
+          await mem.remember({ botId: deps.bot, type: 'fact', subject: args.name, claim: details, confidence: 0.7 });
+          noted = ` Noted about them: ${details}.`;
+        } else {
+          noted = ' (I could not save the extra details — memory is unavailable.)';
+        }
+      }
       const r = await faces().enroll({ name: args.name ?? '', ...frameOpts() });
-      if (!r.ok) throw new Error(r.reason ?? 'could not store the face');
-      return textResult(`Okay, I'll remember this person as ${args.name}.`);
+      if (!r.ok) {
+        if (noted) return textResult(`I couldn't capture the face (${r.reason ?? 'no face visible'}), so I won't recognize them by sight yet — but I kept what they told me.${noted}`);
+        throw new Error(r.reason ?? 'could not store the face');
+      }
+      return textResult(`Okay, I'll remember this person as ${args.name}.${noted}`);
     }),
 
     tool('visual_search', S.VISUAL_SEARCH_DESC, S.visualSearchSchema, async (_id, args: {
