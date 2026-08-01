@@ -2,10 +2,8 @@
 
 **Status:** idea / pre-implementation brainstorm — nothing built. Branch `poc/spatial-baseline`.
 **Provenance:** conversation 2026-07-31, grown from "how do we stitch one holistic
-vision out of a moving phone camera + future fixed ESP32 cams"; revised 2026-08-01
-(use cases rewritten as user stories, servo ranges corrected against code, the
-survey's maturity grading folded in). Code facts below verified against `main`
-@ `4e9b4da`.
+vision out of a moving phone camera + future fixed ESP32 cams". Code facts below
+verified against `main` @ `4e9b4da`.
 **Companions:** [perception-pipeline.md](../perception-pipeline.md) (as-built pipeline),
 [perception-to-brain.md](../perception-to-brain.md) (agent plug-in),
 [research/spatial-understanding.md](../research/spatial-understanding.md)
@@ -105,10 +103,15 @@ a confident lie waiting to happen. Therefore:
 The current view is weather; the baseline is the space's **climate** — what
 this space is almost always about. Nearly every user story below is exactly
 the ability to tell the two apart, which no amount of per-frame description
-gives. It is built by a deliberate **scan behaviour** (startup, post-move,
-slow idle refresh) — a bounded code-loop behaviour in the existing pattern
-(faceFollow / idle-moods / visual_search): sweep the pan range at a couple of
-tilt levels, capturing pose-anchored frames per sector.
+gives. It is built by a deliberate **scan** (startup, post-move, slow idle
+refresh): sweep the pan range at a couple of tilt levels, capturing
+pose-anchored frames per sector.
+
+> **What hosts this loop is an open implementation choice**, not a copy of an
+> existing pattern: `faceFollow` was deleted (`8e0c559`), `visual_search` is a
+> loop inside an in-turn tool, idle-moods is a separate-process task, and the
+> conductor's `kind:'behaviour'` is a hook with no loop that never touches the
+> body. See [spatial-memory.md](spatial-memory.md) Phase 3.
 
 Three representations at three costs, serving three different queries — an
 "average embedding" alone is the right tool for exactly one of them:
@@ -178,30 +181,28 @@ straight ahead with the head slightly up; `(pan=45°, tilt=+5°)` is 45° right.
 The tilt asymmetry matters: the bottom of the range points at the desk surface,
 not at the room, so a room scan should not sample it uniformly.
 
-**What actually sets the step size — and why it is still open.** Sector spacing
-is not a free choice; it follows from the camera's **horizontal field of view**.
-Step much less than the FOV and consecutive sectors are near-duplicates (wasted
-captures, and a change straddling two sectors gets reported twice); step more
-than the FOV and you leave blind gaps between sectors that a change can hide in.
-The sane rule is to step **roughly half the horizontal FOV**, giving ~50%
-overlap so nothing falls in a gap.
+**What sets the step size.** Not the camera's field of view — the lens angle is
+fixed, but how much *room* a frame covers depends on how far away things are, so
+the same camera covers a small patch of a wall 50 cm away and half a room down
+its length. There is no number to look up and no formula to apply.
 
-**We do not know the FOV.** Nothing in the Brain or the app records it — grepped,
-no hit. So every specific sector count is currently a guess, and the honest
-statement is the formula, not a number:
+Spacing is a **parameter chosen empirically**, against the two things it trades
+off:
 
-```
-pan sectors ≈ 180° ÷ (horizontal FOV ÷ 2)
-```
+- **Too coarse** — a small object is a tiny fraction of the frame and barely
+  moves the embedding, so real changes go unnoticed; and "which direction
+  changed" gets vague.
+- **Too fine** — near-duplicate captures, a longer scan, and one change firing
+  in several neighbouring sectors at once.
 
-For scale only: at a 60° FOV that is ~6 pan sectors; at 30° it is ~12. Times
-2–3 tilt levels. **Measuring the FOV is a prerequisite for the scan behaviour**
-(M2) and is the first thing benchmark B1 will force; it is listed in the open
-questions.
+The practical route is to sweep at *some* spacing, see how small a change still
+registers, and go finer only if that answer disappoints — a second measurement,
+not a calculation. [spatial-memory.md](spatial-memory.md) does exactly this, and its
+result is always reported *for the grid it ran on*.
 
-**Do sectors overlap?** Yes, deliberately — see the rule above. The overlap
-region gets captured from both neighbours, which is fine (embeddings are free)
-but means change reporting must de-duplicate across adjacent sectors.
+**Do sectors overlap?** At close spacing, yes, and deliberately — the overlap is
+captured from both neighbours (embeddings are free) but change reporting must
+then de-duplicate across adjacent sectors.
 
 ## Design sketch (POC shape, not a spec)
 
@@ -281,8 +282,7 @@ the stories possible. Kept at their IDs because the benchmarks reference them.
   behaviour, so it must yield to a conversation rather than talk over one.
   *(B8.)*
 
-The rest of this section was promoted from good-to-have on 2026-08-01. **The
-`M`/`G` letter is now historical — a stable ID, not a priority marker. The
+**The `M`/`G` letter is a stable id, not a priority marker — a stable ID, not a priority marker. The
 section a story sits in is what says whether it gates.** Two consequences of
 the promotion, stated rather than buried:
 
@@ -470,13 +470,24 @@ recovers them.
   keeping the place identity and its user-given name. Where the threshold
   between "same vantage", "same place, moved" and "new place" sits is exactly
   what B5 should be extended to measure.
-- **Camera FOV is unmeasured** — the reasoning is in *What is a sector?* above;
-  the open action is just: measure it (known-width object at a known distance,
-  or the `CameraCharacteristics` the app already holds). Blocks M2.
-- **Where the baseline lives**: a new snapshot kind in `SnapshotStore` (gets
-  obs/UI for free) vs its own store (state-shaped, not event-shaped).
-- **Scan triggers & lease politics**: startup + post-move + idle-N-min; how
-  the scan negotiates with idle-moods/faceFollow.
+
+- **Where the baseline lives — decided: its own store.** Not the snapshot ring,
+  for three independent and individually-fatal reasons: the
+  6 h trim pass LLM-compresses aged records into prose and destroys structured
+  payload (embeddings); `SnapshotStore.hydrate()` is **dead code** (zero call
+  sites) so the ring is empty after a restart even though the JSONL survives;
+  and `CAP = 1000` is shared across all bots and kinds. See
+  [spatial-memory.md](spatial-memory.md) Phase 2.
+- **Scan triggers & lease politics**: startup + post-move + idle-N-min. The idle
+  gate already exists (`conducted.ts:133`). The hard part is **priority**: a
+  scan at `continuousTask` (30) gets preempted mid-sweep by an idle-moods bit
+  (35), and copying `visual_search`'s `brain-turn` (60) would outrank real
+  conversation. Needs its own level or conductor-level mutual exclusion.
+- **A background scan has no clean stop** *(new, and the biggest structural
+  gap)*: task `sleep` is uninterruptible and a conductor stop is a **SIGKILL**,
+  so there is no `returnHome()` and no lease release — the head is stranded
+  wherever the last hop pointed. `visual_search` avoids exactly this on abort;
+  a task cannot.
 - **Signature pooling**: mean over sectors vs matching the sector *set*; mean
   may suffice for a handful of places — measure, don't argue. *Research says
   mean-pooled CLS is the weak baseline: DINOv2 patch features + tiny

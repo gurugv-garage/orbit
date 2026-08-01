@@ -29,6 +29,7 @@ import { captureModule } from './modules/capture/index.js';
 import { slackModule } from './modules/slack/index.js';
 import { benchModule } from './modules/bench/index.js';
 import { botsModule } from './modules/bots/index.js';
+import { spatialProbeModule } from './modules/spatial-probe/index.js';
 import { Directory } from './modules/bots/directory.js';
 import { BindingStore } from './modules/bots/bindings.js';
 import { brainModule, getBrainAccess, getWakeApi, getConductorAccess } from './modules/brain/index.js';
@@ -168,6 +169,9 @@ async function main() {
   motion.setCmdSink(bodyCmdSink(), (instanceId) => getBrainAccess()?.taskName(instanceId));
   modules.push(botsModule(directory, () => hub, bindings));
   modules.push(bodylinkModule({ directory, motion, getHub: () => hub }));
+  // DEV-ONLY spatial-memory measurement harness — inert unless SPATIAL_PROBE=1
+  // (it drives the body). Throwaway by design: docs/inprogress/spatial-memory.md.
+  modules.push(spatialProbeModule({ motion, directory }));
 
   // ── SESSION CONTEXT: the one source-of-truth wiring ────────────────────────
   // Observability owns per-session context. These accessors let it (and the
