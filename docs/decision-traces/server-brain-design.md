@@ -436,9 +436,9 @@ station mode.
 
 | Where | File | Role |
 |---|---|---|
-| station | [`server/src/core/protocol.ts`](../brain/server/src/core/protocol.ts) | add the `agent` topic; the wire contract |
-| station | [`server/src/modules/perception/index.ts`](../brain/server/src/modules/perception/index.ts) | the directed `reqId` RPC pattern to replicate; face tools to call in-process |
-| station | [`server/src/modules/config/registry.ts`](../brain/server/src/modules/config/registry.ts) | the `brainMode` flag |
+| station | [`server/src/core/protocol.ts`](../../brain/server/src/core/protocol.ts) | add the `agent` topic; the wire contract |
+| station | [`server/src/modules/perception/index.ts`](../../brain/server/src/modules/perception/index.ts) | the directed `reqId` RPC pattern to replicate; face tools to call in-process |
+| station | [`server/src/modules/config/registry.ts`](../../brain/server/src/modules/config/registry.ts) | the `brainMode` flag |
 | phone | [`DockAgent.kt`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/agent/DockAgent.kt) | the loop being ported: prompt grounding, `sanitizeHistory`, sentence streaming, cancel semantics |
 | phone | [`StationLink.kt`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/station/StationLink.kt) | WS plumbing to extend with the `agent` topic |
 | upstream | [github.com/earendil-works/pi](https://github.com/earendil-works/pi) | `@earendil-works/pi-agent-core` + `pi-ai` (MIT) |

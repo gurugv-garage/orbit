@@ -15,7 +15,7 @@ agent machinery. If pi doesn't document it, it isn't in this doc.
 
 > **Status — a committed goal, not yet built.** Today the brain uses the pi SDK
 > as a *constrained* conversational loop: a fixed toolset
-> ([`modules/brain/tools.ts`](../brain/server/src/modules/brain/tools.ts)),
+> ([`modules/brain/tools.ts`](../../brain/server/src/modules/brain/tools.ts)),
 > no skills, no extensions, no model self-selection, and the model reads
 > human-set config but never writes it. This doc records which of pi's
 > documented extension features the brain will expose, and the gate for each.
@@ -24,7 +24,7 @@ agent machinery. If pi doesn't document it, it isn't in this doc.
 > 2026-06-12) — read this before building.** Two facts the pi.dev docs page hides
 > that change *how* we expose these:
 > 1. **We build on raw `Agent`, not `AgentHarness`.**
->    [`session.ts`](../brain/server/src/modules/brain/session.ts) imports
+>    [`session.ts`](../../brain/server/src/modules/brain/session.ts) imports
 >    `Agent` and drives it by mutating `agent.state.tools` / `agent.state.model`
 >    / `agent.state.systemPrompt` directly. **All** of pi's runtime extension
 >    methods — `setModel`, `setTools(tools, activeToolNames)`, `setActiveTools`,
@@ -130,7 +130,7 @@ A dock with no entry behaves byte-identically to today.
   into the **system prompt** (as XML), and the model reads the full `SKILL.md`
   on match. `AgentHarness` builds that block automatically; **raw `Agent` does
   not** — so on our current layer,
-  [`prompt.ts`](../brain/server/src/modules/brain/prompt.ts)
+  [`prompt.ts`](../../brain/server/src/modules/brain/prompt.ts)
   `buildSystemPrompt` must gain a skills block (available skills + how to invoke)
   and `loadSkills` must be hosted by us. Because the dock prompt is deliberately
   terse and small-model-tuned (see `prompt.ts` header), this block must be
@@ -209,7 +209,7 @@ A dock with no entry behaves byte-identically to today.
 
 New config: `brainExtensions` (json, `tags: ['station']`, default `{}`), same
 shape and place as `brainGrants` in
-[`registry.ts`](../brain/server/src/modules/config/registry.ts).
+[`registry.ts`](../../brain/server/src/modules/config/registry.ts).
 
 ---
 

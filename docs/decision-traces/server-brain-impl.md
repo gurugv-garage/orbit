@@ -314,7 +314,7 @@ afterward); trusted-LAN, no device auth in v1.
 
 Telemetry rides the existing `client` topic; turns ride the new `agent`
 topic (added to the `Topic` union in
-[`protocol.ts`](../brain/server/src/core/protocol.ts)); body command
+[`protocol.ts`](../../brain/server/src/core/protocol.ts)); body command
 and state ride the existing `bodylink` topic, promoted from debug-console
 relay to the primary motion path. Station→peer frames are bus-directed
 (`toAddr`/`to`).
@@ -505,7 +505,7 @@ obs module needs no change (it already keys by sessionId + source).
 
 ### 3.1 `modules/brain/` (new)
 
-Registered in [`main.ts`](../brain/server/src/main.ts) after the hub
+Registered in [`main.ts`](../../brain/server/src/main.ts) after the hub
 exists. Deps: `@earendil-works/pi-agent-core`, `@earendil-works/pi-ai`.
 
 | File | Responsibility |
