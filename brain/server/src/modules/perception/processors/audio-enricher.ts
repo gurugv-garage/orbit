@@ -7,9 +7,15 @@
  * worked (81% of long-term memories were subject-keyed to a meaningless "speaker 0").
  *
  * Phase 1 schema (evidence-backed; docs §3/§6): `kind` + `salience` + `transcript` +
- * `summary`, each with the model's own confidence. NO speaker indices (structurally
- * unstable per-clip), NO affect yet (flash-class models are ~chance on wordless
- * emotion — Phase 2, gated behind an own-audio bench).
+ * `summary`, each with the model's own confidence. NO affect yet (flash-class models
+ * are ~chance on wordless emotion — Phase 2, gated behind an own-audio bench).
+ *
+ * SINCE Phase 1: speaker indices are BACK, but at WINDOW level — the prompt asks for a
+ * stable index per distinct person across the whole batch, and `EnrichSegment.speaker`
+ * is persisted onto the `enriched` record (speech-watch.ts). What the paragraph above
+ * rejects is per-CLIP diarization, where each short utterance was labelled in isolation
+ * and 81% collapsed to a meaningless "speaker 0". A 45s window carries enough voices to
+ * separate; a 2s clip does not.
  *
  * The local VAD/trigger stays the cost gate; the caller (perception/index.ts) owns
  * the cooldown/debounce. Returns null on ANY failure — this path must never break live.

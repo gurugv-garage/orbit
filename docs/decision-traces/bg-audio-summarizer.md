@@ -1,8 +1,14 @@
 > **DECISION TRACE — Phase 1 BUILT (2026-07-05, incl. the §7a review additions).**
 > **Renames since:** `background-audio.ts` → `audio-enricher.ts` (`af9258b`, which also
 > dropped the `/bg-stt` + `PERCEPTION_BG_STT_MODEL` legacy aliases — they no longer
-> exist in the code); `stt-watch.ts` → `speech-watch.ts` + `vad-endpoint.ts`. The
-> `memory/longterm/` subsystem this doc integrates with (`sources.ts`, `curator.ts`,
+> exist in the code); `stt-watch.ts` → `speech-watch.ts` + `vad-endpoint.ts`.
+> The REST surface moved too: `/api/perception/bg-audio` (and the `/bg-stt` alias) is now
+> `GET`/`POST /api/perception/enricher`, and the model is chosen from the Studio's
+> **enricher** capability row (a saved pref beats the `PERCEPTION_ENRICH_MODEL` boot
+> default). Diarization CAME BACK at window level — the enricher emits an `enriched`
+> record whose `segments[]` carry a `speaker` index; what stayed retired is the
+> per-CLIP diarization this doc argued against.
+> The `memory/longterm/` subsystem this doc integrates with (`sources.ts`, `curator.ts`,
 > `consolidate.ts`) was folded into the perception memory store in `171644b`
 > ("unify memory into the perception stream") — those names appear unlinked below;
 > read them at `171644b^`. Links elsewhere in this doc are current.
@@ -282,6 +288,12 @@ per-grunt spam) → plausibly *cheaper* than today. Gate poorly → 10s on every
 → a real bill. Model this explicitly before shipping.
 
 ## 6. Plan (phased by evidence)
+
+> Names below are **as proposed in 2026-07**, not as shipped: `PERCEPTION_BG_AUDIO_MODEL`,
+> `PERCEPTION_BG_WINDOW_MS` and `PERCEPTION_BG_COOLDOWN_MS` never survived under those
+> names. What shipped is `PERCEPTION_ENRICH_MODEL` (boot default, beaten by the Studio's
+> enricher pref) plus the dual-path batching knobs `PERCEPTION_BATCH_MAX_MS` /
+> `PERCEPTION_ACOUSTIC_WINDOW_MS` / `PERCEPTION_ENRICH_RING_MS` in `vad-endpoint.ts`.
 
 ### Phase 1 — the evidence-backed core (safe to build)
 1. Rename `background-stt` → `background-audio-processor`; env

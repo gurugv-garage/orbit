@@ -18,7 +18,7 @@
   - [2b. The station](#2b-the-station)
   - [2c. The phone (a real bot, optional)](#2c-the-phone-a-real-bot-optional)
   - [Env knobs (all optional, sane defaults)](#env-knobs-all-optional-sane-defaults)
-  - [2d. STT engine + the diarized background upgrade (the lab reality)](#2d-stt-engine--the-diarized-background-upgrade-the-lab-reality)
+  - [2d. STT engine + the audio enricher (the lab reality)](#2d-stt-engine--the-audio-enricher-the-lab-reality)
   - [2d1. The 🗣 speech tag + the endpoint force-close](#2d1-the--speech-tag--the-endpoint-force-close)
   - [2e. The rover (bot-rover-r1, optional)](#2e-the-rover-bot-rover-r1-optional)
 - [3. Test the pipeline — automated](#3-test-the-pipeline--automated)
@@ -243,9 +243,9 @@ curl -s localhost:8099/api/bots | python3 -m json.tool   # component "phone" onl
 | `VISION_WINDOW_FRAMES` | `5` | frames per vision analysis |
 | `PERCEPTION_SNAPSHOT_CAP` | `1000` | snapshot ring size |
 | `STT_ENDPOINT_MS` | `1300` | trailing-silence to end an utterance |
-| `PERCEPTION_BG_STT_MODEL` | *(unset)* | **enables the diarized online background STT** (see §2c). Set to a Gemini id, e.g. `gemini-2.5-flash-lite`. Unset = local engine only. |
+| `PERCEPTION_ENRICH_MODEL` | *(unset)* | boot default for the **audio enricher** (the diarized second pass, §2d). Set to a Gemini id, e.g. `gemini-2.5-flash-lite`; setting it also turns the speech trigger path on. A saved console pref WINS over this. Unset = live engine only. |
 
-### 2d. STT engine + the diarized background upgrade (the lab reality)
+### 2d. STT engine + the audio enricher (the lab reality)
 
 **Live engine = Parakeet-TDT** (default since 2026-06-22), not Whisper. It's selected
 by the sidecar `--engine` flag (§2a): `parakeet` (default) or `whisper`. Both speak the
@@ -266,23 +266,35 @@ Two trade-offs to keep in mind when choosing the engine:
   fallback; slower but exposes `avg_logprob`/`no_speech_prob`/`compression_ratio` for
   confidence gating, and handles more languages.
 
-**Enabling diarization (who-said-what) — the background online upgrade.** Neither local
-engine diarizes. To get speaker-labelled, context-aware transcripts in the **stored
-recall record**, set `PERCEPTION_BG_STT_MODEL=gemini-2.5-flash-lite` in
-`brain/.env` (needs `GEMINI_API_KEY`). Then **per VAD-gated utterance**, the
-station async re-transcribes the same PCM with Gemini and patches the snapshot in place
-(`bgModel: true`, `speaker: N`) — best-effort, never blocking the live addressed-turn
-path, which stays on the local engine.
+**Enabling diarization (who-said-what) — the audio enricher.** Neither local engine
+diarizes. The **enricher** is a second Gemini pass over the audio the live path already
+transcribed; it returns speaker-labelled segments plus an acoustic read of non-speech
+sound. Two ways to turn it on, prefs winning over env:
+
+- **Console (preferred):** Perception Studio → the **enricher** capability row — pick the
+  model and toggle the trigger paths. Applies live, no restart.
+- **Boot default:** `PERCEPTION_ENRICH_MODEL=gemini-2.5-flash-lite` in `brain/.env`
+  (needs `GEMINI_API_KEY`). Setting it also enables the speech trigger path.
+
+It runs per **batch window** (not per utterance — `PERCEPTION_BATCH_MAX_MS`, default 45 s),
+which is what makes the speaker indices stable; per-clip diarization was retired precisely
+because it produced a meaningless "speaker 0". The result is a **separate record** with
+`source.kind: 'enriched'` carrying a `segments[]` array (`speaker`, `text`, `audioSource`,
+`audioKind`, `salience`, `addressedToRobot`, …) — it does **not** patch the speech snapshot
+in place. Best-effort: it never blocks the live addressed-turn path, which stays on the
+local engine.
 
 ```bash
-# Verify the background path is actually firing (look for bgModel:true / speaker on speech snapshots):
+# Verify the enricher is firing (look for 'enriched' records and their speaker-labelled segments):
 curl -s "localhost:8099/api/perception/snapshots?limit=200" \
-  | python3 -c "import sys,json;rs=json.load(sys.stdin);bg=[r for r in (rs if isinstance(rs,list) else rs.get('snapshots',[])) if r.get('payload',{}).get('bgModel')];print(f'{len(bg)} background-upgraded speech snapshots');[print(' ',r['payload'].get('speaker'),repr(r['payload'].get('text',''))[:70]) for r in bg[-5:]]"
+  | python3 -c "import sys,json;rs=json.load(sys.stdin);rs=rs if isinstance(rs,list) else rs.get('snapshots',[]);e=[r for r in rs if r.get('source',{}).get('kind')=='enriched'];print(f'{len(e)} enriched records');[print(' ',sg.get('speaker'),repr(sg.get('text',''))[:64]) for r in e[-3:] for sg in r.get('payload',{}).get('segments',[])[:3]]"
 ```
 
-It only produces output while someone is actually speaking into a connected bot (it's
-utterance-triggered, not continuous/scheduled). Spend lands in the **Cost tab** tagged
-`bg-stt`. **Why it exists** (it's overkill for clean 1-on-1, where the local engine is
+Live state + control: `GET`/`POST /api/perception/enricher`.
+
+It only produces output while someone is actually speaking into a connected bot (it is
+triggered by audio activity, not by a schedule). Spend lands in the **Cost tab** tagged
+`audio-enricher`. **Why it exists** (it's overkill for clean 1-on-1, where the local engine is
 fine): diarization + accuracy on hard, multi-speaker *ambient* audio for recall —
 latency doesn't matter there, speaker labels do. Full rationale, the cost table, and the
 hard-audio benchmark (Gemini flash-lite won, ~$3/mo speech-only):
