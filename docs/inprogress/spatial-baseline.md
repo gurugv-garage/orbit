@@ -2,8 +2,10 @@
 
 **Status:** idea / pre-implementation brainstorm — nothing built. Branch `poc/spatial-baseline`.
 **Provenance:** conversation 2026-07-31, grown from "how do we stitch one holistic
-vision out of a moving phone camera + future fixed ESP32 cams". Code facts below
-verified against `main` @ `4e9b4da` the same day.
+vision out of a moving phone camera + future fixed ESP32 cams"; revised 2026-08-01
+(use cases rewritten as user stories, servo ranges corrected against code, the
+survey's maturity grading folded in). Code facts below verified against `main`
+@ `4e9b4da`.
 **Companions:** [perception-pipeline.md](../perception-pipeline.md) (as-built pipeline),
 [perception-to-brain.md](../perception-to-brain.md) (agent plug-in),
 [research/spatial-understanding.md](../research/spatial-understanding.md)
@@ -20,11 +22,13 @@ ONE aspect of spatial understanding, not the whole).
   - [3. Placements can't be declared — placement is itself perception](#3-placements-cant-be-declared--placement-is-itself-perception)
   - [4. The baseline: climate, not weather](#4-the-baseline-climate-not-weather)
 - [What exists today (code facts, 2026-07-31)](#what-exists-today-code-facts-2026-07-31)
+- [What is a sector?](#what-is-a-sector)
 - [Design sketch (POC shape, not a spec)](#design-sketch-poc-shape-not-a-spec)
-- [Use-case brainstorm (LIVING — being argued, nothing final)](#use-case-brainstorm-living--being-argued-nothing-final)
-  - [Must-have (POC fails without)](#must-have-poc-fails-without)
-  - [Good-to-have (valuable, not gating)](#good-to-have-valuable-not-gating)
-  - [Explicitly not possible (v0 honesty)](#explicitly-not-possible-v0-honesty)
+- [User stories (LIVING — being argued, nothing final)](#user-stories-living--being-argued-nothing-final)
+  - [Enabling work (NOT use cases — the substrate every story below reads)](#enabling-work-not-use-cases--the-substrate-every-story-below-reads)
+  - [Must-have user stories (POC fails without)](#must-have-user-stories-poc-fails-without)
+  - [Good-to-have user stories (valuable, not gating)](#good-to-have-user-stories-valuable-not-gating)
+  - [Explicitly not possible (v0 honesty) — what the dock must decline](#explicitly-not-possible-v0-honesty--what-the-dock-must-decline)
   - [Benchmarks (is it helping — reproducible, with a number)](#benchmarks-is-it-helping--reproducible-with-a-number)
   - [Open questions](#open-questions)
   - [Where this POC sits (from the research taxonomy)](#where-this-poc-sits-from-the-research-taxonomy)
@@ -69,8 +73,8 @@ and the body is what we control. Three escalating values:
   command foot=40° and it's back in view. (visual_search resumes from
   last-seen instead of blind sweeping.)
 - **Internally consistent within an epoch**: while the chassis hasn't moved,
-  all angles share one frame — coverage ("swept 120°, not seen"), adjacency,
-  and differences are true statements.
+  all angles share one frame — coverage ("swept the full 180°, not seen"),
+  adjacency, and differences are true statements.
 - **Recoverable across rotation**: rotating the chassis by unknown θ shifts
   every direction by the same constant, so angle *differences* between
   landmarks survive; recognizing ONE known landmark measures θ and re-registers
@@ -99,12 +103,12 @@ a confident lie waiting to happen. Therefore:
 ### 4. The baseline: climate, not weather
 
 The current view is weather; the baseline is the space's **climate** — what
-this space is almost always about. Most of the unlock list below is exactly
+this space is almost always about. Nearly every user story below is exactly
 the ability to tell the two apart, which no amount of per-frame description
 gives. It is built by a deliberate **scan behaviour** (startup, post-move,
 slow idle refresh) — a bounded code-loop behaviour in the existing pattern
 (faceFollow / idle-moods / visual_search): sweep the pan range at a couple of
-tilt levels, capturing layer-1-anchored frames per sector.
+tilt levels, capturing pose-anchored frames per sector.
 
 Three representations at three costs, serving three different queries — an
 "average embedding" alone is the right tool for exactly one of them:
@@ -117,6 +121,21 @@ Three representations at three costs, serving three different queries — an
 
 A moved chair vanishes into an average (bad for change) but an average ignores
 the details that change (good for identity). Keep both.
+
+#### Encoder vs VLM: precision for spatial facts, language for semantics
+
+The baseline harnesses two different tools for two different jobs:
+
+| Question | Tool | Why | Examples |
+|---|---|---|---|
+| **Binary spatial fact** | Encoder (DINOv2 embedding) | Precise, deterministic, no hallucination risk | *"Is this the same place?"* — cosine-compare embeddings; robust to lighting, viewpoint, clutter. <br> *"Did this sector change?"* — embedding diff catches a moved chair, a removed object, added furniture. No language involved. |
+| **Semantic / descriptive** | VLM (e.g. Gemini Vision) | Can articulate *what* is in the scene | *"Is the cup there?"* — "yes, a coffee cup on the desk." <br> *"What changed?"* — "the lamp is off" / "someone left a book on the chair." |
+
+The encoder is a perfect "head-direction cell" — a precise detector that fires or doesn't. The VLM is an interpreter: when you *already know* something changed (encoder detected it), ask the VLM *what* changed. Never delegate binary spatial facts to language; the embeddings are more reliable. Conversely, never ask embeddings to name objects — that's language work.
+
+The three representations use this split:
+- **Per-sector anchors & pooled signature** (spatial facts) → encoder only, zero VLM calls
+- **Text brief** (semantic context) → VLM, called lazily on demand or when change is detected
 
 ## What exists today (code facts, 2026-07-31)
 
@@ -134,7 +153,8 @@ the details that change (good for identity). Keep both.
   floor, 16-view reuse cache (≤120 s), self-motion suppression.
 - Multi-camera plumbing half-exists: records carry `source.id` + `component`
   (kind distinguishes rover vs phone), same processors run per stream.
-- **Fighting assumptions** (must fall in layer 1/2 regardless of use order):
+- **Fighting assumptions** (must fall in build steps 1–2, whichever user story
+  we chase first):
   1. `camMoving` is per-**bot**, not per-camera — a fixed cam claimed into the
      bot inherits the phone's self-motion flag.
   2. `Directory.resolveFunction(bot,'camera')` returns the **first** camera —
@@ -142,9 +162,53 @@ the details that change (good for identity). Keep both.
   3. `stitch()` drops source labels — two cameras indistinguishable to the
      summarizer.
 
+## What is a sector?
+
+A **sector** is a (pan, tilt) grid cell — one viewpoint direction, and the unit
+everything in this design is keyed by. Examples: `(pan=0°, tilt=+10°)` is
+straight ahead with the head slightly up; `(pan=45°, tilt=+5°)` is 45° right.
+
+**The real servo range** (`DEGREE_LIMITS`, `brain/server/src/modules/brain/schemas.ts:40`):
+
+| Joint | Limits | Range | Note |
+|---|---|---|---|
+| `foot` (pan) | −90° … +90° | **180°** | symmetric |
+| `neck` (tilt) | −60° … +35° | **95°** | **asymmetric** — far more down-travel than up |
+
+The tilt asymmetry matters: the bottom of the range points at the desk surface,
+not at the room, so a room scan should not sample it uniformly.
+
+**What actually sets the step size — and why it is still open.** Sector spacing
+is not a free choice; it follows from the camera's **horizontal field of view**.
+Step much less than the FOV and consecutive sectors are near-duplicates (wasted
+captures, and a change straddling two sectors gets reported twice); step more
+than the FOV and you leave blind gaps between sectors that a change can hide in.
+The sane rule is to step **roughly half the horizontal FOV**, giving ~50%
+overlap so nothing falls in a gap.
+
+**We do not know the FOV.** Nothing in the Brain or the app records it — grepped,
+no hit. So every specific sector count is currently a guess, and the honest
+statement is the formula, not a number:
+
+```
+pan sectors ≈ 180° ÷ (horizontal FOV ÷ 2)
+```
+
+For scale only: at a 60° FOV that is ~6 pan sectors; at 30° it is ~12. Times
+2–3 tilt levels. **Measuring the FOV is a prerequisite for the scan behaviour**
+(M2) and is the first thing benchmark B1 will force; it is listed in the open
+questions.
+
+**Do sectors overlap?** Yes, deliberately — see the rule above. The overlap
+region gets captured from both neighbours, which is fine (embeddings are free)
+but means change reporting must de-duplicate across adjacent sectors.
+
 ## Design sketch (POC shape, not a spec)
 
-1. **Layer 1 — anchored frames**: vision records gain
+> **Numbering note.** These are build *steps*, unrelated to the survey's L0–L11
+> taxonomy: step 1 is the survey's **L0**, step 3 is **L1 + L2**.
+
+1. **Step 1 — anchored frames** *(survey L0)*: vision records gain
    `pose {footDeg, neckDeg, pan, tilt}` (sampled per-frame at capture) +
    `epochId`. Epoch = per bot-base (and per fixed camera), ended by a
    move-detection event.
@@ -156,63 +220,194 @@ the details that change (good for identity). Keep both.
 4. **Read paths**: sector-diff check (glance vs baseline), whole-room answer
    (brief + staleness), last-seen index on top.
 
-## Use-case brainstorm (LIVING — being argued, nothing final)
+**Start the per-sector change series in step 1.** It is a row per sector per
+glance and costs nothing, but it is the input G9's rhythms need — and rhythms
+need *weeks*. Logging from the first commit means real data accrues in the
+background for free while the rest is built, instead of the clock starting only
+once someone remembers to turn it on.
 
-Graded per the project bar: benchmarks must be reproducible with a number.
+## User stories (LIVING — being argued, nothing final)
 
-### Must-have (POC fails without)
+Per the project bar, a claim that this helps must be **reproducible and carry a
+number**. Every gating story has one: **M3→B1/B6, M4→B3, M5→B5, M6→B8, G2→B5,
+G3→B2, G5→B7, G7→B10, G9→B11, G13→B9**, with G11 and G12 riding B2 on added
+criteria. Non-gating **G1→B4**; **G4, G6, G8, G10** are described but unspecced
+— fine to list, not to claim as wins.
+
+Note what B11 does and does not prove. Where a claim is about **deterministic
+maths**, synthetic data is the *correct* test and it can run on day one; where
+it is about **this house**, only real data counts. Keeping those apart is what
+lets G9 gate without pushing the date out.
+
+### Enabling work (NOT use cases — the substrate every story below reads)
+
+These two were previously listed as M1/M2 among the must-haves. They aren't
+things a user ever experiences; they are the schema and the behaviour that make
+the stories possible. Kept at their IDs because the benchmarks reference them.
 
 - **M1 — anchored frames**: every dock vision record carries capture-time pose
-  + epoch. (Everything else reads this.)
-- **M2 — scan → baseline**: the behaviour exists and produces sector anchors +
-  pooled signature for the current epoch.
-- **M3 — localized change detection**: staged scene change is detected at the
-  *right sector* with before/after keyframes (benchmark B1).
-- **M4 — honest whole-room answers**: "what's around you" answered from
-  baseline + staleness, including out-of-FOV sectors (benchmark B3).
-- **M5 — move/rotation *detection***: chassis moved → epoch expires; the bot
-  stops claiming stale spatial facts. (Re-registration is G1, but *detection*
-  is the honesty floor. Research note: don't eagerly mint an epoch on first
-  mismatch — hold competing place hypotheses briefly and let evidence resolve,
-  RatSLAM-style; re-anchor geometry/layout-first, appearance-second.)
+  + `epochId`. Pure bookkeeping; no user-visible behaviour of its own.
+- **M2 — the scan behaviour**: a bounded sweep that produces sector anchors +
+  a pooled signature for the current epoch. Its one user-visible moment — the
+  dock deliberately looking around — is M6's story, not its own.
 
-### Good-to-have (valuable, not gating)
+### Must-have user stories (POC fails without)
 
-- **G1** — single-landmark re-registration after rotation (B4).
-- **G2** — place recognition across reboots/moves; minting new places (B5).
-- **G3** — visual_search priming + the *negative* result ("was there at last
-  scan, gone now").
-- **G4** — idle glance-and-diff as a curiosity feed (grounded material for
-  thoughts/proactivity).
-- **G5** — deviation-gated describer economy (baseline as the relevance prior:
-  narrate the diff, not the room).
-- **G6** — fixed ESP32 cam = one-sector baseline (coverage-while-facing-away
-  inherits everything).
-- **G7** — baseline persists across Brain restarts.
-- **G8** — `stitch()` lines carry source + direction (also fixes fighting
-  assumption 3).
-- **G9** *(from research)* — FreMEn-style rhythm coefficients per sector (a
-  few Fourier terms, 24h/7d): "is this unusual for 9pm", time-conditioned
-  search priors, volatility-weighted sweep scheduling.
-- **G10** *(from research)* — per-entity **persistence half-life** (keys
-  ~hours, monitor ~months): turns "seen at 9am" into a calibrated "probably
-  still there".
+- **M3 — "What's different in here?"** I was away, or the dock was facing the
+  other way, and something sizeable was added, removed, or moved. On its next
+  glance the dock notices on its own, tells me **what** changed and **which
+  direction** it is, and can show me the before/after frame. It does not
+  announce the lamp flicking on at dusk as a change. *(B1; false-alarm floor B6.)*
+- **M4 — "What's around you?"** I ask what's in the room, or what's behind it.
+  The dock answers about the whole room including the directions it cannot
+  currently see, and is explicit about age — "the shelf behind me had your bag
+  on it, but I last looked twenty minutes ago". It does not invent objects to
+  fill in the parts it hasn't looked at. *(B3 measures hallucinated objects
+  with vs. without the baseline.)*
+- **M5 — "I just moved you."** I pick the dock up and set it down somewhere
+  else, or turn it to face a different way. It notices by itself and stops
+  making claims about the old room — no confident answers about a shelf that is
+  no longer there. Getting *re-oriented* is M6; **noticing** is the honesty
+  floor and is non-negotiable. *(Research note: don't mint a new epoch on the
+  first mismatch — hold competing place hypotheses briefly and let evidence
+  resolve, RatSLAM-style. The "geometry-first, appearance-second" re-anchoring
+  in the survey has no substrate today — see open questions.)*
+- **M6 — "This is somewhere new — let me have a look around."** Having noticed
+  the move (M5), the dock **acts on it by itself**: says so, and runs a scan to
+  rebuild the baseline for the new place, without being asked. Must-have
+  because M5 alone only makes it *stop* answering — it would then stay blind
+  indefinitely. Detection need not be instant: noticing at the next glance is
+  fine and consistent with N5. The scan negotiates for the body like any other
+  behaviour, so it must yield to a conversation rather than talk over one.
+  *(B8.)*
 
-### Explicitly not possible (v0 honesty)
+The rest of this section was promoted from good-to-have on 2026-08-01. **The
+`M`/`G` letter is now historical — a stable ID, not a priority marker. The
+section a story sits in is what says whether it gates.** Two consequences of
+the promotion, stated rather than buried:
 
-- **N1** — anything metric: distances, sizes, absolute room coordinates.
-- **N2** — translation recovery: carried to a new desk = a new place, no
-  offset math (place recognition instead).
-- **N3** — depth/occlusion: "behind the monitor" is unknowable to a monocular
-  pan-tilt camera.
-- **N4** — small-object permanence below embedding/describer resolution (the
-  no-zoom camera can't read a far pill bottle; see dock-camera-no-zoom).
-- **N5** — zero-latency awareness of unwatched sectors: changes land at the
-  next glance/scan; detection latency = glance cadence by design.
-- **N6** — precise cross-camera geometry: soft co-observation inference only.
-- **N7** — people/motion tracking: NOT this layer. People are weather;
-  the baseline is the static scene (faceFollow owns people). Consequence:
-  the scan must keep transient people OUT of sector anchors (open question).
+1. **G3 makes the text-queryability question POC-blocking.** It was a
+   "settle before building one nice-to-have"; it is now "settle before the POC
+   can ship", because DINOv2 cannot be queried with a word. See open questions.
+2. **G9 splits into two claims, and only one of them gates.** The *mechanism*
+   is deterministic maths and is benchmarkable immediately on synthetic data
+   (B11) — that gates. Whether rhythms are *useful in this actual house* is an
+   empirical question about the house, needs weeks of real observation, and is
+   measured separately. So G9 gating does **not** push the POC date out; it
+   only means the honest claim at launch is "the fitter works", not "your home
+   is predictable".
+   **Actionable consequence:** start writing the per-sector change series in
+   build step 1, so real data accrues for free while everything else is built.
+
+*(A third — G13 needing G2 — was resolved by promoting G2 alongside it.)*
+
+**Finding things — memory first, then confirm**
+
+- **G3 — "Find the fan." / "Find the TV."** Today `visual_search` sweeps blind,
+  running a VLM judge on every frame (`tools.ts vlmJudge`). With a baseline it
+  should instead **check memory → turn straight to that sector → confirm with a
+  live look → update memory with what it found.** A baseline hit is a *prior,
+  not an answer*: it is stale by construction, so the confirming look is
+  mandatory and the update closes the loop. It also yields the *observed*
+  negative — "it was on the shelf at the last scan; it isn't there now" (as
+  distinct from G10's *predicted* one, which never involves looking).
+  **Now POC-blocking: the text-queryability question below must be settled
+  before this can be built at all.** *(B2; B4 re-runs it after a rotation.)*
+- **G11 — "Send me a photo of the gym rings."** G3's loop ending in a capture
+  rather than an answer: locate, turn, settle, shoot, send. Reuses the existing
+  photo path (`PHOTO_SETTLE_MS`, the found-view shots `visual_search` saves).
+  *(Rides B2 with delivery as an added pass criterion.)*
+- **G12 — "What's on the TV right now?"** The climate/weather split applied to
+  search: the **baseline says *where the TV is*** (memory, free); a **fresh look
+  says *what is on it*** (live, a VLM call). The baseline must never answer the
+  second half — a remembered screen is exactly the confident staleness M4
+  exists to prevent. *(Rides B2, with "did not answer from memory" as the
+  criterion that matters.)*
+
+**Knowing the place, and naming it**
+
+- **G2 — "You're back at my desk."** After a reboot, or after being carried
+  away and back, the dock recognises the desk as somewhere it already knows
+  rather than minting a new place — and when it genuinely *is* somewhere new,
+  says so instead of forcing a match. *(B5.)*
+- **G13 — "I think this is the living room." / "No, it's the dining room."**
+  Naming on top of G2's recognition: the dock proposes a name, I correct it,
+  and the correction sticks to that place's signature (durable data, not a
+  prompt instruction). Later, placed *similar but not identical*, it reaches
+  the graded answer — "this is the dining room, but I'm not where I was" —
+  needing a **third match outcome the design lacks today** (see open
+  questions): *same place, different vantage*, which ends the epoch while
+  keeping the place and its name. *(B9.)*
+
+**Being cheaper and less annoying**
+
+- **G5 — It stops re-describing the room.** Rather than narrating the same desk
+  every window, it comments on what is *new* relative to the baseline. Cheaper,
+  and far less repetitive to live with. *(B7.)*
+- **G9 — "Is that unusual?"** Whether what it sees is normal for this hour and
+  this day — the light on at 9pm is routine, the same light at 4am is not.
+  Distinct from M3: a sector can change in a completely unsurprising way, and
+  this is what tells the two apart. The same rhythms give time-conditioned
+  search priors and volatility-weighted sweep scheduling. **Validated in two
+  parts, because they are two different claims:**
+  - *The mechanism works* — **benchmarkable now, on synthetic data.** Generate a
+    series with a known rhythm, check the fitter recovers the period, predicts
+    held-out times, flags an injected off-rhythm event, and ranks a churny
+    sector above a static one. The maths is deterministic, so this is the
+    honest thing to test and it gates. *(B11.)*
+  - *It is useful in this home* — needs **real** data, and cannot be faked:
+    whether a real household is periodic enough at 24h/7d to be learnable is an
+    empirical question about the house, not about the code. Measured later, as
+    a separate claim, and **not** a gate.
+- **G7 — It doesn't forget the room when the Brain restarts.** *(B10.)*
+
+### Good-to-have user stories (valuable, not gating)
+
+- **G1 — "I turned you a bit, do you still know where things are?"** Noticing a
+  rotation and re-sweeping is already M5 + M6. G1 is only the *optimisation*:
+  recognise ONE known landmark, measure the rotation θ, and re-register the
+  whole prior map — so look-back keeps working with **no re-sweep at all**. It
+  buys continuity and saved time, not a new capability, and is explicitly
+  stretch. *(B4.)*
+- **G4 — It brings something up on its own.** While idle it glances around,
+  notices something genuinely new, and mentions it — curiosity grounded in a
+  real observation rather than invented small talk.
+- **G10 — "Are my keys still there?"** A *predicted* answer without looking,
+  decaying with the kind of object — keys move in hours, the monitor doesn't
+  move in months. G3's negative is observed; this one is not.
+- **G6 — "What's happening in the kitchen?"** A fixed ESP32 cam in another room
+  answers for that room while the dock faces elsewhere — a one-sector baseline,
+  inheriting change detection and honest answers for free.
+- **G8 — "Which camera saw that?"** Fused summaries name the camera and the
+  direction per line, instead of an anonymous pile of observations.
+  *(Also fixes fighting assumption 3.)*
+
+### Explicitly not possible (v0 honesty) — what the dock must decline
+
+Phrased as the question a user will actually ask, and the honest answer.
+
+- **N1 — "How far away is the door?"** No distances, sizes or room coordinates.
+  Nothing in this design is metric.
+- **N2 — "You've been moved about three feet left."** No. Carried anywhere is
+  simply a *new place*; there is no offset math, only place recognition.
+- **N3 — "What's behind the monitor?"** Unknowable to a monocular pan-tilt
+  camera. It cannot see through or around things.
+- **N4 — "What does that pill bottle on the far shelf say?"** Below the
+  resolution of the embedder and the describer; the camera has no usable zoom
+  (see `dock-camera-no-zoom`).
+- **N5 — "Tell me the instant something changes behind you."** Changes surface
+  at the next glance or scan. Detection latency equals glance cadence, by
+  design — not a bug to be fixed later.
+- **N6 — "How far apart are the two cameras?"** Only soft co-observation
+  inference — which cameras see overlapping or adjacent space, never geometry.
+- **N7 — "Where is guru standing?"** Not from the baseline. People are weather;
+  the baseline is the static scene, and people are tracked entities elsewhere
+  (faceFollow / the entity layer). The *loop* is still G3's — go to last-seen,
+  look, update — but the last-seen bearing comes from the entity layer, which
+  merely borrows this design's pose frame to have a bearing worth storing. The
+  boundary everyone will assume is covered, so it is stated here rather than
+  listed as a story. Consequence: the scan must keep transient people *out* of
+  sector anchors — see open questions.
 
 ### Benchmarks (is it helping — reproducible, with a number)
 
@@ -224,10 +419,18 @@ Graded per the project bar: benchmarks must be reproducible with a number.
 | B4 | Rotation recovery | Rotate dock 60–90° between scans, then B2 | look-back works after re-registration | ≥7/10 |
 | B5 | Place identity | 2 distinct places × 5 reboots each | signature classification | ≥9/10 |
 | B6 | False-alarm floor | NO staged change; natural lighting drift over hours | change alarms/hour | ≤1/h (tune) |
-| B7 | Cost guardrail | Normal idle day, baseline on | describer calls + $/day vs today | ≤ today |
+| B7 | Cost guardrail | Normal idle day, baseline on; **include baseline-first search vs today's blind sweep** | describer calls + $/day vs today | ≤ today |
+| B8 | Self re-baseline | Carry the dock to a different room, unprompted | notices + says so + completes a scan, no human ask, 10 trials | ≥8/10 |
+| B9 | Naming + graded match | Name a place, correct the name once, then re-place *slightly* off (same room, different vantage) ×10 | reaches **same-place-moved**, not mint-new; keeps the corrected name | ≥8/10, name never lost |
+| B10 | Restart persistence | Restart the Brain, then ask M4's question with no re-scan | answers from the persisted baseline, staleness stated | 10/10 |
+| B11 | Rhythm mechanism (**synthetic**) | Feed a generated per-sector series with a known 24h/7d rhythm + injected off-rhythm events | period recovered; held-out prediction accuracy; off-rhythm event flagged; volatility ranking correct | ≥90% held-out, anomaly caught, ranking exact |
 
 B1+B3 are the value proofs; B6+B7 are the not-hurting proofs (B6 is where
 lighting will fight us; B7 is the enricher-cost lesson applied in advance).
+B11 is the only **synthetic** row — deliberately, because it tests maths rather
+than a house. The same trick would give G10 (persistence half-lives) a day-one
+benchmark too: synthesise sightings with known half-lives, check the fitter
+recovers them.
 
 ### Open questions
 
@@ -241,8 +444,35 @@ lighting will fight us; B7 is the enricher-cost lesson applied in advance).
   try first: diff in feature space not pixels, patch-normalize, 2-3
   time-of-day baselines per sector, and report only changes persisting
   across 2+ sweeps (SeqSLAM/STRANDS lessons).*
-- **Sector granularity**: how many pan sectors × tilt levels for the real
-  servo range; overlap between sectors.
+- **The baseline is not text-queryable — and baseline-first search (G3/G11/G12)
+  needs it to be.** DINOv2 is self-supervised and **vision-only: there is no
+  text tower**, so a sector embedding cannot be queried with the word "fan".
+  AnyLoc uses these features image-to-image, never text-to-image. Meanwhile
+  today's `visual_search` is open-vocabulary precisely *because* a VLM reads
+  every frame (`tools.ts vlmJudge` takes the raw user query) — which is the
+  blind sweep we are trying to replace. So "check memory first" needs one of:
+  1. **Per-sector text at scan time** — describe each sector during the sweep,
+     match query words against the briefs. Contradicts the current table, which
+     defers text as "lazy, on demand only". But note the arithmetic may well
+     favour it: a scan is a few dozen describes a *few times a day*, whereas
+     today's sweep is a VLM judge *per frame per search*. Baseline-first search
+     could be **cheaper overall** — B7 should measure it rather than assume.
+  2. **A second, text-aligned embedding** (CLIP/SigLIP) beside DINOv2: keeps
+     queries open-vocabulary and free, costs another model in-process.
+  3. **Hybrid** — briefs for coarse routing, fall back to the existing sweep
+     when the query term matches nothing. Degrades to today's behaviour, which
+     is the safe default.
+  Nothing here is blocked on research; the decision is a cost measurement.
+  **G3 is now a must-have, so this is POC-blocking — pick it first.**
+- **A third place-match outcome is missing (G13).** Today's design is
+  match-or-mint-new. "This is the dining room, but I'm not where I was" needs
+  *same place, different vantage*: end the epoch (bearings invalid) while
+  keeping the place identity and its user-given name. Where the threshold
+  between "same vantage", "same place, moved" and "new place" sits is exactly
+  what B5 should be extended to measure.
+- **Camera FOV is unmeasured** — the reasoning is in *What is a sector?* above;
+  the open action is just: measure it (known-width object at a known distance,
+  or the `CameraCharacteristics` the app already holds). Blocks M2.
 - **Where the baseline lives**: a new snapshot kind in `SnapshotStore` (gets
   obs/UI for free) vs its own store (state-shaped, not event-shaped).
 - **Scan triggers & lease politics**: startup + post-move + idle-N-min; how
@@ -252,16 +482,38 @@ lighting will fight us; B7 is the enricher-cost lesson applied in advance).
   mean-pooled CLS is the weak baseline: DINOv2 patch features + tiny
   VLAD/GeM (AnyLoc recipe), with "new place" as a first-class outcome
   (FAB-MAP). Start simple, but benchmark B5 against the AnyLoc recipe.*
+  **Code fact:** `embed.ts` exports the DINOv2 **CLS token** (384-d, via
+  `scripts/export-dino.py`) — so the AnyLoc recipe needs a re-export with
+  `forward_features` to get patch tokens, then a VLAD fit on our own footage.
+  Half a day, released code — but it is *not* free the way mean-of-CLS is.
+- **Geometry-first re-anchoring has no substrate** (the M5 research note, and
+  takeaway 8 of the survey). "Match coarse layout before appearance" needs
+  monocular depth (Depth Anything V2) or vanishing-point / wall-plane CV, and
+  **nothing depth- or layout-shaped is wired in the Brain today**. It is also
+  unproven that any of it is stable enough on our frames to shortlist places.
+  Treat it as a spike that must produce a number before M5 leans on it; the
+  honesty floor of M5 (epoch expiry on move *detection*) does not need it.
 
 ### Where this POC sits (from the research taxonomy)
 
 The survey ([research/spatial-understanding.md](../research/spatial-understanding.md))
-resolves "the baseline is one aspect — what are the others" into a 12-layer
-stack **L0–L11** (gaze frame → view memory → place identity → frame binding →
-entities → relations → coarse metric → episodes → rhythms → affordance →
-active perception → narrative). **This POC builds L0–L2** plus slivers of L5
-(sector adjacency) and L11 (the brief). The design is pre-validated by three
-independent literatures (insect snapshot model, PTZ panoramic background
-modeling, STRANDS Meta-rooms), and the honest scope of a non-translating bot
-is Montello's *vista space* — home-scale structure only ever comes from fixed
-vantages + the user telling us + co-observation.
+resolves "the baseline is one aspect — what are the others" into a stack
+**L0–L11** (gaze frame → view memory → place identity → entities → relations →
+coarse metric → episodes → rhythms → affordance → active perception →
+narrative, with **L3 frame-binding demoted to a cross-cutting rule** rather
+than a stage). **This POC builds L0–L2** plus slivers of L5 (sector adjacency)
+and L11 (the brief). It is pre-validated by three independent literatures
+(insect snapshot model, PTZ panoramic background modeling, STRANDS Meta-rooms),
+and the honest scope of a non-translating bot is Montello's *vista space* —
+home-scale structure only ever comes from fixed vantages + the user telling us
++ co-observation.
+
+**What the survey's maturity table means for this POC** (its most
+decision-relevant output): the must-have stories sit entirely on components the
+Brain already runs — pose accessors, `embedFrame()`/`embedDistance()`, the
+bounded-behaviour pattern — so M3/M4/M5 are engineering, not research. Two
+caveats carried into the open questions above: the good version of place
+identity (G2) needs a ½-day re-export + VLAD fit because `embed.ts` currently
+emits the CLS token, and **geometry-first re-anchoring has no substrate at all**
+— no depth or layout model is wired anywhere — so nothing gating may depend on
+it.
