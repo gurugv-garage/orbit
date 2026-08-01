@@ -263,7 +263,7 @@ rad (1500 µs). µs clamped to [500, 2500] silently. Radian-to-µs uses
 `us = 1500 + r × 636.62` (same formula as the Python sim and the
 original Arduino version).
 
-**Test driver:** [scripts/test_servos.sh](scripts/test_servos.sh)
+**Test driver:** [scripts/test_body.sh](scripts/test_body.sh)
 walks each servo through up/down/center, then broadcasts. Run after
 the firmware prints its IP; pass the IP as an argument.
 

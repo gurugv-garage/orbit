@@ -113,7 +113,7 @@ face UI state                 ◄─turn-status / cancelled────┤
   fuses the station's own perception state (presence/identity from
   `modules/perception/`) — the station often knows more than the phone.
 - **History hygiene is non-negotiable.** Port `sanitizeHistory()` from
-  `DockAgent.kt`: synthetic `"(interrupted)"` results for unanswered tool
+  `DockAgent.kt` (phone-side, removed in `9be4a97`): synthetic `"(interrupted)"` results for unanswered tool
   calls after a cancel, and the history cap cut at user-message boundaries.
   Without it, every post-interruption turn 400s on OpenAI-style endpoints —
   the exact bug family already fixed once on the phone.
@@ -439,7 +439,7 @@ station mode.
 | station | [`server/src/core/protocol.ts`](../../brain/server/src/core/protocol.ts) | add the `agent` topic; the wire contract |
 | station | [`server/src/modules/perception/index.ts`](../../brain/server/src/modules/perception/index.ts) | the directed `reqId` RPC pattern to replicate; face tools to call in-process |
 | station | [`server/src/modules/config/registry.ts`](../../brain/server/src/modules/config/registry.ts) | the `brainMode` flag |
-| phone | [`DockAgent.kt`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/agent/DockAgent.kt) | the loop being ported: prompt grounding, `sanitizeHistory`, sentence streaming, cancel semantics |
+| phone | `DockAgent.kt` | the loop being ported: prompt grounding, `sanitizeHistory`, sentence streaming, cancel semantics |
 | phone | [`StationLink.kt`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/station/StationLink.kt) | WS plumbing to extend with the `agent` topic |
 | upstream | [github.com/earendil-works/pi](https://github.com/earendil-works/pi) | `@earendil-works/pi-agent-core` + `pi-ai` (MIT) |
 

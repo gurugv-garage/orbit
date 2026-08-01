@@ -6,6 +6,14 @@
 
 # The dock agent loop — lifecycle, state machines, mechanics
 
+> **HISTORICAL (code removed).** This describes the agentic loop as it ran ON THE
+> PHONE. That loop moved into the Brain in `9be4a97` ("stage 2 of the server brain"):
+> `DockAgent.kt`, `DockToolsAdapter.kt`, `DockStreamFn.kt` and the `llm/` package no
+> longer exist, and `AutoRelisten.kt` went in `12da76d`. The phone now only ships
+> turn-requests up the WS (`RemoteBrain.kt`) and renders the reply. Links to the
+> deleted files have been unlinked to plain names — read them in git history at
+> `9be4a97^`. Current design: [decision-traces/server-brain-impl.md](../../docs/decision-traces/server-brain-impl.md).
+
 How one back-and-forth flows through the dock: from a tap or spoken utterance,
 through the agent's tool-calling loop, out to streamed speech + body motion, and
 (optionally) back to a re-armed mic. This is the **mechanics** doc; for how a turn
@@ -122,7 +130,7 @@ shape, event ordering — is `:agent-core`'s business and out of scope here.
 
 ## What `DockAgent` wires in
 
-[`DockAgent`](app/src/main/kotlin/dev/orbit/dock/agent/DockAgent.kt) is a thin
+`DockAgent` is a thin
 facade that supplies the four pieces and translates the events into UX:
 
 ```
@@ -137,15 +145,15 @@ DockAgent (facade)
    :agent-core Agent.prompt(userMessage)
 ```
 
-- **Transport** — [`DockStreamFn`](app/src/main/kotlin/dev/orbit/dock/llm/DockStreamFn.kt)
+- **Transport** — `DockStreamFn`
   builds the dock's Ollama (`/api/chat` NDJSON) or OpenAI (`/v1` SSE) request and
   streams the response back as assistant-message events. Endpoint + key come from
   `BuildConfig` (`keyFor()` picks the bearer token: OpenRouter / Gemini / none-for-local).
-- **Tools** — [`DockToolsAdapter`](app/src/main/kotlin/dev/orbit/dock/agent/DockToolsAdapter.kt)
+- **Tools** — `DockToolsAdapter`
   turns the dock's capabilities into the 5 `AgentTool`s, with enum-constrained
   schemas and part↔state validation against the catalog (a small model may pick a
   valid-but-mismatched pair like `neck,left`). Each side effect lives in
-  [`DockTools`](app/src/main/kotlin/dev/orbit/dock/agent/DockTools.kt).
+  `DockTools`.
 - **Prompt** — `DockPrompt.SYSTEM` (in `dev/orbit/dock/llm/`), the same surface
   the `:bench` harness uses, so the live dock and the benchmark prompt models
   identically.
@@ -257,7 +265,7 @@ Owner: [`FaceController`](app/src/main/kotlin/dev/orbit/dock/ui/face/FaceControl
 - A final transcript does **not** silence the face — the agent owns it until TTS finishes.
 
 ### 2 — AgentState (what the agent is doing)
-Owner: [`DockAgent`](app/src/main/kotlin/dev/orbit/dock/agent/DockAgent.kt). Surfaced to the status line. (Driven by the events in the translation table above.)
+Owner: `DockAgent`. Surfaced to the status line. (Driven by the events in the translation table above.)
 
 ```
  Idle ─respond()─▶ Waiting ─first tokens─▶ Thinking ─prose─▶ Speaking ─loop ends─▶ Idle
@@ -303,7 +311,7 @@ Owner: [`PerceptionPipeline`](app/src/main/kotlin/dev/orbit/dock/perception/Perc
   transcribing its own voice).
 
 ### 4 — AutoRelisten (continuous-conversation decision)
-Owner: [`AutoRelisten`](app/src/main/kotlin/dev/orbit/dock/perception/AutoRelisten.kt).
+Owner: `AutoRelisten`.
 Pure, no Android deps. Two booleans: `sessionActive`, `voiceTurnPending`.
 
 | Event | Effect |
@@ -323,7 +331,7 @@ supersedes a stale pending re-arm, so the trailing `Speaking(false)` from
 
 ## The tap handler
 
-[`DockScreen`](app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt) maps a tap by
+`DockScreen` maps a tap by
 the **current FaceState**:
 
 | Tap while… | Action |
@@ -344,8 +352,8 @@ of triggering a second auto-relisten.
 | To understand… | Read |
 |---|---|
 | how a turn should *feel* (timeline, narration, tunables, acceptance) | [UX.md](UX.md) |
-| the facade itself | [`agent/DockAgent.kt`](app/src/main/kotlin/dev/orbit/dock/agent/DockAgent.kt) |
-| tool schemas + status phrases + validation | [`agent/DockToolsAdapter.kt`](app/src/main/kotlin/dev/orbit/dock/agent/DockToolsAdapter.kt) |
-| the side effects (speak, face, body, endTurn) | [`agent/DockTools.kt`](app/src/main/kotlin/dev/orbit/dock/agent/DockTools.kt) |
-| the LLM transport (Ollama/OpenAI) | [`llm/DockStreamFn.kt`](app/src/main/kotlin/dev/orbit/dock/llm/DockStreamFn.kt) |
+| the facade itself | `agent/DockAgent.kt` |
+| tool schemas + status phrases + validation | `agent/DockToolsAdapter.kt` |
+| the side effects (speak, face, body, endTurn) | `agent/DockTools.kt` |
+| the LLM transport (Ollama/OpenAI) | `llm/DockStreamFn.kt` |
 | which model to run as the brain | [bench/README.md](bench/README.md) |

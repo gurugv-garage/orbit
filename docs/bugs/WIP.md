@@ -27,7 +27,7 @@ Status legend: 🔴 open · 🟡 partial fix / mitigated · 🟢 fixed (move to 
 
 **Fix landed (not yet device-verified).** The user-speech caption is now GATED on
 an open listening/followup window: the Subtitle shows transcript text only when
-`convMode ∈ {listening, followup}` ([DockScreen.kt — `listeningWindow`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt)),
+`convMode ∈ {listening, followup}` ([DockScreen.kt — `listeningWindow`](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/BotScreen.kt)),
 so an ungated always-on-STT transcript (or a stale one after a missed
 window-close frame) can't paint. Belt-and-suspenders: PerceptionWiring also
 clears the endpointed `_transcript` when convMode leaves the window
@@ -62,12 +62,12 @@ points to a state/timing race, not a static condition.
 - **Final transcript** — the always-on server STT, one per endpointed utterance.
   This is **NOT gated by listening at all**. The phone renders the `perception`
   topic `"transcript"` frame for any non-blank text
-  ([DockScreen.kt:199-203](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L199-L203)),
+  ([DockScreen.kt:199-203](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/BotScreen.kt#L199-L203)),
   and the subtitle shows it whenever the text is non-blank — the display
   condition checks **neither listening state nor mic state**:
-  [DockScreen.kt:1129](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L1129)
+  [DockScreen.kt:1129](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/BotScreen.kt#L1129)
   is just `transcriptText.isNotBlank()`. The final transcript is only cleared on
-  `onTurnSettled` ([DockScreen.kt:124](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L124))
+  `onTurnSettled` ([DockScreen.kt:124](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/BotScreen.kt#L124))
   or on a new tap ([PerceptionWiring.kt:179](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt#L179)).
 
 So: a final transcript arriving outside a listening window (which is always
@@ -167,7 +167,7 @@ When it emits `conversation: "listening"`, `renderConvMode()` calls
 mic off but it goes into listening anyway."
 
 The local perception-service stop on mic-mute
-([DockScreen.kt:574-577](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L574-L577))
+([DockScreen.kt:574-577](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/BotScreen.kt#L574-L577))
 is local-only and does **not** stop the server-side always-on STT (it runs off
 the media stream, server-side), so the station keeps transcribing and can
 re-enter listening even with the local mic muted → "mic off, still listening /
@@ -175,7 +175,7 @@ still transcribing."
 
 The "waking up" text is `pipelineStatus` rendered via the `Idle` hint
 `"tap to talk · $pipelineStatus"`
-([DockScreen.kt:1183](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/DockScreen.kt#L1183),
+([DockScreen.kt:1183](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/BotScreen.kt#L1183),
 fed by [PerceptionWiring.kt:268-272](../../bot-desk-d1/app/app/src/main/kotlin/dev/orbit/dock/ui/face/PerceptionWiring.kt#L268-L272)).
 
 **Fix direction.** Mic-off must send a stop/mute signal UP to the station so it
