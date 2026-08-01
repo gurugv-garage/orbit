@@ -47,7 +47,7 @@ Key REST routes (all under `/api/perception`): `GET /snapshots` (the live ring),
 `GET /history?bot=&from=&to=` (the persisted timeline for an OFFLINE/historical window — raw records
 + span-summaries, same envelope as `/snapshots`), `POST /snapshots/flush`,
 `POST /snapshots/summarize` (falls back to on-disk records for an offline bot, so Summarize works over
-history too), `POST /bodymotion` (inject a mock motion command),
+history too),
 `/takes/*`, `/gallery/*`, `GET /sidecars`. The Python sidecar lives at
 `models/perception-sidecar/sidecar.py` (run/test: [operations/perception-runbook.md](operations/perception-runbook.md)).
 
@@ -317,17 +317,21 @@ benefits *both* engines. Under Whisper we additionally:
 - **tag, never drop** shaky transcripts — a gasp / "oh!" can be signal; the
   summarizer decides noise vs. signal.
 
-**Background upgrade (optional, off by default) — diarized online re-transcription.**
-When `PERCEPTION_BG_STT_MODEL` is set (e.g. `gemini-2.5-flash-lite`), each VAD-gated
-utterance is **also** sent — async, best-effort, never blocking the live path — to an
-online model that re-transcribes it with **diarization** + context-awareness and
-*patches the stored snapshot in place* (`bgModel: true`, `speaker: N`). The live
-addressed-turn path stays on the local engine (Parakeet/Whisper); only the **stored
-recall record** is upgraded. **Why bother when the local path is fine in 1-on-1:** the
-local engines can't do **multi-speaker diarization** (who said what) and hallucinate
-to fill gaps on hard far-field audio — exactly the ambient/multi-person case that
-recall depends on. Latency doesn't matter for the record, accuracy + speaker labels
-do. The split + benchmark (Gemini flash-lite won on hard audio, ~$3/mo speech-only):
+**The audio enricher (optional, off by default) — a diarized second pass.** With the
+enricher enabled (`PERCEPTION_ENRICH_MODEL`, or the Studio's enricher row — prefs win),
+audio the live path already transcribed is sent **once per batch window** (not per
+utterance; `PERCEPTION_BATCH_MAX_MS`, default 45 s) to an online model that re-transcribes
+it with **diarization** + context-awareness. Window-level is the point: per-clip
+diarization was retired because it produced a meaningless "speaker 0" on 81% of records.
+The result is a **separate `enriched` record** carrying a `segments[]` array (`speaker`,
+`text`, `audioSource`, `audioKind`, `salience`, `addressedToRobot`, …) — it does *not*
+patch the speech snapshot in place. The live addressed-turn path stays on the local engine
+(Parakeet/Whisper); only the **stored recall record** is upgraded. **Why bother when the
+local path is fine in 1-on-1:** the local engines can't do **multi-speaker diarization**
+(who said what) and hallucinate to fill gaps on hard far-field audio — exactly the
+ambient/multi-person case that recall depends on. Latency doesn't matter for the record,
+accuracy + speaker labels do. The split + benchmark (Gemini flash-lite won on hard audio,
+~$3/mo speech-only):
 [docs/findings/recall-reliability.md](findings/recall-reliability.md). VAD stays local
 so only detected-utterance PCM ever leaves the box — silence is never sent or billed.
 
@@ -468,7 +472,9 @@ a real vocal-affect stream are backlogged as bot-desk-d1 item **(H)** in
 ## 5b. 🤖 Body-motion — egocentric awareness (the camera moves)
 
 > Code: `processors/bodymotion-watch.ts` (`pushCommand()`, `current()`,
-> `SETTLE_TAIL_MS=600`); inject via `POST /api/perception/bodymotion`.
+> `SETTLE_TAIL_MS=600`). **No injection route** — the mock-injection
+> `POST /api/perception/bodymotion` was removed 2026-07-20; records now come ONLY from
+> real servo commands via the MotionExecutor sink, so the stream cannot be faked.
 
 **The problem:** every other stream silently assumes a **fixed** camera — "if the
 view changed, the world changed." But the camera sits on a **robot** that pans,
@@ -507,7 +513,8 @@ commands IS stationary. `MotionCommand`:
 `mode`/`direction` are deliberately **open strings**: the body may morph and what a
 motion means can be reconfigured, so the station sends whatever its current config
 means and we don't hard-code a taxonomy. Wired via `pushCommand(streamId, cmd)`;
-inject mocks for testing with `POST /api/perception/bodymotion`.
+mocks can no longer be injected — the `POST /api/perception/bodymotion` route was
+removed 2026-07-20, so every record traces to a real servo command.
 
 **The settle tail (why a command isn't just one instant).** A command is a
 sub-second blip, but consumers reason over ~2 s windows (identity samples every 2 s).

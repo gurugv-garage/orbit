@@ -38,10 +38,11 @@ interface Snapshot {
     // sttDoneAt − interval.to = the spoken-end → transcript-ready lag the user feels.
     sttDoneAt?: number;
     // audio enricher interpretation (bg-audio-summarizer.md): the acoustic event
-    // fields patched onto a speech snapshot (or carried by a standalone 'sound'
-    // snapshot). bgModel marks an upgraded record; audioModel is the interpreter
-    // engine (distinct from source.model, the live STT engine). `speaker` survives
-    // only on OLD records (per-clip diarization is retired).
+    // fields carried by an 'enriched' record (or a standalone 'sound' snapshot).
+    // audioModel is the interpreter engine (distinct from source.model, the live STT
+    // engine). `speaker` is CURRENT — the enricher diarizes per batch WINDOW and the
+    // index is persisted per segment; it was per-CLIP diarization that got retired.
+    // bgModel is legacy: nothing writes it any more, kept so old records still render.
     bgModel?: boolean; audioModel?: string; speaker?: number;
     audioKind?: string; salience?: string; summary?: string; trigger?: string;
     // vision: the model's structured "what changed vs the previous window" field.
