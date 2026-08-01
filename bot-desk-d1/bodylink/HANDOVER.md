@@ -1,5 +1,10 @@
 # BodyLink — handover to Android/Kotlin team
 
+> **HISTORICAL for the PHONE side.** The phone-side body Kotlin referenced here
+> (`BodyLinkComms.kt`, `BodyProtocol.kt`, `BodyProfile.kt`, `BodyState.kt`) was deleted
+> in `9be4a97` — body control is now the Brain's `bodylink` module, the ONLY body
+> command path. Those names are unlinked; the protocol itself is still accurate.
+
 > **⚠️ Mostly historical (2026-06-02).** This was the migration plan for moving
 > the Kotlin client to the redesigned `set_target` protocol. **That migration
 > is done** — `BodyLinkComms` is on the current protocol with heartbeat + the
@@ -34,7 +39,7 @@ Authoritative spec: [DESIGN.md](DESIGN.md).
 
 ## 1. Files the Android team needs to update
 
-### 1.1 [BodyProtocol.kt](../app/app/src/main/kotlin/dev/orbit/dock/body/BodyProtocol.kt)
+### 1.1 `BodyProtocol.kt`
 
 **Remove or deprecate** these `@Serializable` types:
 
@@ -88,7 +93,7 @@ Add them as nullable optionals.
 `ProfileBody.stateHz` — **delete the field.** No state stream means no
 `state_hz` is sent.
 
-### 1.2 [BodyProfile.kt](../app/app/src/main/kotlin/dev/orbit/dock/body/BodyProfile.kt)
+### 1.2 `BodyProfile.kt`
 
 Replace the Kotlin domain model:
 
@@ -121,7 +126,7 @@ state names are owned by the **brain-side catalog** (§2). Rewrite this
 function to enumerate names from `BodyStateCatalog` (new, §2.1) and tell
 the LLM both the catalog and the param ranges the body will accept.
 
-### 1.3 [BodyState.kt](../app/app/src/main/kotlin/dev/orbit/dock/body/BodyState.kt)
+### 1.3 `BodyState.kt`
 
 `BodyPartState.{Settled,Transitioning}` and `BodyState`/`BodyFlags` —
 **delete**. There's no state stream from the body anymore.
@@ -155,7 +160,7 @@ data class Clipped(val part: String, val param: String, val requested: Double, v
 data class OutOfRange(val part: String, val param: String, val requested: Double, val applied: Double) : BodyEvent
 ```
 
-### 1.4 [BodyLinkComms.kt](../app/app/src/main/kotlin/dev/orbit/dock/body/BodyLinkComms.kt)
+### 1.4 `BodyLinkComms.kt`
 
 **API changes:**
 
@@ -228,7 +233,7 @@ class BodyLinkComms(
    - Update `intent` StateFlow with a `PartIntent`. The periodic
      heartbeat (§3 above) will keep re-asserting it.
 
-### 1.5 LLM tool integration ([DockTools.kt](../app/app/src/main/kotlin/dev/orbit/dock/agent/DockTools.kt))
+### 1.5 LLM tool integration ([DockTools.kt](../app/app/src/main/kotlin/dev/orbit/dock/agent/BotTools.kt))
 
 - Tool names stay (`setNeckState`, `setFootState`, dropping `setHeadState`
   unless the catalog still defines a `head` group). **Note: firmware
@@ -547,7 +552,7 @@ For reference / cross-checking:
 | `body-firmware/dock_body_v0/*` | ✅ Shipped. Emits new profile, accepts `set_target` (single command for both edge intent and heartbeat), verified end-to-end on hardware. Legacy `set_param` returns `UNKNOWN_TYPE`. |
 | `app/app/src/main/kotlin/dev/orbit/dock/body/*` | ✅ **Migrated** (2026-05-27). `BodyProtocol.kt`/`BodyProfile.kt`/`BodyState.kt`/`BodyLinkComms.kt` rewritten; `BodyStateCatalog.kt` + `BodyTestController.kt` added; `ui/BodyBadge.kt` updated for `BodyIntent`. WS ping re-enabled at 2 s; heartbeat coroutine ticks at 1 Hz idle / 100 ms active. |
 | `app/app/src/main/assets/states.json` | ✅ **Created**. neck: center/lookUp/lookDown/nodYes; foot: forward/left/right/away. |
-| `app/app/src/main/kotlin/dev/orbit/dock/agent/DockTools.kt` | ✅ **Updated**. `setNeckState` + `setFootState`; `setHeadState`/arm tools dropped. Catalog-sourced enums. Surfaces Clipped/OutOfRange/UnknownPart in tool result. |
+| `app/app/src/main/kotlin/dev/orbit/dock/agent/BotTools.kt` | ✅ **Updated**. `setNeckState` + `setFootState`; `setHeadState`/arm tools dropped. Catalog-sourced enums. Surfaces Clipped/OutOfRange/UnknownPart in tool result. |
 | `app/app/src/main/kotlin/dev/orbit/dock/ui/devbar/DevPanel.kt` | ✅ **New BODY tab** (debug-only): chips for neck:up/dn/ctr, foot:L/fwd/R, home, oor!. Drives `BodyLinkComms` directly via `BodyTestController` for hardware bring-up. |
 
 ---
@@ -576,7 +581,7 @@ Read these first, in this order:
      (reference impl in C — what the body actually sends/expects)
   5. app/app/src/main/kotlin/dev/orbit/dock/body/*.kt
      (what you're changing — current Kotlin implementation, OLD protocol)
-  6. app/app/src/main/kotlin/dev/orbit/dock/agent/DockTools.kt
+  6. app/app/src/main/kotlin/dev/orbit/dock/agent/BotTools.kt
      (LLM tools that drive the body; you'll update these too)
 
 What changed in the protocol (high level — full detail in HANDOVER.md §0/§1):

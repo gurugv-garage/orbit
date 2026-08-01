@@ -1,15 +1,21 @@
 # :bench — dock-LLM benchmark harness
 
+> **HISTORICAL (code removed).** This bench drove the phone-side LLM loop. Its Kotlin
+> (`BenchTools.kt`, `Evaluate.kt`) and the `llm/` package it evaluated (`DockPrompt.kt`,
+> `DockToolSchemas.kt`) were deleted in `9be4a97` when the loop moved to the Brain.
+> The Brain's own results viewer is the `bench` module (`/#bench`). Names below are
+> unlinked; read the originals at `9be4a97^`.
+
 A runnable "test suite for models". It drives each model through the dock's REAL
 request path — the dock LLM transport + the real tool schemas
-([`DockToolSchemas`](../app/src/main/kotlin/dev/orbit/dock/llm/DockToolSchemas.kt))
-+ the real system prompt ([`DockPrompt`](../app/src/main/kotlin/dev/orbit/dock/llm/DockPrompt.kt))
+(`DockToolSchemas`)
++ the real system prompt (`DockPrompt`)
 — N times per case, scores objective predicates + latency percentiles, and writes
 a results JSON rendered as a model×case matrix by the viewer, which now lives in
 **brain** (`brain/web/public/modules/bench.html`, served at
 `/#bench` in the station UI). Copy fresh `results/*.json` into
 `brain/server/src/modules/bench/results/` to view them there. Pure-JVM: no
-Android, no emulator. Tools are no-ops ([`BenchTools`](src/main/kotlin/dev/orbit/dock/bench/BenchTools.kt))
+Android, no emulator. Tools are no-ops (`BenchTools`)
 that record calls and feed back the same validation messages as the live dock, so
 this measures MODEL behavior, not servos.
 
@@ -198,7 +204,7 @@ and is served at `/#bench` in the station UI — see the **View** section above.
 `toolName:"move_body"`, `minToolCalls:N`, `noTool`, `noMove` (no body movement;
 an expressive set_face is OK), `keywords:[…]`, `nonEmptySpeech`, `minSpeechChars:N`,
 `validEnums`. The runner maps each to a transparent check in
-[`Evaluate`](src/main/kotlin/dev/orbit/dock/bench/Evaluate.kt) (unit-tested).
+`Evaluate` (unit-tested).
 
 **Cases are chosen to DISCRIMINATE, not to cover** — if every model scores 100%,
 the case is dropped (it measures nothing). The interesting cases are traps:

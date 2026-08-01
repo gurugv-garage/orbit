@@ -1,5 +1,12 @@
 # BodyLink — protocol & spec
 
+> **HISTORICAL for the PHONE side.** §3's message shapes still define the Brain↔ESP32
+> `bodylink` topic and are current. The Kotlin that implemented them on the phone
+> (`BodyLinkComms.kt`, `BodyProtocol.kt`, `BodyProfile.kt`, `BodyState.kt`) was deleted
+> in `9be4a97` when body control moved to the Brain — the phone and the ESP32 never
+> talk to each other now, both are Brain WS clients. Those names are unlinked below;
+> the live executor is `brain/server/src/modules/bodylink/`.
+
 > **2026-06-12 — topology change planned ([docs/decision-traces/server-brain-impl.md](../../docs/decision-traces/server-brain-impl.md)).**
 > The Brain role moves from the phone to **brain**, and the transport
 > moves to the body's existing station WS connection — the body's own WS
@@ -41,7 +48,7 @@ rewriting the Brain side.
 > - **Body sim** (mirrors firmware): [sim/bodylink_sim.py](sim/bodylink_sim.py).
 > - **Live capability profile:** [sim/profiles/dock_companion.json](sim/profiles/dock_companion.json).
 > - **Hardware-aligned MJCF:** [sim/bodies/dock_humanoid.xml](sim/bodies/dock_humanoid.xml).
-> - **Brain client (Kotlin):** [BodyProtocol.kt](../app/app/src/main/kotlin/dev/orbit/dock/body/BodyProtocol.kt) + [BodyLinkComms.kt](../app/app/src/main/kotlin/dev/orbit/dock/body/BodyLinkComms.kt) — on the current `set_target` protocol (heartbeat + state catalog).
+> - **Brain client (Kotlin):** `BodyProtocol.kt` + `BodyLinkComms.kt` — on the current `set_target` protocol (heartbeat + state catalog).
 > - **Interactive tester:** [../body-firmware/dock_body_v0/scripts/test_body.sh](../body-firmware/dock_body_v0/scripts/test_body.sh) — works against both the live firmware and the sim.
 >
 > **2026-05-27 — protocol redesign.** Earlier drafts had the body advertise named
@@ -646,7 +653,7 @@ The capability profile the sim loads at boot is at
 ## 10. Cross-reference
 
 - **Firmware:** [../body-firmware/dock_body_v0/](../body-firmware/dock_body_v0/) — ESP-IDF. Shipped, verified end-to-end. See [progress.md](../body-firmware/dock_body_v0/progress.md).
-- **Brain client (Kotlin):** [BodyProtocol.kt](../app/app/src/main/kotlin/dev/orbit/dock/body/BodyProtocol.kt) + [BodyLinkComms.kt](../app/app/src/main/kotlin/dev/orbit/dock/body/BodyLinkComms.kt) — on the current protocol.
+- **Brain client (Kotlin):** `BodyProtocol.kt` + `BodyLinkComms.kt` — on the current protocol.
 - **Capability profile:** [sim/profiles/dock_companion.json](sim/profiles/dock_companion.json).
 - **MuJoCo model:** [sim/bodies/dock_humanoid.xml](sim/bodies/dock_humanoid.xml).
 - **Interactive tester (firmware + sim):** [../body-firmware/dock_body_v0/scripts/test_body.sh](../body-firmware/dock_body_v0/scripts/test_body.sh).
