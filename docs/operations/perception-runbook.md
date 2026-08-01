@@ -19,6 +19,7 @@
   - [2c. The phone (a real bot, optional)](#2c-the-phone-a-real-bot-optional)
   - [Env knobs (all optional, sane defaults)](#env-knobs-all-optional-sane-defaults)
   - [2d. STT engine + the diarized background upgrade (the lab reality)](#2d-stt-engine--the-diarized-background-upgrade-the-lab-reality)
+  - [2d1. The 🗣 speech tag + the endpoint force-close](#2d1-the--speech-tag--the-endpoint-force-close)
   - [2e. The rover (bot-rover-r1, optional)](#2e-the-rover-bot-rover-r1-optional)
 - [3. Test the pipeline — automated](#3-test-the-pipeline--automated)
 - [4. Test the pipeline — console (Playwright headful)](#4-test-the-pipeline--console-playwright-headful)
@@ -37,7 +38,7 @@ and optionally the rover):
 | # | Process | Port | What it is | Needed for |
 |---|---|---|---|---|
 | 1 | **vision sidecar** (Python/MLX) — OPTIONAL, only for `VISION_ENGINE=qwen` | `:8080` | Qwen2.5-VL temporal — `/temporal` | 👁 vision snapshots *when the engine is `qwen`*. The default engine is `gemini`, an in-process API call needing **no sidecar at all** — see §2a1 |
-| 2 | **STT sidecar** (Python/MLX) | `:8078` | Parakeet-TDT (default) / Whisper — `/transcribe` | 🎙 speech snapshots |
+| 2 | **STT sidecar** (Python/MLX) | `:8078` | Parakeet-TDT (default) / Whisper — `/transcribe`, plus `/vad` (silero, CPU) | 🎙 speech snapshots; the 🗣 speech tag + the endpoint force-close (§2d1) |
 | 2b | **addressed sidecar** (Python/MLX) — OPTIONAL, observe-only | `:8081` | Qwen3-0.6B + linear head — `/addressed` | `payload.addressedP` on speech records (shadow tap, not a gate — docs/findings/should-respond-gate) |
 | 3 | **brain** (Node/TS) | `:8099` | WS hub + SFU + all modules (brain, perception, memory, gate) + browser UI | everything |
 | 4 | **phone app** (Android, bot-desk-d1) | — | the phone: camera/mic → WebRTC, face UI, TTS | a real bot (else use the `web-test` console peer) |
@@ -115,6 +116,26 @@ override it only when you also change `--engine`. Other defaults: `--host 127.0.
 ```bash
 curl -s localhost:8078/health   # {ok, stt_model, vision_model}
 curl -s localhost:8080/health
+```
+
+**Speech-tag dependency (silero).** The STT sidecar also serves `/vad` — silero
+VAD on CPU, used for the 🗣 speech tag on every transcript and for the endpoint
+force-close (§2d1). It needs `silero-vad` + `torchaudio`, both pinned in
+`requirements.txt`. **Keep torchaudio's version matched to the installed torch**
+or pip will move torch under the other models:
+
+```bash
+python3 -m pip install "silero-vad==6.2.1" "torchaudio==2.7.1"   # torch stays put
+```
+
+It is a **soft** dependency: if it's missing the sidecar logs
+`silero VAD DISABLED (…)` once at the first transcribe and serves untagged
+transcripts — STT is unaffected, and the force-close simply never fires. Verify:
+
+```bash
+curl -s localhost:8078/vad -H 'content-type: application/json' \
+  -d '{"pcm_b64":"<base64 16-bit mono PCM>","sample_rate":16000}'
+# → {speech_ms, duration_ms, spans, trailing_silence_ms, vad_ms}
 ```
 
 ### 2a1. Vision engine — `gemini` (default) or `qwen`
@@ -239,7 +260,8 @@ Two trade-offs to keep in mind when choosing the engine:
 - **Parakeet** — faster (real utterances at ~114–240 ms) + lower WER on accented
   far-field speech (incl. Indian loanwords like "Amma"/"puja"), but **English/European
   only** (a full Hindi *sentence* will likely break) and returns **null** confidence
-  metrics, so the hallucination-tier safety net in `stt-watch.ts` is dormant under it.
+  metrics, so the hallucination-tier safety net in `speech-watch.ts` is dormant under it
+  (the 🗣 speech tag in §2d1 exists because of exactly this gap).
 - **Whisper** (`--engine whisper --model mlx-community/whisper-small.en-mlx`) — the
   fallback; slower but exposes `avg_logprob`/`no_speech_prob`/`compression_ratio` for
   confidence gating, and handles more languages.
@@ -265,6 +287,49 @@ fine): diarization + accuracy on hard, multi-speaker *ambient* audio for recall 
 latency doesn't matter there, speaker labels do. Full rationale, the cost table, and the
 hard-audio benchmark (Gemini flash-lite won, ~$3/mo speech-only):
 [docs/findings/recall-reliability.md](../findings/recall-reliability.md).
+
+### 2d1. The 🗣 speech tag + the endpoint force-close
+
+Two RMS blind spots, both instrumented 2026-07-31 — design and measurements in
+[perception-pipeline.md §3d](../perception-pipeline.md#3d-the-rms-blind-spot--silero-speech-tag--vad-force-close-2026-07-31).
+
+**Reading the 🗣 pill.** Every speech row in the Studio shows what silero thought of
+the same audio, beside ◷ (the engine's own confidence). **A high ◷ over a low 🗣 means
+the engine decoded words out of audio containing little or no speech** — parakeet has
+no `no_speech_prob` and its confidence only measures how peaked the decode was, so a
+fluent wrong transcript scores high. Nothing gates on the tag; it is there to be read.
+Rows also carry `endReason` — a ⏹ vad or ⏱ cap pill means the utterance did **not**
+end on a natural silence run, so treat its segmentation (and often its transcript)
+with suspicion. Straight from the records:
+
+```bash
+curl -s "localhost:8099/api/perception/snapshots?limit=200" | python3 -c "
+import sys,json;rs=json.load(sys.stdin)
+rs=rs if isinstance(rs,list) else rs.get('snapshots',[])
+for r in rs:
+  p=r.get('payload',{})
+  if r.get('source',{}).get('kind')!='speech' or p.get('vadSpeechPct') is None: continue
+  print(f\"{r['ts'][11:19]} speech={p['vadSpeechPct']:5}% conf={p.get('confidence')} end={p.get('endReason')} {p.get('text','')[:50]!r}\")"
+```
+
+**Force-close knobs** (all optional; `STT_VAD_CLOSE=0` disables the feature entirely):
+
+| Env | Default | Meaning |
+|---|---|---|
+| `STT_VAD_CLOSE_AFTER_MS` | `5000` | utterance must exceed this before the VAD is consulted at all |
+| `STT_VAD_CLOSE_SILENCE_MS` | `2000` | required trailing non-speech before force-closing (must exceed `ENDPOINT_MS`=1300 so it never pre-empts a normal endpoint) |
+| `STT_VAD_CLOSE_POLL_MS` | `1000` | re-check cadence while an utterance is overrunning |
+| `STT_VAD_CLOSE_TAIL_MS` | `3000` | how much of the tail is sent to `/vad` |
+
+Confirm it's firing (each force-close lands on the conversation timeline):
+
+```bash
+curl -s "localhost:8099/api/observability/conv-events?bot=<bot>&limit=200" \
+  | python3 -c "import sys,json;d=json.load(sys.stdin);evs=d if isinstance(d,list) else d.get('events',[]);[print(e['ts'],e.get('verdict'),e.get('detail')) for e in evs if 'force-close' in (e.get('type') or '')]"
+```
+
+If nothing ever fires, check silero actually loaded (§2a) — the feature soft-disables
+with the sidecar's `/vad` and is silent about it beyond that one startup line.
 
 ### 2e. The rover (bot-rover-r1, optional)
 
