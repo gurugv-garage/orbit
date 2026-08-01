@@ -598,7 +598,9 @@ phase surfaces a concrete need; the default is the existing autonomous-turn UX.
 
 > Branch: `always-on-stt` (**merged to `main`, `4637d30`**). This was the build-out of
 > **A1**, broken into validated phases A1.1–A1.5 — all built (see the per-phase ✅ below).
-> The server-side STT (`stt-watch.ts`) was already complete; the work was (a) phone audio
+> The server-side STT (`stt-watch.ts`, since split into `speech-watch.ts` +
+> `vad-endpoint.ts` — the old name appears throughout this section as it stood at the
+> time) was already complete; the work was (a) phone audio
 > plumbing and (b) a new station path that turns live utterances into brain turns. Each
 > phase shipped with unit + integration + functional tests. The plan below is kept as the
 > as-built record; the "today" framing in the next subsection describes the **pre-A1**
@@ -607,7 +609,7 @@ phase surfaces a concrete need; the default is the existing autonomous-turn UX.
 ### Where the two sides stood pre-A1 (the starting point this solved)
 
 - **Station — already built, just starved of audio.** `modules/perception/processors/stt-watch.ts`
-  is a complete always-on server STT: it depacketizes WebRTC Opus → 16 kHz PCM, runs VAD
+  (today `speech-watch.ts` + `vad-endpoint.ts`) is a complete always-on server STT: it depacketizes WebRTC Opus → 16 kHz PCM, runs VAD
   **endpointing** (`ENDPOINT_MS=1300`, `MIN_UTTERANCE_MS`, `MAX_UTTERANCE_MS`), transcribes
   each utterance once via the STT sidecar, emits a `speech` snapshot + a `transcript`
   bus event with confidence, and exposes `flushAll()`. **Pre-A1** it received no audio
@@ -665,7 +667,8 @@ Start with single-utterance; widen if it feels clipped.)
 
 - **A1.1 — single-capture audio stream, validated healthy. ✅ DONE.** The atomic swap: delete
   `AndroidSpeechRecognizerStt` from the live path, add the mic audio track to `MediaStreamer`
-  fed from the **shared ADM** (no second capture), so the station's `stt-watch` starts
+  fed from the **shared ADM** (no second capture), so the station's `stt-watch` (now
+  `speech-watch`) starts
   receiving audio. **Validate:** (a) the stream arrives and transcribes server-side (watch
   `speech` snapshots in the Perception Studio); (b) **echo cancellation works** — the dock
   speaks a passage with the mic open and the station does NOT transcribe its own TTS (reuse
