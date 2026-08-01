@@ -31,7 +31,7 @@ All paths under `brain/server/src/modules/perception/`.
 | **Module + wiring** (registers every processor, owns REST) | `index.ts` | `perceptionModule(getHub)` (~L217); processors registered in `init()` (~L256-262) |
 | **Shared envelope + ring store** | `snapshots.ts` | `makeSnapshot()`, `SnapshotStore`, `stateAt()` / `inWindowWithState()`, `STATE_KINDS` |
 | 👁 **Vision** | `processors/vision-snapshot.ts` | `visionSnapshotProcessor(store, getFrame)` → `:8080/temporal`; `captureNow()` for flush |
-| 🎙 **Speech** | `processors/stt-watch.ts` | `sttWatchProcessor(store)` → `:8078/transcribe`; VAD endpointing; `flushAll()` |
+| 🎙 **Speech** | `processors/speech-watch.ts` + `processors/vad-endpoint.ts` | `speechWatchProcessor(store)` → `:8078/transcribe`; `UtteranceDetector` endpointing; `flushAll()` |
 | 👤 **Identity + 😮 emotion** | `processors/identity-snapshot.ts` + `face/recognizer.ts`, `face/gallery.ts` | `identitySnapshotProcessor(store, recognizeAll, cameraMotion)`; `describeExpression()` |
 | 🤖 **Bodymotion** | `processors/bodymotion-watch.ts` | `bodyMotionWatchProcessor(store)`; `pushCommand()`, `current()` |
 | 🧠 **Fusion** | `summarizer.ts` | `stitch()` + `summarize(records, opts)` → Gemini |
@@ -60,6 +60,7 @@ history too), `POST /bodymotion` (inject a mock motion command),
 - [2. 👁 Vision — Qwen2.5-VL-3B (MLX 4-bit), latency-bound windows](#2--vision--qwen25-vl-3b-mlx-4-bit-latency-bound-windows)
   - [2a. The change-gate — DINOv2 embedding distance (don't re-describe a static scene)](#2a-the-change-gate--dinov2-embedding-distance-dont-re-describe-a-static-scene)
 - [3. 🎙 Speech — Parakeet-TDT (MLX), VAD-endpointed, optional Gemini background upgrade](#3--speech--parakeet-tdt-mlx-vad-endpointed-optional-gemini-background-upgrade)
+  - [3d. The RMS blind spot — silero speech tag + VAD force-close (2026-07-31)](#3d-the-rms-blind-spot--silero-speech-tag--vad-force-close-2026-07-31)
 - [4. 👤 Identity — face-api (TF.js), enroll-then-match, debounced](#4--identity--face-api-tfjs-enroll-then-match-debounced)
 - [5. 😮 Emotion — face-api expression, **hedged** (descriptive, not forced)](#5--emotion--face-api-expression-hedged-descriptive-not-forced)
 - [5b. 🤖 Body-motion — egocentric awareness (the camera moves)](#5b--body-motion--egocentric-awareness-the-camera-moves)
@@ -152,7 +153,7 @@ it isn't obvious from the code.
 - **The tap fires per-stream, tagged by streamId** — `tap.onTrack(streamId, kind,
   track)` → `onRtp(streamId, kind, rtp)`. Every packet carries which stream it's from.
 - **The 5 processors are SINGLETONS that MULTIPLEX, not per-stream instances.** Each
-  keeps **per-stream state** internally — e.g. `stt-watch` holds
+  keeps **per-stream state** internally — e.g. `speech-watch` holds
   `streams: Map<streamId, {detector,…}>`. `onStreamStart(ctx)` creates that stream's
   state; `onRtp(streamId,…)` routes the packet to **that** stream's detector. So
   "singleton" ≠ "one stream" — **one object running N independent per-stream
@@ -273,7 +274,7 @@ then the global embedding gate + cache stand on their own.
 
 ## 3. 🎙 Speech — Parakeet-TDT (MLX), VAD-endpointed, optional Gemini background upgrade
 
-> Code: `processors/stt-watch.ts` (`ENDPOINT_MS=1300`, `SIDECAR_URL :8078`,
+> Code: `processors/speech-watch.ts` + `processors/vad-endpoint.ts` (`ENDPOINT_MS=1300`, `SIDECAR_URL :8078`,
 > `isLowConfidence()` on `LOGPROB_MIN`/`NOSPEECH_MAX`) + `processors/background-stt.ts`
 > (the optional online re-transcribe). The engine is chosen by the sidecar's
 > `--engine` flag (`models/perception-sidecar/sidecar.py`).
@@ -334,6 +335,59 @@ so only detected-utterance PCM ever leaves the box — silence is never sent or 
 natural mid-sentence pauses don't split a thought); and WER is still nonzero on
 hard audio — hence `lowConfidence` tagging (under Whisper) / the optional online
 upgrade (for the recall record) rather than trusting every word.
+
+### 3d. The RMS blind spot — silero speech tag + VAD force-close (2026-07-31)
+
+Everything above judges "is this voiced?" on **broadband RMS**, which cannot
+distinguish a knock from a vowel. Two consequences, both measured live on
+dock-redmi and both now instrumented:
+
+**A confident transcript can sit on audio with no speech in it.** The reported
+case: a 10.3 s clip with 96% of its energy below 300 Hz, transcribed as a fluent
+12-word sentence at confidence **0.924**, marked `addressed` and quoted back by the
+summarizer as something the user said. Parakeet is a transducer with **no
+`no_speech_prob`**, and its `confidence` is a geometric mean of the emitted tokens'
+confidences — it measures how *peaked* the decode was, not whether the audio
+supports it, so a fluent wrong decode scores HIGH. Whisper-large-v3 returned empty
+on the same clip. Nothing in the pipeline could catch this: over 70 clips the
+audio features already logged barely separate (speech-band level 5.5 dB median gap,
+parakeet confidence **0.05**).
+
+The sidecar now runs **silero VAD** over the same PCM and returns
+`vad_speech_pct` / `vad_speech_ms`, which ride the speech record and render in the
+Studio as a colour-coded 🗣 pill beside ◷ confidence. **Observe-only — nothing gates
+on it.** A high ◷ over a low 🗣 is the tell. False-positive checked before adopting:
+silero still finds speech in clean audio attenuated to −50 dB (79.6%) and
+low-passed to 400 Hz (99.9%), so quiet and muffled talkers survive; it only
+collapses below 300 Hz.
+
+**An utterance in a noisy room may never endpoint at all.** Repeating transients
+keep clearing the floor and resetting the 1300 ms contiguous-silence run: one
+utterance ran **27.8 s** carrying 4.2 s of speech across three phrases, committed as
+a single run-on turn. This is *not* a floor problem — the longest silence run is
+unchanged from `SILENCE_RMS` 0.012 all the way to 0.025. `endpointBlipMs` was tried
+and reverted: a tolerated blip **holds** the silence counter but never **grows** it,
+so against ~260 ms hits every ~400 ms the close time is ~3.7 s at *any* tolerance
+(8.1 s @150 ms, 7.5 s @800 ms, against an ideal 4.1 s).
+
+The fix leaves the RMS path untouched: when an utterance overruns
+(`STT_VAD_CLOSE_AFTER_MS`, default 5 s), speech-watch polls the sidecar's `/vad`
+with the utterance tail and force-closes through the normal flush path if there has
+been no speech for `STT_VAD_CLOSE_SILENCE_MS` (default 2 s). It fires only on the
+pathology (~26% of utterances ever checked), costs 5.9 ms per probe plus a 0.3 ms
+round-trip (~11 s of CPU/day), and degrades to the prior behaviour if the sidecar is
+down. Each force-close emits a `vad:force-close` conv event.
+
+Every commit now carries an **`endReason`** — `endpoint` (the normal silence-run
+close) | `max-utterance` | `flush` | `vad-close` — onto the record and the Studio
+(⏹ vad / ⏱ cap pills), so a force-closed or cap-truncated segmentation is never read
+as a natural one.
+
+> **Still open:** the force-close is a *backstop* — it waits before it looks, so a
+> noisy-room utterance still runs several seconds long. The full fix is streaming
+> silero **as** the `voiced` test in `vad-endpoint.ts`, which needs
+> `onnxruntime-node` in the Brain (silero is Python today). The 🗣 tag is the
+> instrument for deciding whether that's worth building.
 
 ---
 
