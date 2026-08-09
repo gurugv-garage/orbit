@@ -482,6 +482,14 @@ export class BeliefStore {
     return undefined;
   }
 
+  /** A belief's stored vector, for the console's inspector. Kept off the normal
+   *  read paths because it is ~1.5KB of float per row nobody scores. */
+  vectorOf(botId: string, id: string): Float32Array | null {
+    const r = this.#q(`SELECT embedding FROM belief WHERE id=? AND bot_id=?`)
+      .get(id, botId) as { embedding: Buffer | null } | undefined;
+    return r ? blobToF32(r.embedding) : null;
+  }
+
   /** A belief's lineage edges (what it was derived from). */
   lineage(id: string): LineageEdge[] {
     const rows = this.#q(`SELECT source_kind, source_id FROM belief_lineage WHERE belief_id=?`)

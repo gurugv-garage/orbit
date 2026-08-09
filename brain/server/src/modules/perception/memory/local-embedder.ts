@@ -1,9 +1,11 @@
 /**
- * The LOCAL text embedder — all-MiniLM-L6-v2 (384-d) via onnxruntime-node,
- * in-process, no network. This is the default embedder for belief semantic
- * recall; the Gemini one (embedder.ts) stays as a fallback.
+ * The text embedder — all-MiniLM-L6-v2 (384-d) via onnxruntime-node, in-process,
+ * no network. The ONLY one: a remote embedder existed briefly and was removed
+ * once the local model measured better on the real store (7/8 probes vs 2/8, at
+ * 9ms vs 466ms), because a second path earns its keep only if it is better at
+ * something, and this one wasn't.
  *
- * Why local is the right default here, in order of how much it matters:
+ * Why local, in order of how much it matters:
  *
  *   1. PRIVACY. Every belief claim and every recall query is the contents of a
  *      person's memory — "my birthday is August 6th", "my sister is a dancer".
@@ -16,14 +18,17 @@
  *      keeps working on a dead link, which is exactly when a robot in someone's
  *      house should still know who they are.
  *
- * Cost was never the argument: Gemini embeddings ran ~$0.0017 for the whole
+ * Cost was never the argument: the remote embedder ran ~$0.0017 for the whole
  * 763-belief store.
  *
+ * If the model cannot load, there is no silent second path — the failure is
+ * LOUD and the store keeps working without vectors: the ranker's lexical tier,
+ * importance, recency and provenance still order it sensibly (§5.1). Degraded
+ * and visible beats a quiet remote dependency nobody remembers taking on.
+ *
  * Same shape as the vision change-gate (perception/embed.ts): the ONNX file is
- * exported once by scripts/export-minilm.py (auto-run on first use), gitignored
- * because it's a deterministic export rather than source, and a load failure is
- * LOUD — the store falls back to the remote embedder rather than silently
- * degrading to no semantic recall.
+ * exported once by scripts/export-minilm.py (auto-run on first use) and
+ * gitignored, because it's a deterministic export rather than source.
  *
  * Pooling and L2 normalization live INSIDE the exported graph, so this file
  * only tokenizes, runs, and hands back the vector.
@@ -33,7 +38,13 @@ import * as ort from 'onnxruntime-node';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { WordPiece } from './wordpiece.js';
-import type { VersionedEmbedder } from './embedder.js';
+
+/** Text → vector, or null when the model can't produce one. */
+export type EmbedFn = (text: string) => Promise<Float32Array | null>;
+
+/** An embedder that knows WHICH model it is, so every vector can be stamped and
+ *  a model change re-queues the store for backfill (memory-v2 §4.7). */
+export interface VersionedEmbedder { model: string; embed: EmbedFn }
 
 const MODEL_PATH = fileURLToPath(new URL('../../../../models/embed/minilm-l6-v2.onnx', import.meta.url));
 const VOCAB_PATH = fileURLToPath(new URL('../../../../models/embed/minilm-vocab.txt', import.meta.url));
@@ -63,8 +74,8 @@ async function ensureModel(): Promise<boolean> {
     const { execFileSync } = await import('node:child_process');
     execFileSync(process.env.PERCEPTION_PYTHON ?? 'python3', [EXPORT_SCRIPT], { stdio: 'inherit', timeout: 900_000 });
   } catch (err) {
-    console.error(`[memory] MiniLM export FAILED (${String(err).slice(0, 120)}) — `
-      + 'falling back to the remote embedder. Run `python3 scripts/export-minilm.py` to fix.');
+    console.error(`[memory] MiniLM export FAILED (${String(err).slice(0, 120)}) — semantic recall is OFF `
+      + '(memory still works on words + importance). Run `python3 scripts/export-minilm.py` to fix.');
     return false;
   }
   return existsSync(MODEL_PATH) && existsSync(VOCAB_PATH);
@@ -86,7 +97,7 @@ async function load(): Promise<boolean> {
     return true;
   } catch (err) {
     state = 'failed';
-    console.error(`[memory] local text embedder FAILED to load: ${String(err).slice(0, 160)} — using the remote embedder`);
+    console.error(`[memory] text embedder FAILED to load: ${String(err).slice(0, 160)} — semantic recall is OFF`);
     return false;
   }
 }
@@ -114,20 +125,13 @@ async function embedOne(text: string): Promise<Float32Array | null> {
   }
 }
 
-/**
- * The local embedder, with an optional REMOTE FALLBACK. If the ONNX model can't
- * load (no python, export failed), we use the fallback rather than leaving the
- * store without semantic recall — but the model id then reports the fallback's,
- * so vectors stay honestly labelled and the backfill re-embeds if it later
- * starts working.
- */
-export function localEmbedder(fallback?: VersionedEmbedder): VersionedEmbedder {
-  return {
-    get model() { return state === 'failed' && fallback ? fallback.model : LOCAL_EMBED_MODEL; },
-    async embed(text: string): Promise<Float32Array | null> {
-      const vec = await embedOne(text);
-      if (vec) return vec;
-      return state === 'failed' && fallback ? fallback.embed(text) : null;
-    },
-  };
+/** The embedder. Returns null (never throws) when the model isn't usable — the
+ *  store treats an unembedded belief as a valid state and the backfill retries. */
+export function localEmbedder(): VersionedEmbedder {
+  return { model: LOCAL_EMBED_MODEL, embed: (text) => embedOne(text) };
+}
+
+/** A no-op embedder for tests, and for anywhere semantic recall isn't wanted. */
+export function nullEmbedder(model = 'none'): VersionedEmbedder {
+  return { model, embed: async () => null };
 }

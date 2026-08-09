@@ -47,7 +47,30 @@ interface Op {
   confBefore: number | null; confAfter: number | null;
   impBefore: number | null; impAfter: number | null; note: string;
 }
-interface Detail { belief: Belief; lineage: LineageEdge[]; ops: Op[] }
+interface VectorInfo { model: string | null; dim: number; norm: number; preview: number[] }
+interface Detail { belief: Belief; vector: VectorInfo | null; lineage: LineageEdge[]; ops: Op[] }
+
+/** The stored vector as a heat strip — 64 of its dimensions, blue for negative,
+ *  green for positive. Not analysis, just proof: you can see at a glance that a
+ *  belief really is embedded, and that two similar claims look alike. */
+function VectorStrip({ v }: { v: VectorInfo }) {
+  const max = Math.max(...v.preview.map((x) => Math.abs(x))) || 1;
+  return (
+    <div className="mem-vec">
+      <div className="mem-vec-strip">
+        {v.preview.map((x, i) => (
+          <span key={i} style={{
+            background: x >= 0 ? 'var(--good)' : 'var(--accent)',
+            opacity: Math.max(0.08, Math.abs(x) / max),
+          }} />
+        ))}
+      </div>
+      <div className="mem-vec-meta dim mono">
+        {v.model} · {v.dim}d · ‖v‖ {v.norm.toFixed(3)} · showing {v.preview.length}
+      </div>
+    </div>
+  );
+}
 interface CuratorDecision { action: string; ids: string[]; claim?: string; reason?: string }
 interface CuratorRun {
   dry: boolean;
@@ -391,6 +414,31 @@ export function Memory() {
                         ? `relevance ${m.parts.relevance.toFixed(2)} · importance ${m.parts.importance.toFixed(2)} · recency ${m.parts.recency.toFixed(2)} · told ${m.parts.observed.toFixed(2)} · hints ${m.parts.hints.toFixed(2)}`
                         : ''}>{m.score.toFixed(2)}</span>}
                     </button>
+                    {sel?.belief.id === m.id && (
+                      <div className="mem-expand">
+                        <div className="mem-expand-claim">{m.claim}</div>
+                        <dl className="mem-expand-kv">
+                          <dt>id</dt><dd className="mono">{m.id.slice(0, 8)}</dd>
+                          <dt>kind</dt><dd>{m.type}{m.subject ? ` · ${m.subject}` : ''}</dd>
+                          <dt>source</dt><dd>{m.derivation === 'observed' ? 'someone told it' : 'worked out from perception'}</dd>
+                          <dt>status</dt><dd className={`st-${m.status}`}>{m.status}</dd>
+                          <dt>confidence</dt><dd>{m.confidence.toFixed(2)}</dd>
+                          <dt>importance</dt><dd>{m.importance.toFixed(2)}</dd>
+                          <dt>learned</dt><dd>{new Date(m.createdAt).toLocaleString()}</dd>
+                          <dt>in effect</dt><dd>
+                            {new Date(m.validFrom).toLocaleString()}
+                            {m.validTo ? ` → ${new Date(m.validTo).toLocaleString()}` : ' → still current'}
+                          </dd>
+                          <dt>recalled</dt><dd>{m.lastRecalledAt ? new Date(m.lastRecalledAt).toLocaleString() : 'never'}</dd>
+                          <dt>embedded</dt><dd>{m.embedModel
+                            ? <span className="mono">{m.embedModel}</span>
+                            : <span className="dim">queued</span>}</dd>
+                          {m.supersedes && <><dt>supersedes</dt><dd className="mono">{m.supersedes.slice(0, 8)}</dd></>}
+                          {m.mediaRef && <><dt>image</dt><dd className="mono">{m.mediaRef}</dd></>}
+                        </dl>
+                        {sel.vector && <VectorStrip v={sel.vector} />}
+                      </div>
+                    )}
                     {sel?.belief.id === m.id && m.parts && (
                       <div className="mem-parts">
                         {(['relevance', 'importance', 'recency', 'observed', 'hints'] as const).map((k) => (
@@ -448,9 +496,7 @@ export function Memory() {
                     : <span className="dim"> · still current</span>}
                 </dd>
                 <dt>recalled</dt><dd>{sel.belief.lastRecalledAt ? relTime(sel.belief.lastRecalledAt, now) : <span className="dim">never</span>}</dd>
-                <dt>embedding</dt><dd>{sel.belief.embedModel
-                  ? <span className="mono">{sel.belief.embedModel}</span>
-                  : <span className="dim">not embedded yet — queued for the next tick</span>}</dd>
+                <dt>id</dt><dd className="mono mem-id" title={sel.belief.id}>{sel.belief.id}</dd>
                 {sel.belief.supersedes && (
                   <><dt>supersedes</dt>
                     <dd><button className="mem-link mono" onClick={() => void inspect(sel.belief.supersedes!)}>
@@ -458,11 +504,30 @@ export function Memory() {
                 )}
               </dl>
 
+              <div className="mem-detail-eyebrow">embedding</div>
+              {sel.vector
+                ? <VectorStrip v={sel.vector} />
+                : <div className="dim mem-lin-empty">not embedded yet — queued for the next maintenance tick</div>}
+
               <div className="mem-detail-eyebrow">lineage</div>
               {sel.lineage.length === 0
                 ? <div className="dim mem-lin-empty">told directly — no perception source</div>
-                : <ul className="mem-lin">{sel.lineage.map((e, i) =>
-                    <li key={i} className="mono">{e.sourceKind}<span className="dim">:</span>{e.sourceId}</li>)}</ul>}
+                : <ul className="mem-lin">{sel.lineage.map((e, i) => {
+                  // a folded belief is inspectable in place; a snapshot opens the
+                  // Studio at the moment it came from
+                  if (e.sourceKind === 'belief') {
+                    return <li key={i}><button className="mem-link mono"
+                      title="open the belief this was folded from (it is forgotten, but its history remains)"
+                      onClick={() => { setIncludeInactive(true); void inspect(e.sourceId); }}>
+                      belief:{e.sourceId.slice(0, 8)}…</button></li>;
+                  }
+                  if (e.sourceKind === 'snapshot') {
+                    const at = e.sourceId.split('@')[1] ?? '';
+                    return <li key={i}><a className="mem-link mono" href={`/#perception?at=${encodeURIComponent(at)}`}
+                      title="open the Perception Studio around this moment">{e.sourceId}</a></li>;
+                  }
+                  return <li key={i} className="mono">{e.sourceKind}<span className="dim">:</span>{e.sourceId}</li>;
+                })}</ul>}
 
               <div className="mem-detail-eyebrow">history</div>
               <ul className="mem-ops-mini">
@@ -603,6 +668,20 @@ export function Memory() {
 }
 
 const CSS = `
+.mem-expand { padding: 10px 16px 12px; border-left: 3px solid var(--accent);
+  background: var(--bg-2); border-radius: 0 0 var(--radius) var(--radius); display: flex;
+  flex-direction: column; gap: 10px; }
+.mem-expand-claim { font-size: 14px; line-height: 1.5; color: var(--fg); }
+.mem-expand-kv { display: grid; grid-template-columns: 86px 1fr; gap: 3px 12px; margin: 0; font-size: 11px; }
+.mem-expand-kv dt { color: var(--dim); }
+.mem-expand-kv dd { margin: 0; color: var(--fg); }
+.mem-id { font-size: 10px; word-break: break-all; }
+
+.mem-vec { display: flex; flex-direction: column; gap: 4px; }
+.mem-vec-strip { display: flex; gap: 1px; height: 22px; align-items: stretch; }
+.mem-vec-strip span { flex: 1; border-radius: 1px; }
+.mem-vec-meta { font-size: 10px; }
+
 .mem-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .mem-botpick { display: flex; flex-direction: column; gap: 4px; font-size: 10px; color: var(--dim);
   text-transform: uppercase; letter-spacing: .1em; }

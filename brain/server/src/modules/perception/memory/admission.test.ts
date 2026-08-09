@@ -13,7 +13,7 @@ import {
 } from './admission.js';
 import { plan, apply, parseCuratorReply, renderForCurator, FORGET_CAP_RATIO } from './curator.js';
 import { MemoryMaintenance } from './maintenance.js';
-import { nullEmbedder } from './embedder.js';
+import { nullEmbedder } from './local-embedder.js';
 
 const BOT = 'desk-1';
 const store = () => new BeliefStore(new Database(':memory:'));

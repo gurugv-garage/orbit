@@ -40,7 +40,6 @@ import { SidecarSupervisor } from './sidecars.js';
 import {
   BeliefStore, type Belief, type BeliefType, type LineageEdge, type OpKind, BELIEF_TYPES,
 } from './memory/belief.js';
-import { geminiEmbedder } from './memory/embedder.js';
 import { localEmbedder, localEmbedStatus } from './memory/local-embedder.js';
 import { rankBeliefs, passiveSlice, renderBeliefSlice, type RankHints, type Ranked } from './memory/ranker.js';
 import { admitTold, admitExtracted, parseExtraction, pruneBelowGate, IMPORTANCE_GATE, EXTRACT_SYSTEM } from './memory/admission.js';
@@ -61,16 +60,6 @@ import {
 import { sttEngineStatus, setSttEngine } from './sidecars.js';
 import { Gallery } from './face/gallery.js';
 import { describeFace, describeAllFaces, type DetectedFace } from './face/recognizer.js';
-
-/**
- * WHICH text embedder backs belief recall — 'local' (in-process MiniLM) or
- * 'gemini' (remote). A durable perception pref, exactly like the vision and STT
- * engine choices: set from the console, survives a restart, and seeded from
- * MEMORY_EMBEDDER only as a deployment default (pref > env > code).
- */
-export function memoryEmbedderChoice(): 'local' | 'gemini' {
-  return pref('memory.embedder', process.env.MEMORY_EMBEDDER === 'gemini' ? 'gemini' : 'local') as 'local' | 'gemini';
-}
 
 /** Where a belief's evidence image lives (memory-v2 §3.5) — owned by the belief,
  *  deleted when it is purged, so it can't rot like a pointer into the obs
@@ -519,8 +508,6 @@ export let setConsolidationAllowed: (botId: string, on: boolean) => void = () =>
 export let runMemoryMaintenance: (botId: string, force?: boolean) => Promise<unknown> = async () => undefined;
 /** One curator pass; `dry` returns the plan without applying it. */
 export let runMemoryCurator: (botId: string, dry: boolean) => Promise<unknown> = async () => undefined;
-/** Switch the belief embedder live (persisted; the store re-embeds itself). */
-export let setMemoryEmbedder: (choice: string) => 'local' | 'gemini' = () => 'local';
 
 /** RUNTIME state of the AUDIO ENRICHER (Gemini) — flippable live from the Perception Studio
  *  (GET/POST /api/perception/enricher). The enricher is ALWAYS ON (it's
@@ -836,16 +823,8 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   // the maintenance backfill, never inline on a write. Backs the six memory tools,
   // the passive grounding slice, and the console.
   const beliefs = new BeliefStore(orbitDb());
-  // WHICH EMBEDDER — a live, durable choice like the vision and STT engines
-  // (prefs.ts, not env: a console click must survive a restart). LOCAL is the
-  // default: belief claims and recall queries are the contents of someone's
-  // memory, and a 90MB in-process model keeps them on this machine while being
-  // ~50× faster than the remote call. Gemini remains the fallback if the ONNX
-  // can't load, and switching is safe — vectors carry their model id, so the
-  // backfill re-embeds the store automatically (memory-v2 §4.7).
-  const embedderFor = (choice: string) =>
-    (choice === 'gemini' ? geminiEmbedder() : localEmbedder(geminiEmbedder()));
-  let embedder = embedderFor(memoryEmbedderChoice());
+  // The embedder: in-process MiniLM, no network, no key (memory-v2 §4.7).
+  const embedder = localEmbedder();
   /** Per-bot flag set by the CONDUCTOR's `consolidation` behaviour: may the heavy
    *  half of maintenance (embed batches, the curator's LLM pass) run right now?
    *  The conductor owns WHEN; maintenance owns WHAT (memory-v2 §4.10). */
@@ -1312,16 +1291,6 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         count: (botId) => beliefs.count(botId),
         mediaPath: (botId, base) => `${beliefMediaDir(botId)}/${base}`,
       };
-      setMemoryEmbedder = (choice) => {
-        const next = choice === 'gemini' ? 'gemini' : 'local';
-        setPref('memory.embedder', next);
-        embedder = embedderFor(next);
-        maintenance.setEmbedder(embedder);
-        // Nothing else to do: every stored vector carries the model that made it,
-        // so the next maintenance tick re-embeds what no longer matches.
-        console.log(`[memory] embedder → ${next} (store will re-embed on the next tick)`);
-        return next;
-      };
       // The CONDUCTOR's `consolidation` behaviour flips this (memory-v2 §4.10):
       // the bot's existing idle system decides when heavy memory work may run.
       setConsolidationAllowed = (botId, on) => { consolidationAllowed.set(botId, on); };
@@ -1772,16 +1741,11 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         });
         return true;
       }
-      // GET /memory/embedder → { choice, model, state } · POST {choice} to switch.
-      // Same shape as the vision/STT engine routes: a live, durable model choice.
-      if (subPath === '/memory/embedder' && (req.method === 'GET' || req.method === 'POST')) {
-        if (req.method === 'POST') {
-          const b = await parseBody<{ choice?: string }>(req);
-          setMemoryEmbedder(String(b.choice ?? ''));
-        }
-        json(res, 200, {
-          choice: memoryEmbedderChoice(), model: embedder.model, local: localEmbedStatus(),
-        });
+      // GET /memory/embedder → which model backs semantic recall, and whether it
+      // actually loaded (the console shows "semantic recall off" rather than
+      // leaving a silent degradation to be discovered later).
+      if (subPath === '/memory/embedder' && req.method === 'GET') {
+        json(res, 200, localEmbedStatus());
         return true;
       }
       // GET /memory/ops?bot=X[&belief=&op=&actor=&limit=] → the operations log (§3.4):
@@ -1808,7 +1772,19 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         const id = beliefs.resolveId(bot, decodeURIComponent(mm[1]!)) ?? decodeURIComponent(mm[1]!);
         const b = beliefs.get(bot, id);
         if (!b) { json(res, 404, { error: 'no such belief' }); return true; }
-        json(res, 200, { belief: b, lineage: beliefs.lineage(id), ops: beliefs.ops(bot, { beliefId: id, limit: 50 }) });
+        // The VECTOR, summarized: the full 384 floats are noise to read, but the
+        // shape, norm and a slice of it make "is this really embedded, and with
+        // what?" answerable by looking instead of by trusting a label.
+        const vec = beliefs.vectorOf(bot, id);
+        const vector = vec ? {
+          model: b.embedModel, dim: vec.length,
+          norm: Math.sqrt(vec.reduce((acc, x) => acc + x * x, 0)),
+          preview: Array.from(vec.slice(0, 64)),
+        } : null;
+        json(res, 200, {
+          belief: b, vector, lineage: beliefs.lineage(id),
+          ops: beliefs.ops(bot, { beliefId: id, limit: 50 }),
+        });
         return true;
       }
       // GET /memory/media/:bot/:file → a belief's evidence image (§3.5)

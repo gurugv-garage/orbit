@@ -5,7 +5,7 @@ the Brain's long-term memory (the *belief layer*), following the 2026-08-09
 memory review. Code in
 [brain/server/src/modules/perception/memory/](../../brain/server/src/modules/perception/memory/):
 `belief.ts` (store), `ranker.ts`, `admission.ts`, `curator.ts`,
-`maintenance.ts`, `embedder.ts`, `local-embedder.ts` + `wordpiece.ts` — 90 unit
+`maintenance.ts`, `local-embedder.ts` + `wordpiece.ts` — 90 unit
 tests, 810+ across the server. v1's `store.ts` is deleted, and so is the
 migration code: it ran once on the only store that exists (§6), and a one-shot
 bridge nobody else will ever run is not worth maintaining. The episodic pipeline (snapshots → span digests →
@@ -313,19 +313,23 @@ the write path):
 
 ### 4.7 Embedding — insert-first, backfill, versioned
 
-**The embedder is LOCAL by default** — `all-MiniLM-L6-v2` (384-d) in-process via
-onnxruntime-node (`memory/local-embedder.ts` + `wordpiece.ts`), the same shape as
-the vision change-gate: `scripts/export-minilm.py` exports it once on first use,
-the 90MB ONNX is gitignored, a load failure is loud and falls back to Gemini.
-Three reasons, in order: **privacy** (belief claims and recall queries are the
-contents of someone's memory and now never leave the machine), **latency** (9ms
-vs 466ms — what makes semantic relevance affordable per turn), and **offline**
-(no key, no quota). Cost was never the argument: the remote embedder ran
-~$0.0017 for the whole 763-belief store. Which embedder is a durable perception
-**pref**, switchable live from the console like the vision/STT engines — never an
-env var; re-embedding is automatic because vectors carry their model id.
-Measured: re-embedding 695 beliefs locally took **37 seconds**; the same work
-remotely was ~19 hours of ticks.
+**The embedder is LOCAL, and it is the only one** — `all-MiniLM-L6-v2` (384-d)
+in-process via onnxruntime-node (`memory/local-embedder.ts` + `wordpiece.ts`),
+the same shape as the vision change-gate: `scripts/export-minilm.py` exports it
+once on first use and the 90MB ONNX is gitignored. Three reasons, in order:
+**privacy** (belief claims and recall queries are the contents of someone's
+memory and never leave the machine), **latency** (9ms against the remote model's
+466ms — what makes semantic relevance affordable per turn), and **offline** (no
+key, no quota). Cost was never the argument: the remote embedder ran ~$0.0017
+for the whole store.
+
+A Gemini embedder existed briefly and is **deleted**. It measured worse on the
+real store (2/8 probes top-1 against local's 4/8) at 50× the latency, so keeping
+it as a fallback bought a second code path, a key dependency and a config knob
+in exchange for nothing. If the model can't load there is no silent second path:
+the failure is loud and the store keeps working without vectors, since the
+ranker's lexical tier, importance, recency and provenance still order it
+sensibly. Measured: re-embedding 695 beliefs locally took **37 seconds**.
 
 - Writes insert with `embedding NULL` and return immediately (v1 awaited the
   network embedder — up to 10s of turn stall — before the insert), and a
@@ -429,7 +433,7 @@ being wired (`src/dev/bench-embedders.ts`, 2026-08-09, 200 beliefs / 8 probes):
 |---|---|---|
 | lexical only | 6/8 | 0ms |
 | local vectors (MiniLM) | 4/8 | 9ms |
-| remote vectors (Gemini) | 2/8 | 466ms |
+| remote vectors (Gemini, since removed) | 2/8 | 466ms |
 | **max(lexical, local)** — shipped | **7/8** | **9ms** |
 
 Neither signal subsumes the other. Lexical wins whenever the question reuses

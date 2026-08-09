@@ -18,7 +18,7 @@
  */
 
 import type { Belief, BeliefStore } from './belief.js';
-import type { VersionedEmbedder } from './embedder.js';
+import type { VersionedEmbedder } from './local-embedder.js';
 import { plan, apply, renderForCurator, parseCuratorReply, CURATOR_SYSTEM, FORGET_CAP_RATIO, type CuratorPlan } from './curator.js';
 import { IMPORTANCE_GATE } from './admission.js';
 
