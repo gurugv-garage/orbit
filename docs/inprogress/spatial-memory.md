@@ -3,8 +3,10 @@
 A memory of spaces: the dock remembers what it has seen where, and gets it back
 when asked.
 
-**Status:** design. A measurement harness exists (`modules/spatial-probe/`);
-none of the below is built.
+**Status:** design, SHELVED 2026-08-09 — archived on branch
+`poc/spatial-baseline` (remote only, never merged). The measurement harness
+(`modules/spatial-probe/`) was built but never captured a run; none of the
+design below is built.
 **Companion:** [spatial-baseline.md](spatial-baseline.md) — the use cases this
 serves. [../research/spatial-understanding.md](../research/spatial-understanding.md)
 — what the field does.

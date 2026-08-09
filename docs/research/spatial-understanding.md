@@ -414,3 +414,25 @@ Folded into [spatial-baseline.md](../inprogress/spatial-baseline.md) same day:
 - **2026-07-31** — initial survey: two parallel web sweeps (classic robotics;
   LLM-era + cognitive), ~50 systems graded ADAPT/SKIP, taxonomy synthesized.
   Nothing run or benchmarked yet.
+- **2026-08-05** — the `dinov3-poc` bench ran on real home frames (95 frames cut
+  from WebRTC capture bundles + the live phone stream; scripts archived on
+  branch `poc/spatial-baseline` under `brain/server/scripts/dinov3-poc/`).
+  Measured (dinov2 ViT-S/14 stand-in unless noted): change **localization**
+  control mean/p99 0.026/0.18 vs person-entered 0.13/0.92, heatmap ON the
+  person; contrastive **instance-find** present 0.29–0.30 vs absent-room 0.14
+  (≈2× margin) — mean-pooled crop embeddings FAIL here, the working recipe is
+  bag-of-patches (max sim to object patches − max sim to background patches);
+  **correspondence** mutual-NN 204 same-scene vs 22 different-room; **depth**
+  linear probe (teacher DA-V2-small) held-out Spearman 0.88, near/mid/far bands
+  77%; SigLIP **text→frame** top-3 correct, negative control below zero. Live
+  all-DINOv3 on the phone stream (90 s, 576×432 @ 1.9 fps seam): e2e p50 89 ms /
+  p95 134 ms → ~11 fps sustainable, ≈6× headroom on M-series MPS. Method note:
+  change maps need min-distance over a 3×3 patch neighborhood or 1-patch camera
+  drift reads as change everywhere. Gate-swap verdict: dinov3-s16 vs dinov2-s14
+  as the Brain's embed change-gate is a WASH (static/person 0.011/0.165 vs
+  0.018/0.287 — same 0.06 threshold, no better margin) and adds a portal-gated
+  weights dependency — not adopted on main.
+- **2026-08-09** — POC closed, branch archived to the remote (never merged).
+  Feasibility answered YES — a frozen backbone is cheap and works on our frames;
+  shelved because no current user story justifies the product complexity (see
+  spatial-baseline.md's maturity grading).

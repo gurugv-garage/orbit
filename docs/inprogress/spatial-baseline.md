@@ -1,6 +1,11 @@
 # Spatial baseline (POC)
 
-**Status:** idea / pre-implementation brainstorm — nothing built. Branch `poc/spatial-baseline`.
+**Status:** SHELVED 2026-08-09 — feasibility answered, no current user story
+worth the product complexity; branch `poc/spatial-baseline` archived on the
+remote, never merged. What did run before closing: the `spatial-probe` harness
+(built, never captured a run) and the `dinov3-poc` bench (real measured numbers
+— see the research doc's update log). Everything below stands as the design
+record.
 **Provenance:** conversation 2026-07-31, grown from "how do we stitch one holistic
 vision out of a moving phone camera + future fixed ESP32 cams". Code facts below
 verified against `main` @ `4e9b4da`.
