@@ -33,8 +33,9 @@ export interface ContextSources {
   gateDecisions?: (limit?: number) => unknown[];
   /** recent addressed-decisions for the bot. */
   addressed?: (bot: string) => unknown[];
-  /** world-state / grounding text. */
-  grounding?: (bot: string) => string | null | undefined;
+  /** world-state / grounding text. Async since memory-v2: the belief half of
+   *  the block embeds the query it ranks against. */
+  grounding?: (bot: string) => Promise<string | undefined> | string | null | undefined;
 }
 
 /** Compose the full per-session enrichment snapshot for a bot. `span` bounds
@@ -62,7 +63,7 @@ export async function composeEnrichment(
     perception,
     gateDecisions: sources.gateDecisions?.(50),
     addressed: sources.addressed?.(bot),
-    grounding: sources.grounding?.(bot) ?? null,
+    grounding: (await sources.grounding?.(bot)) ?? null,
   };
 }
 

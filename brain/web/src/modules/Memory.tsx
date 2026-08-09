@@ -3,129 +3,253 @@ import { api } from '../lib/station';
 import { useBots, useNow, relTime } from '../lib/useBots';
 
 /**
- * Memory — the bot's persistent, per-bot store (docs/memory.md). A clean,
- * full-page console over the perception memory REST surface
- * (/api/perception/memory*): browse + semantic search, filter by type/subject,
- * peek the supersede history, inspect a memory's lineage ("why do I believe
- * this"), and curate (add / revise / forget). Read-only-by-default layout — the
- * add/revise forms appear on demand so the default view stays uncluttered.
+ * Memory — the bot's belief store (docs/inprogress/memory-v2.md). The console
+ * over /api/perception/memory*.
  *
- * The Brain view keeps its own slim inline inspector for in-context peeks; this
- * is the standalone home that exercises the whole capability set.
+ * v2's model IS this page's information architecture. Four things the old flat
+ * list couldn't show, each answering a question that used to need trace
+ * archaeology:
+ *
+ *   • BOTH AXES with a trajectory — confidence (is it true) and importance
+ *     (does it matter) are separate columns, with the delta since the last op
+ *     and a sparkline from the op log. Reinforcement is in-place, so without
+ *     this a belief's numbers just silently change.
+ *   • "WHAT WOULD A TURN SEE?" — runs the real ranker and shows the per-term
+ *     score breakdown with the passive-slice cut marked. "Why didn't X surface?"
+ *     is a query away instead of an obs dig.
+ *   • THE OPS LOG — every write the store made, including the automatic ones
+ *     (extractor admissions AND rejections, curator applies, backfills, purges).
+ *   • CURATOR + MAINTENANCE — a dry-run's decisions with the model's reasons and
+ *     the guards' refusals, applied only on approval; plus what the last tick did.
  */
 
-type MemoryType = 'person' | 'summary' | 'event' | 'preference' | 'fact' | 'place';
+type BeliefType = 'person' | 'preference' | 'fact' | 'event' | 'place' | 'trait';
 type Derivation = 'observed' | 'derived';
-type MemoryStatus = 'active' | 'revised' | 'forgotten';
-const TYPES: MemoryType[] = ['person', 'summary', 'event', 'preference', 'fact', 'place'];
+type Status = 'active' | 'revised' | 'forgotten';
+const TYPES: BeliefType[] = ['person', 'preference', 'fact', 'event', 'place', 'trait'];
 
-interface MemoryRow {
-  id: string; type: MemoryType; subject: string; claim: string; confidence: number;
-  derivation: Derivation; status: MemoryStatus; createdAt: number;
-  validFrom: number; validTo: number | null; supersedes: string | null;
+interface ScoreParts { relevance: number; importance: number; recency: number; observed: number; hints: number }
+interface Belief {
+  id: string; type: BeliefType; subject: string; claim: string;
+  confidence: number; importance: number; derivation: Derivation; status: Status;
+  createdAt: number; validFrom: number; validTo: number | null; supersedes: string | null;
+  lastRecalledAt: number | null; mediaRef: string | null; embedModel: string | null;
+  score?: number; parts?: ScoreParts;
 }
-interface MemoryView { count: number; subjects: string[]; memories: MemoryRow[] }
+interface BeliefView {
+  count: number; subjects: string[]; beliefs: Belief[];
+  coverage: { embedded: number; total: number }; embedModel: string;
+  ranked: boolean; embeddedQuery?: boolean; passiveCut?: { topK: number; minScore: number };
+}
 interface LineageEdge { sourceKind: string; sourceId: string }
-interface MemoryDetail { memory: MemoryRow; lineage: LineageEdge[] }
+interface Op {
+  ts: number; beliefId: string; op: string; actor: string;
+  confBefore: number | null; confAfter: number | null;
+  impBefore: number | null; impAfter: number | null; note: string;
+}
+interface Detail { belief: Belief; lineage: LineageEdge[]; ops: Op[] }
+interface CuratorDecision { action: string; ids: string[]; claim?: string; reason?: string }
+interface CuratorRun {
+  dry: boolean;
+  plan: { decisions: CuratorDecision[]; refusals: Array<{ decision: CuratorDecision; why: string }> };
+  applied?: { forgotten: number; merged: number; kept: number; refused: number };
+}
+/** /memory/sweep answers with proposals across many batches, NOT a single plan. */
+interface SweepRun {
+  dry: boolean; batches: number; forgotten: number; merged: number; refused: number;
+  proposals: CuratorDecision[];
+}
+/** Normalize a sweep into the shape the curator panel renders. */
+const sweepAsRun = (s: SweepRun): CuratorRun => ({
+  dry: s.dry,
+  plan: { decisions: s.proposals, refusals: [] },
+  applied: s.dry ? undefined : { forgotten: s.forgotten, merged: s.merged, kept: 0, refused: s.refused },
+});
+interface Tick {
+  backfilled: number; purged: number; opsTrimmed: number; deferred: string | null;
+  curated: { forgotten: number; merged: number; refused: number } | null;
+  integrity: { orphanLineage: number; danglingSupersedes: number; mixedEmbedModels: number };
+  ms: number;
+}
 
-/** Which theme accent each type pill leans on — low-saturation, just enough to scan by kind. */
-const TYPE_TONE: Record<MemoryType, string> = {
+const TYPE_TONE: Record<BeliefType, string> = {
   person: 'var(--accent-2)', preference: 'var(--good)', fact: 'var(--accent)',
-  event: 'var(--warn)', place: 'var(--accent)', summary: 'var(--dim)',
+  event: 'var(--warn)', place: 'var(--accent)', trait: 'var(--accent-2)',
 };
+
+/** Axis trajectory from this belief's ops, oldest→newest (for the sparkline). */
+function trail(ops: Op[], pick: (o: Op) => number | null): number[] {
+  const pts = ops.slice().reverse().map(pick).filter((n): n is number => n != null);
+  return pts;
+}
+
+/** A tiny inline sparkline — no chart lib for six points. */
+function Spark({ points, tone }: { points: number[]; tone: string }) {
+  if (points.length < 2) return null;
+  const w = 34, h = 12;
+  const d = points.map((p, i) => `${(i / (points.length - 1)) * w},${h - Math.max(0, Math.min(1, p)) * h}`).join(' ');
+  return <svg className="mem-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+    <polyline points={d} fill="none" stroke={tone} strokeWidth="1.2" />
+  </svg>;
+}
+
+/** The signed change of an axis on its most recent op, if it moved. */
+function delta(ops: Op[], before: (o: Op) => number | null, after: (o: Op) => number | null): number | null {
+  for (const o of ops) {
+    const b = before(o), a = after(o);
+    if (b != null && a != null && Math.abs(a - b) > 0.001) return a - b;
+  }
+  return null;
+}
+
+function Axis({ label, value, d, tone, points }: {
+  label: string; value: number; d: number | null; tone: string; points: number[];
+}) {
+  return (
+    <span className="mem-axis" title={`${label} ${value.toFixed(2)}`}>
+      <span className="mem-axis-label">{label}</span>
+      <span className="mem-axis-val">{value.toFixed(2)}</span>
+      {d != null && (
+        <span className={`mem-axis-d ${d > 0 ? 'up' : 'down'}`}>{d > 0 ? '▲' : '▼'}{Math.abs(d).toFixed(2).slice(1)}</span>
+      )}
+      <Spark points={points} tone={tone} />
+    </span>
+  );
+}
 
 export function Memory() {
   const bots = useBots();
   const now = useNow(15000);
 
   const [bot, setBot] = useState('');
-  const [data, setData] = useState<MemoryView | null>(null);
-  const [sel, setSel] = useState<MemoryDetail | null>(null);
+  const [data, setData] = useState<BeliefView | null>(null);
+  const [sel, setSel] = useState<Detail | null>(null);
+  const [tab, setTab] = useState<'beliefs' | 'ops' | 'curator'>('beliefs');
 
-  // filters
+  // filters / the ranker preview query
   const [query, setQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<MemoryType | ''>('');
+  const [typeFilter, setTypeFilter] = useState<BeliefType | ''>('');
   const [subjectFilter, setSubjectFilter] = useState('');
   const [includeInactive, setIncludeInactive] = useState(false);
 
-  // add / revise drafts (each opens on demand)
-  const [adding, setAdding] = useState(false);
-  const [add, setAdd] = useState<{ claim: string; type: MemoryType; subject: string; confidence: string }>(
-    { claim: '', type: 'fact', subject: '', confidence: '' });
-  const [editing, setEditing] = useState(false);
-  const [edit, setEdit] = useState<{ claim: string; subject: string; confidence: string }>(
-    { claim: '', subject: '', confidence: '' });
+  // ops stream
+  const [ops, setOps] = useState<Op[]>([]);
+  const [opFilter, setOpFilter] = useState('');
+  const [actorFilter, setActorFilter] = useState('');
 
-  // pick a default bot once the directory loads
-  useEffect(() => {
-    if (!bot && bots.length) setBot(bots[0]!.name);
-  }, [bots, bot]);
+  // curator + maintenance
+  const [run, setRun] = useState<CuratorRun | null>(null);
+  const [busy, setBusy] = useState('');
+  const [tick, setTick] = useState<Tick | null>(null);
+
+  const [adding, setAdding] = useState(false);
+  const [add, setAdd] = useState<{ claim: string; type: BeliefType; subject: string }>(
+    { claim: '', type: 'fact', subject: '' });
+  const [editing, setEditing] = useState(false);
+  const [edit, setEdit] = useState<{ claim: string; subject: string }>({ claim: '', subject: '' });
+
+  useEffect(() => { if (!bot && bots.length) setBot(bots[0]!.name); }, [bots, bot]);
 
   const load = useCallback(async (d = bot, q = query) => {
     if (!d) return;
     const u = new URL('/api/perception/memory', location.origin);
     u.searchParams.set('bot', d);
-    if (q.trim()) u.searchParams.set('query', q.trim());
+    if (q.trim()) u.searchParams.set('q', q.trim());
     if (typeFilter) u.searchParams.set('type', typeFilter);
     if (subjectFilter) u.searchParams.set('subject', subjectFilter);
     if (includeInactive) u.searchParams.set('inactive', '1');
     try {
       const r = await fetch(u.toString());
-      if (r.ok) setData(await r.json() as MemoryView);
+      if (r.ok) setData(await r.json() as BeliefView);
     } catch { /* station down */ }
-  }, [bot, query, typeFilter, subjectFilter, includeInactive]);
+  }, [bot, query, typeFilter, subjectFilter, includeInactive]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // reload whenever the bot or any filter changes; clear the selection on bot switch
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => { setSel(null); }, [bot]);
+  const loadOps = useCallback(async () => {
+    if (!bot) return;
+    const u = new URL('/api/perception/memory/ops', location.origin);
+    u.searchParams.set('bot', bot);
+    u.searchParams.set('limit', '150');
+    if (opFilter) u.searchParams.set('op', opFilter);
+    if (actorFilter) u.searchParams.set('actor', actorFilter);
+    try {
+      const r = await fetch(u.toString());
+      if (r.ok) setOps(((await r.json()) as { ops: Op[] }).ops);
+    } catch { /* ignore */ }
+  }, [bot, opFilter, actorFilter]);
+
+  // Re-load on filter/bot changes immediately, but DEBOUNCE the free-text query:
+  // it drives a ranked request (and, on the remote embedder, a billed embed call),
+  // so firing per keystroke was one of each per character typed.
+  useEffect(() => { void load(); }, [bot, typeFilter, subjectFilter, includeInactive]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const t = setTimeout(() => { void load(); }, 350);
+    return () => clearTimeout(t);
+  }, [query]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tab === 'ops') void loadOps(); }, [tab, loadOps]);
+  useEffect(() => { setSel(null); setRun(null); setTick(null); }, [bot]);
 
   const inspect = async (id: string) => {
     setEditing(false);
     try {
-      const r = await fetch(`/api/perception/memory/item/${encodeURIComponent(id)}`);
-      if (r.ok) setSel(await r.json() as MemoryDetail);
+      const r = await fetch(`/api/perception/memory/item/${encodeURIComponent(id)}?bot=${encodeURIComponent(bot)}`);
+      if (r.ok) setSel(await r.json() as Detail);
     } catch { /* ignore */ }
   };
 
   const submitAdd = async () => {
     if (!add.claim.trim() || !bot) return;
     await api.post('/perception/memory', {
-      bot, claim: add.claim.trim(), type: add.type,
-      subject: add.subject.trim() || undefined,
-      confidence: add.confidence ? Number(add.confidence) : undefined,
+      bot, claim: add.claim.trim(), type: add.type, subject: add.subject.trim() || undefined,
     });
-    setAdd({ claim: '', type: 'fact', subject: '', confidence: '' });
+    setAdd({ claim: '', type: 'fact', subject: '' });
     setAdding(false);
     void load();
   };
 
   const submitEdit = async () => {
     if (!sel) return;
-    const patch: Record<string, unknown> = {};
-    if (edit.claim.trim() && edit.claim.trim() !== sel.memory.claim) patch.claim = edit.claim.trim();
-    if (edit.subject.trim() !== sel.memory.subject) patch.subject = edit.subject.trim();
-    if (edit.confidence) patch.confidence = Number(edit.confidence);
+    const patch: Record<string, unknown> = { bot };
+    if (edit.claim.trim() && edit.claim.trim() !== sel.belief.claim) patch.claim = edit.claim.trim();
+    if (edit.subject.trim() !== sel.belief.subject) patch.subject = edit.subject.trim();
     const r = await api.patch<{ ok: boolean; id: string | null }>(
-      `/perception/memory/item/${encodeURIComponent(sel.memory.id)}`, patch);
+      `/perception/memory/item/${encodeURIComponent(sel.belief.id)}`, patch);
     setEditing(false);
     await load();
     if (r.id) void inspect(r.id); else setSel(null);
   };
 
   const forget = async (id: string) => {
-    await api.del(`/perception/memory/item/${encodeURIComponent(id)}`);
+    await fetch(`/api/perception/memory/item/${encodeURIComponent(id)}?bot=${encodeURIComponent(bot)}`, { method: 'DELETE' });
     setSel(null);
     void load();
   };
 
-  const startEdit = () => {
-    if (!sel) return;
-    setEdit({ claim: sel.memory.claim, subject: sel.memory.subject, confidence: String(sel.memory.confidence) });
-    setEditing(true);
+  const reinforce = async (id: string) => {
+    await api.post(`/perception/memory/item/${encodeURIComponent(id)}/reinforce`, { bot });
+    void inspect(id); void load();
   };
 
-  const rows = data?.memories ?? [];
+  const curate = async (dry: boolean) => {
+    if (!bot) return;
+    setBusy(dry ? 'dry-run' : 'applying');
+    try {
+      setRun(await api.post<CuratorRun>(`/perception/memory/curate?bot=${encodeURIComponent(bot)}&dry=${dry ? 1 : 0}`, {}));
+      if (!dry) void load();
+    } finally { setBusy(''); }
+  };
+
+  const maintain = async () => {
+    if (!bot) return;
+    setBusy('maintaining');
+    try {
+      setTick(await api.post<Tick>(`/perception/memory/maintain?bot=${encodeURIComponent(bot)}&force=1`, {}));
+      void load();
+    } finally { setBusy(''); }
+  };
+
+  const rows = data?.beliefs ?? [];
   const subjects = useMemo(() => data?.subjects ?? [], [data]);
+  const cut = data?.passiveCut;
 
   return (
     <section className="mem">
@@ -134,7 +258,7 @@ export function Memory() {
       <header className="mem-head">
         <div>
           <h2 className="title">Memory</h2>
-          <p className="subtitle">The bot's persistent, per-bot store — what it remembers across sessions.</p>
+          <p className="subtitle">What the bot believes — two axes: how sure it is, and how much it matters.</p>
         </div>
         <label className="mem-botpick">
           <span>bot</span>
@@ -145,133 +269,335 @@ export function Memory() {
         </label>
       </header>
 
-      {/* search + filters — calm single row; controls reveal on demand */}
-      <div className="mem-bar">
-        <input className="mem-search" value={query}
-          placeholder="semantic search — e.g. “what do I know about guru”"
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') void load(bot, query); }} />
-        {query && <button className="mem-ghost" onClick={() => { setQuery(''); void load(bot, ''); }}>clear</button>}
-        <button className="mem-add-btn" onClick={() => setAdding((v) => !v)}>{adding ? '×' : '+ remember'}</button>
-      </div>
-
-      <div className="mem-chips">
-        <button className={`mem-chip ${!typeFilter ? 'on' : ''}`} onClick={() => setTypeFilter('')}>all</button>
-        {TYPES.map((t) => (
-          <button key={t} className={`mem-chip ${typeFilter === t ? 'on' : ''}`}
-            style={typeFilter === t ? { color: TYPE_TONE[t], borderColor: TYPE_TONE[t] } : undefined}
-            onClick={() => setTypeFilter((p) => (p === t ? '' : t))}>{t}</button>
-        ))}
-        <span className="mem-chip-sep" />
-        <button className={`mem-chip ${includeInactive ? 'on' : ''}`} onClick={() => setIncludeInactive((v) => !v)}>
-          history
+      {/* maintenance strip — the store's health at a glance */}
+      <div className="mem-strip">
+        <span className="mem-stat"><b>{data?.count ?? 0}</b> beliefs</span>
+        <span className="mem-stat" title={`semantically searchable under ${data?.embedModel ?? '—'}`}>
+          <b>{data?.coverage.embedded ?? 0}</b>/{data?.coverage.total ?? 0} embedded
+          <span className="dim mono"> {data?.embedModel}</span>
+        </span>
+        {tick && (
+          <span className="mem-stat">
+            last tick: backfilled <b>{tick.backfilled}</b>, purged <b>{tick.purged}</b>
+            {tick.curated ? `, curator −${tick.curated.forgotten}/⊕${tick.curated.merged}` : ''}
+            {tick.deferred ? <span className="warn"> · {tick.deferred}</span> : ''}
+          </span>
+        )}
+        <span className="mem-strip-sep" />
+        <button className="mini" disabled={!!busy} onClick={() => void maintain()}>
+          {busy === 'maintaining' ? '…' : 'run maintenance'}
         </button>
       </div>
 
-      {subjects.length > 0 && (
-        <div className="mem-subjects">
-          <span className="mem-subjects-label">about</span>
-          {subjects.map((s) => (
-            <button key={s} className={`mem-subj ${subjectFilter === s ? 'on' : ''}`}
-              onClick={() => setSubjectFilter((p) => (p === s ? '' : s))}>{s}</button>
+      <div className="mem-tabs">
+        {(['beliefs', 'ops', 'curator'] as const).map((t) => (
+          <button key={t} className={`mem-tab ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>
+            {t === 'ops' ? 'operations log' : t}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'beliefs' && <>
+        <div className="mem-bar">
+          <input className="mem-search" value={query}
+            placeholder="what would a turn see? — type what someone might say, e.g. “what's special about today”"
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void load(bot, query); }} />
+          {query && <button className="mem-ghost" onClick={() => { setQuery(''); void load(bot, ''); }}>clear</button>}
+          <button className="mem-add-btn" onClick={() => setAdding((v) => !v)}>{adding ? '×' : '+ remember'}</button>
+        </div>
+
+        {data?.ranked && (
+          <div className="mem-ranknote">
+            ranked by relevance × importance × recency × provenance
+            {data.embeddedQuery === false && query && <span className="warn"> · query not embedded (embedder down) — ranking without relevance</span>}
+            {cut && <span className="dim"> · the passive slice takes the top {cut.topK} above {cut.minScore}</span>}
+          </div>
+        )}
+
+        <div className="mem-chips">
+          <button className={`mem-chip ${!typeFilter ? 'on' : ''}`} onClick={() => setTypeFilter('')}>all</button>
+          {TYPES.map((t) => (
+            <button key={t} className={`mem-chip ${typeFilter === t ? 'on' : ''}`}
+              style={typeFilter === t ? { color: TYPE_TONE[t], borderColor: TYPE_TONE[t] } : undefined}
+              onClick={() => setTypeFilter((p) => (p === t ? '' : t))}>{t}</button>
           ))}
+          <span className="mem-chip-sep" />
+          <button className={`mem-chip ${includeInactive ? 'on' : ''}`} onClick={() => setIncludeInactive((v) => !v)}>
+            history
+          </button>
         </div>
-      )}
 
-      {/* add form — appears only when invoked */}
-      {adding && (
-        <div className="mem-form">
-          <input className="mem-form-claim" autoFocus placeholder="the belief — e.g. “prefers tea”"
-            value={add.claim} onChange={(e) => setAdd({ ...add, claim: e.target.value })}
-            onKeyDown={(e) => { if (e.key === 'Enter') void submitAdd(); }} />
-          <select value={add.type} onChange={(e) => setAdd({ ...add, type: e.target.value as MemoryType })}>
-            {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
-          <input className="mem-form-sm" placeholder="subject" value={add.subject}
-            onChange={(e) => setAdd({ ...add, subject: e.target.value })} />
-          <input className="mem-form-sm" placeholder="conf" value={add.confidence} inputMode="decimal"
-            onChange={(e) => setAdd({ ...add, confidence: e.target.value })} />
-          <button className="primary" disabled={!add.claim.trim()} onClick={() => void submitAdd()}>remember</button>
-        </div>
-      )}
-
-      <div className="mem-body">
-        {/* the list */}
-        <div className="mem-list">
-          <div className="mem-list-count">{data?.count ?? 0} memories{includeInactive ? ' · incl. history' : ''}</div>
-          {rows.length === 0
-            ? <div className="empty">{bot ? 'nothing here yet' : 'pick a bot'}</div>
-            : rows.map((m) => (
-              <button key={m.id} className={`mem-row ${sel?.memory.id === m.id ? 'sel' : ''} st-${m.status}`}
-                onClick={() => void inspect(m.id)}>
-                <span className="mem-pill" style={{ color: TYPE_TONE[m.type], borderColor: TYPE_TONE[m.type] }}>{m.type}</span>
-                <span className="mem-claim">{m.claim}</span>
-                {m.subject && <span className="mem-subj-tag">{m.subject}</span>}
-                {m.status !== 'active' && <span className={`mem-status ${m.status}`}>{m.status}</span>}
-                <span className="mem-conf" title={`confidence ${m.confidence.toFixed(2)}`}>
-                  <span className="mem-conf-bar" style={{ width: `${Math.round(m.confidence * 100)}%` }} />
-                </span>
-              </button>
+        {subjects.length > 0 && (
+          <div className="mem-subjects">
+            <span className="mem-subjects-label">about</span>
+            {subjects.map((s) => (
+              <button key={s} className={`mem-subj ${subjectFilter === s ? 'on' : ''}`}
+                onClick={() => setSubjectFilter((p) => (p === s ? '' : s))}>{s}</button>
             ))}
-        </div>
+          </div>
+        )}
 
-        {/* the detail / lineage pane */}
-        {sel ? (
-          <aside className="mem-detail">
-            <div className="mem-detail-top">
-              <span className="mem-detail-eyebrow">why I believe this</span>
-              <div className="mem-detail-actions">
-                {sel.memory.status === 'active' && <button className="mini" onClick={startEdit}>✎ revise</button>}
-                <button className="mini ghost" onClick={() => setSel(null)}>×</button>
-              </div>
-            </div>
+        {adding && (
+          <div className="mem-form">
+            <input className="mem-form-claim" autoFocus placeholder="the belief, in the third person — e.g. “guru prefers tea”"
+              value={add.claim} onChange={(e) => setAdd({ ...add, claim: e.target.value })}
+              onKeyDown={(e) => { if (e.key === 'Enter') void submitAdd(); }} />
+            <select value={add.type} onChange={(e) => setAdd({ ...add, type: e.target.value as BeliefType })}>
+              {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+            <input className="mem-form-sm" placeholder="subject" value={add.subject}
+              onChange={(e) => setAdd({ ...add, subject: e.target.value })} />
+            <button className="primary" disabled={!add.claim.trim()} onClick={() => void submitAdd()}>remember</button>
+            <span className="dim mem-form-note">stored as told — conf 0.95</span>
+          </div>
+        )}
 
-            <blockquote className="mem-quote">“{sel.memory.claim}”</blockquote>
+        <div className="mem-body">
+          <div className="mem-list">
+            {rows.length === 0
+              ? <div className="empty">{bot ? 'nothing here yet' : 'pick a bot'}</div>
+              : rows.map((m, i) => {
+                const belowCut = data?.ranked && cut && m.score != null && m.score < cut.minScore;
+                const cutHere = data?.ranked && cut && i === cut.topK && rows.length > cut.topK;
+                return (
+                  <div key={m.id}>
+                    {cutHere && <div className="mem-cut"><span>passive slice ends — a turn sees the {cut.topK} above this</span></div>}
+                    <button className={`mem-row ${sel?.belief.id === m.id ? 'sel' : ''} st-${m.status} ${belowCut ? 'below' : ''}`}
+                      onClick={() => void inspect(m.id)}>
+                      <span className="mem-pill" style={{ color: TYPE_TONE[m.type], borderColor: TYPE_TONE[m.type] }}>{m.type}</span>
+                      <span className={`mem-src ${m.derivation}`}>{m.derivation === 'observed' ? 'told' : 'noticed'}</span>
+                      {m.mediaRef
+                        ? <img className="mem-thumb" alt="evidence"
+                            src={`/api/perception/memory/media/${encodeURIComponent(bot)}/${m.mediaRef}`} />
+                        : <span className="mem-thumb mem-thumb-none" aria-hidden="true" />}
+                      <span className="mem-claim">{m.claim}</span>
+                      {m.subject && <span className="mem-subj-tag">{m.subject}</span>}
+                      <span className={`mem-status st-${m.status}`}>{m.status}</span>
+                      <span className="mem-when" title={
+                        `learned ${new Date(m.createdAt).toLocaleString()}`
+                        + `\neffective from ${new Date(m.validFrom).toLocaleString()}`
+                        + (m.validTo ? `\nvalid until ${new Date(m.validTo).toLocaleString()}` : '\nstill valid')
+                        + (m.lastRecalledAt ? `\nlast recalled ${new Date(m.lastRecalledAt).toLocaleString()}` : '\nnever recalled')}>
+                        {relTime(m.validFrom, now)}{m.validTo ? ` → ${relTime(m.validTo, now)}` : ''}
+                      </span>
+                      <span className="mem-axes">
+                        <span className="mem-mini-axis" title={`confidence ${m.confidence.toFixed(2)}`}>
+                          <span className="mem-mini-bar conf" style={{ width: `${Math.round(m.confidence * 100)}%` }} /></span>
+                        <span className="mem-mini-axis" title={`importance ${m.importance.toFixed(2)}`}>
+                          <span className="mem-mini-bar imp" style={{ width: `${Math.round(m.importance * 100)}%` }} /></span>
+                      </span>
+                      {m.score != null && <span className="mem-score mono" title={m.parts
+                        ? `relevance ${m.parts.relevance.toFixed(2)} · importance ${m.parts.importance.toFixed(2)} · recency ${m.parts.recency.toFixed(2)} · told ${m.parts.observed.toFixed(2)} · hints ${m.parts.hints.toFixed(2)}`
+                        : ''}>{m.score.toFixed(2)}</span>}
+                    </button>
+                    {sel?.belief.id === m.id && m.parts && (
+                      <div className="mem-parts">
+                        {(['relevance', 'importance', 'recency', 'observed', 'hints'] as const).map((k) => (
+                          <span key={k} className="mem-part">
+                            <span className="mem-part-k">{k === 'observed' ? 'told' : k}</span>
+                            <span className="mem-part-bar"><span style={{ width: `${Math.round((m.parts![k] / (m.score || 1)) * 100)}%` }} /></span>
+                            <span className="mem-part-v mono">{m.parts![k].toFixed(2)}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
 
-            <dl className="mem-kv">
-              <dt>type</dt><dd>{sel.memory.type}{sel.memory.subject ? ` · ${sel.memory.subject}` : ''}</dd>
-              <dt>confidence</dt><dd>{sel.memory.confidence.toFixed(2)} · {sel.memory.derivation}</dd>
-              <dt>status</dt><dd className={`st-${sel.memory.status}`}>{sel.memory.status}</dd>
-              <dt>when</dt><dd>{relTime(sel.memory.createdAt, now)} · {new Date(sel.memory.createdAt).toLocaleString()}</dd>
-              {sel.memory.validTo && <><dt>valid to</dt><dd>{new Date(sel.memory.validTo).toLocaleString()}</dd></>}
-              {sel.memory.supersedes && (
-                <><dt>supersedes</dt>
-                  <dd><button className="mem-link mono" onClick={() => void inspect(sel.memory.supersedes!)}>
-                    {sel.memory.supersedes.slice(0, 8)}…</button></dd></>
-              )}
-            </dl>
-
-            <div className="mem-detail-eyebrow">lineage</div>
-            {sel.lineage.length === 0
-              ? <div className="dim mem-lin-empty">told / inferred directly — no recorded source</div>
-              : <ul className="mem-lin">{sel.lineage.map((e, i) =>
-                  <li key={i} className="mono">{e.sourceKind}<span className="dim">:</span>{e.sourceId}</li>)}</ul>}
-
-            {editing && (
-              <div className="mem-edit">
-                <textarea className="mem-edit-claim" value={edit.claim}
-                  onChange={(e) => setEdit({ ...edit, claim: e.target.value })} />
-                <div className="row">
-                  <input className="mem-form-sm" placeholder="subject" value={edit.subject}
-                    onChange={(e) => setEdit({ ...edit, subject: e.target.value })} />
-                  <input className="mem-form-sm" placeholder="conf" value={edit.confidence} inputMode="decimal"
-                    onChange={(e) => setEdit({ ...edit, confidence: e.target.value })} />
-                  <button className="primary" onClick={() => void submitEdit()}>save (supersede)</button>
-                  <button className="mini ghost" onClick={() => setEditing(false)}>cancel</button>
+          {sel ? (
+            <aside className="mem-detail">
+              <div className="mem-detail-top">
+                <span className="mem-detail-eyebrow">why I believe this</span>
+                <div className="mem-detail-actions">
+                  {sel.belief.status === 'active' && <>
+                    <button className="mini" onClick={() => { setEdit({ claim: sel.belief.claim, subject: sel.belief.subject }); setEditing(true); }}>✎ revise</button>
+                    <button className="mini" title="more evidence: confidence up, importance nudged" onClick={() => void reinforce(sel.belief.id)}>+ reinforce</button>
+                  </>}
+                  <button className="mini ghost" onClick={() => setSel(null)}>×</button>
                 </div>
               </div>
-            )}
 
-            {sel.memory.status === 'active' && !editing && (
-              <button className="mem-forget" onClick={() => void forget(sel.memory.id)}>forget this</button>
-            )}
-          </aside>
-        ) : (
-          <aside className="mem-detail mem-detail-empty">
-            <div className="dim">select a memory to see its lineage</div>
-          </aside>
-        )}
-      </div>
+              <blockquote className="mem-quote">“{sel.belief.claim}”</blockquote>
+
+              {sel.belief.mediaRef && (
+                <img className="mem-media" alt="what the bot saw when it formed this belief"
+                  src={`/api/perception/memory/media/${encodeURIComponent(bot)}/${sel.belief.mediaRef}`} />
+              )}
+
+              <div className="mem-axes-full">
+                <Axis label="confidence" value={sel.belief.confidence} tone="var(--accent)"
+                  d={delta(sel.ops, (o) => o.confBefore, (o) => o.confAfter)}
+                  points={trail(sel.ops, (o) => o.confAfter)} />
+                <Axis label="importance" value={sel.belief.importance} tone="var(--good)"
+                  d={delta(sel.ops, (o) => o.impBefore, (o) => o.impAfter)}
+                  points={trail(sel.ops, (o) => o.impAfter)} />
+              </div>
+
+              <dl className="mem-kv">
+                <dt>kind</dt><dd>{sel.belief.type}{sel.belief.subject ? ` · ${sel.belief.subject}` : ''}</dd>
+                <dt>source</dt><dd>{sel.belief.derivation === 'observed' ? 'someone told it' : 'worked out from perception'}</dd>
+                <dt>status</dt><dd className={`st-${sel.belief.status}`}>{sel.belief.status}</dd>
+                <dt>learned</dt><dd title={new Date(sel.belief.createdAt).toLocaleString()}>{relTime(sel.belief.createdAt, now)}</dd>
+                <dt>in effect</dt><dd title={new Date(sel.belief.validFrom).toLocaleString()}>
+                  from {relTime(sel.belief.validFrom, now)}
+                  {sel.belief.validTo
+                    ? <> until <span className="warn">{relTime(sel.belief.validTo, now)}</span></>
+                    : <span className="dim"> · still current</span>}
+                </dd>
+                <dt>recalled</dt><dd>{sel.belief.lastRecalledAt ? relTime(sel.belief.lastRecalledAt, now) : <span className="dim">never</span>}</dd>
+                <dt>embedding</dt><dd>{sel.belief.embedModel
+                  ? <span className="mono">{sel.belief.embedModel}</span>
+                  : <span className="dim">not embedded yet — queued for the next tick</span>}</dd>
+                {sel.belief.supersedes && (
+                  <><dt>supersedes</dt>
+                    <dd><button className="mem-link mono" onClick={() => void inspect(sel.belief.supersedes!)}>
+                      {sel.belief.supersedes.slice(0, 8)}…</button></dd></>
+                )}
+              </dl>
+
+              <div className="mem-detail-eyebrow">lineage</div>
+              {sel.lineage.length === 0
+                ? <div className="dim mem-lin-empty">told directly — no perception source</div>
+                : <ul className="mem-lin">{sel.lineage.map((e, i) =>
+                    <li key={i} className="mono">{e.sourceKind}<span className="dim">:</span>{e.sourceId}</li>)}</ul>}
+
+              <div className="mem-detail-eyebrow">history</div>
+              <ul className="mem-ops-mini">
+                {sel.ops.map((o, i) => (
+                  <li key={i}>
+                    <span className={`mem-op op-${o.op}`}>{o.op}</span>
+                    <span className="dim mono">{o.actor}</span>
+                    <span className="dim">{relTime(o.ts, now)}</span>
+                    {o.note && <span className="mem-op-note">{o.note}</span>}
+                  </li>
+                ))}
+              </ul>
+
+              {editing && (
+                <div className="mem-edit">
+                  <textarea className="mem-edit-claim" value={edit.claim}
+                    onChange={(e) => setEdit({ ...edit, claim: e.target.value })} />
+                  <div className="row">
+                    <input className="mem-form-sm" placeholder="subject" value={edit.subject}
+                      onChange={(e) => setEdit({ ...edit, subject: e.target.value })} />
+                    <button className="primary" onClick={() => void submitEdit()}>save (supersede)</button>
+                    <button className="mini ghost" onClick={() => setEditing(false)}>cancel</button>
+                  </div>
+                </div>
+              )}
+
+              {sel.belief.status === 'active' && !editing && (
+                <button className="mem-forget" onClick={() => void forget(sel.belief.id)}>forget this</button>
+              )}
+            </aside>
+          ) : (
+            <aside className="mem-detail mem-detail-empty">
+              <div className="dim">select a belief to see its axes, evidence, and history</div>
+            </aside>
+          )}
+        </div>
+      </>}
+
+      {tab === 'ops' && (
+        <div className="mem-ops-wrap">
+          <div className="mem-chips">
+            <button className={`mem-chip ${!opFilter ? 'on' : ''}`} onClick={() => setOpFilter('')}>all ops</button>
+            {['remember', 'revise', 'reinforce', 'forget', 'merge', 'purge', 'migrate'].map((o) => (
+              <button key={o} className={`mem-chip ${opFilter === o ? 'on' : ''}`}
+                onClick={() => setOpFilter((p) => (p === o ? '' : o))}>{o}</button>
+            ))}
+            <span className="mem-chip-sep" />
+            <input className="mem-form-sm" placeholder="actor" value={actorFilter}
+              onChange={(e) => setActorFilter(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void loadOps(); }} />
+            <button className="mini" onClick={() => void loadOps()}>refresh</button>
+          </div>
+          <table className="mem-ops">
+            <tbody>
+              {ops.length === 0 && <tr><td className="dim">no operations recorded</td></tr>}
+              {ops.map((o, i) => (
+                <tr key={i} className={o.note.startsWith('rejected:') ? 'rejected' : ''}>
+                  <td className="dim nowrap">{relTime(o.ts, now)}</td>
+                  <td><span className={`mem-op op-${o.op}`}>{o.op}</span></td>
+                  <td className="mono dim nowrap">{o.actor}</td>
+                  <td className="mono">
+                    {o.beliefId !== '-'
+                      ? <button className="mem-link mono" onClick={() => { setTab('beliefs'); void inspect(o.beliefId); }}>{o.beliefId.slice(0, 8)}</button>
+                      : <span className="dim">—</span>}
+                  </td>
+                  <td className="mem-op-axes mono dim">
+                    {o.confBefore != null && o.confAfter != null && o.confBefore !== o.confAfter
+                      && <span>conf {o.confBefore.toFixed(2)}→{o.confAfter.toFixed(2)}</span>}
+                    {o.impBefore != null && o.impAfter != null && o.impBefore !== o.impAfter
+                      && <span> imp {o.impBefore.toFixed(2)}→{o.impAfter.toFixed(2)}</span>}
+                  </td>
+                  <td className="mem-op-note">{o.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === 'curator' && (
+        <div className="mem-curator">
+          <p className="dim mem-cur-intro">
+            The curator reads every belief and proposes what to forget or merge. It runs DRY first —
+            nothing changes until you apply it. Beliefs someone told the bot can be merged but never
+            auto-forgotten, and a single pass can never forget more than 40% of the store.
+          </p>
+          <div className="row">
+            <button className="primary" disabled={!!busy || !bot} onClick={() => void curate(true)}>
+              {busy === 'dry-run' ? 'thinking…' : 'dry run'}
+            </button>
+            <button className="mini" disabled={!run || !!busy || !run.plan.decisions.length}
+              onClick={() => void curate(false)}>
+              {busy === 'applying' ? 'applying…' : `apply ${run?.plan.decisions.length ?? 0} decision${run?.plan.decisions.length === 1 ? '' : 's'}`}
+            </button>
+            <button className="mini ghost" disabled={!!busy || !bot} title="retire derived beliefs the admission gate would refuse today"
+              onClick={() => { setBusy('pruning'); void api.post(`/perception/memory/prune?bot=${encodeURIComponent(bot)}&dry=0`, {})
+                .then(() => load()).finally(() => setBusy('')); }}>
+              {busy === 'pruning' ? 'pruning…' : 'prune below gate'}
+            </button>
+            <button className="mini ghost" disabled={!!busy || !bot} title="run the curator over the WHOLE store, not just one batch"
+              onClick={() => { setBusy('sweeping'); void api.post<SweepRun>(`/perception/memory/sweep?bot=${encodeURIComponent(bot)}&dry=1`, {})
+                .then((r) => setRun(sweepAsRun(r))).then(() => load()).finally(() => setBusy('')); }}>
+              {busy === 'sweeping' ? 'sweeping…' : 'sweep (dry)'}
+            </button>
+          </div>
+
+          {run && <>
+            {run.applied && <div className="mem-applied">
+              applied — forgot {run.applied.forgotten}, merged {run.applied.merged}, kept {run.applied.kept}
+            </div>}
+            <div className="mem-detail-eyebrow">proposed</div>
+            {run.plan.decisions.length === 0
+              ? <div className="dim">nothing proposed — the store looks tidy</div>
+              : <ul className="mem-decisions">{run.plan.decisions.map((d, i) => (
+                <li key={i}>
+                  <span className={`mem-op op-${d.action}`}>{d.action}</span>
+                  <span className="mono dim">{d.ids.map((x) => x.slice(0, 8)).join(' + ')}</span>
+                  {d.claim && <span className="mem-dec-claim">→ “{d.claim}”</span>}
+                  {d.reason && <span className="dim mem-dec-why">{d.reason}</span>}
+                </li>
+              ))}</ul>}
+
+            {run.plan.refusals.length > 0 && <>
+              <div className="mem-detail-eyebrow">refused by the guards</div>
+              <ul className="mem-decisions refused">{run.plan.refusals.map((r, i) => (
+                <li key={i}>
+                  <span className={`mem-op op-${r.decision.action}`}>{r.decision.action}</span>
+                  <span className="mono dim">{r.decision.ids.map((x) => x.slice(0, 8)).join(' + ')}</span>
+                  <span className="mem-dec-why bad">{r.why}</span>
+                </li>
+              ))}</ul>
+            </>}
+          </>}
+        </div>
+      )}
     </section>
   );
 }
@@ -282,10 +608,24 @@ const CSS = `
   text-transform: uppercase; letter-spacing: .1em; }
 .mem-botpick select { min-width: 160px; }
 
-.mem-bar { display: flex; gap: 8px; align-items: center; margin: 6px 0 12px; }
+.mem-strip { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 10px 0 4px;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-2);
+  font-size: 12px; color: var(--dim); }
+.mem-stat b { color: var(--fg); font-weight: 600; }
+.mem-strip-sep { flex: 1; }
+.mem-strip .warn { color: var(--warn); }
+
+.mem-tabs { display: flex; gap: 4px; margin: 12px 0 10px; border-bottom: 1px solid var(--line); }
+.mem-tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+  padding: 6px 12px; color: var(--dim); cursor: pointer; font-size: 13px; }
+.mem-tab.on { color: var(--fg); border-bottom-color: var(--accent); box-shadow: none; }
+
+.mem-bar { display: flex; gap: 8px; align-items: center; margin: 6px 0 8px; }
 .mem-search { flex: 1; }
 .mem-ghost { background: transparent; }
 .mem-add-btn { background: var(--panel-2); white-space: nowrap; }
+.mem-ranknote { font-size: 11px; color: var(--dim); margin-bottom: 10px; }
+.mem-ranknote .warn { color: var(--warn); }
 
 .mem-chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .mem-chip { font-size: 12px; padding: 3px 11px; border-radius: 20px; color: var(--dim);
@@ -303,38 +643,67 @@ const CSS = `
 .mem-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px;
   padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-2); }
 .mem-form-claim { flex: 1; min-width: 220px; }
-.mem-form-sm { width: 92px; }
+.mem-form-sm { width: 110px; }
+.mem-form-note { font-size: 11px; }
 
-.mem-body { display: grid; grid-template-columns: 1fr 340px; gap: 16px; align-items: start; }
-@media (max-width: 860px) { .mem-body { grid-template-columns: 1fr; } }
+.mem-body { display: grid; grid-template-columns: 1fr 360px; gap: 16px; align-items: start; }
+@media (max-width: 900px) { .mem-body { grid-template-columns: 1fr; } }
 
 .mem-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.mem-list-count { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .1em; margin-bottom: 2px; }
 .mem-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
-  padding: 11px 14px; border: 1px solid var(--line); border-left: 3px solid transparent;
+  padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid transparent;
   border-radius: var(--radius); background: linear-gradient(180deg, var(--panel), var(--bg-2));
   cursor: pointer; transition: transform .12s, border-color .12s, box-shadow .12s; }
 .mem-row:hover { transform: translateY(-1px); border-color: #5db8ff44; box-shadow: var(--glow); }
 .mem-row.sel { border-left-color: var(--accent); background: var(--panel-2); box-shadow: none; }
 .mem-row.st-forgotten, .mem-row.st-revised { opacity: .55; }
+.mem-row.below { opacity: .5; }
+
+.mem-cut { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; font-size: 10px;
+  color: var(--dim); text-transform: uppercase; letter-spacing: .1em; }
+.mem-cut::before, .mem-cut::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 
 .mem-pill { flex: none; font-size: 10px; padding: 1px 8px; border-radius: 20px; border: 1px solid var(--line); }
+.mem-src { flex: none; font-size: 9px; text-transform: uppercase; letter-spacing: .06em; }
+.mem-src.observed { color: var(--good); }
+.mem-src.derived { color: var(--dim); }
 .mem-claim { flex: 1; min-width: 0; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-cam { flex: none; font-size: 11px; }
 .mem-subj-tag { flex: none; font-size: 11px; color: var(--accent-2); }
 .mem-status { flex: none; font-size: 9px; text-transform: uppercase; letter-spacing: .06em; }
 .mem-status.revised { color: var(--warn); }
 .mem-status.forgotten { color: var(--bad); }
-.mem-conf { flex: none; width: 40px; height: 4px; border-radius: 3px; background: #ffffff10; overflow: hidden; }
-.mem-conf-bar { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.mem-score { flex: none; font-size: 11px; color: var(--accent); width: 30px; text-align: right; }
+
+.mem-axes { flex: none; display: flex; flex-direction: column; gap: 2px; width: 40px; }
+.mem-mini-axis { height: 3px; border-radius: 3px; background: #ffffff10; overflow: hidden; }
+.mem-mini-bar { display: block; height: 100%; border-radius: 3px; }
+.mem-mini-bar.conf { background: var(--accent); }
+.mem-mini-bar.imp { background: var(--good); }
+
+.mem-parts { display: flex; gap: 10px; flex-wrap: wrap; padding: 8px 14px 10px; }
+.mem-part { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--dim); }
+.mem-part-bar { width: 40px; height: 3px; background: #ffffff10; border-radius: 3px; overflow: hidden; }
+.mem-part-bar span { display: block; height: 100%; background: var(--accent); }
+.mem-part-v { color: var(--fg); }
 
 .mem-detail { position: sticky; top: 0; border: 1px solid var(--line); border-radius: var(--radius);
   background: linear-gradient(180deg, var(--panel), var(--bg-2)); padding: 16px 18px; display: flex;
-  flex-direction: column; gap: 10px; }
+  flex-direction: column; gap: 10px; max-height: calc(100vh - 40px); overflow-y: auto; }
 .mem-detail-empty { align-items: center; justify-content: center; min-height: 120px; text-align: center; }
 .mem-detail-top { display: flex; align-items: center; justify-content: space-between; }
 .mem-detail-actions { display: flex; gap: 6px; }
 .mem-detail-eyebrow { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .12em; }
 .mem-quote { margin: 0; font-size: 16px; line-height: 1.5; color: var(--fg); font-weight: 500; }
+.mem-media { width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+
+.mem-axes-full { display: flex; gap: 16px; flex-wrap: wrap; }
+.mem-axis { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+.mem-axis-label { color: var(--dim); }
+.mem-axis-val { color: var(--fg); font-weight: 600; }
+.mem-axis-d.up { color: var(--good); }
+.mem-axis-d.down { color: var(--warn); }
+.mem-spark { display: block; }
 
 .mem-kv { display: grid; grid-template-columns: 78px 1fr; gap: 4px 10px; margin: 0; font-size: 12px; }
 .mem-kv dt { color: var(--dim); }
@@ -344,12 +713,37 @@ const CSS = `
 .mem-link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; }
 
 .mem-lin { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.mem-lin li { font-size: 11px; color: var(--accent-2); padding-left: 10px; border-left: 2px solid #8f7bff44; }
+.mem-lin li { font-size: 11px; color: var(--accent-2); padding-left: 10px; border-left: 2px solid #8f7bff44;
+  word-break: break-all; }
 .mem-lin-empty { font-size: 12px; }
 
-.mem-edit { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
-.mem-edit-claim { width: 100%; resize: vertical; min-height: 56px; background: var(--bg); color: var(--fg);
-  border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
+.mem-ops-mini { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.mem-ops-mini li { display: flex; gap: 6px; align-items: baseline; font-size: 11px; flex-wrap: wrap; }
+.mem-op { font-size: 9px; text-transform: uppercase; letter-spacing: .06em; padding: 1px 6px;
+  border-radius: 20px; border: 1px solid var(--line); color: var(--dim); }
+.mem-op.op-remember { color: var(--good); border-color: #4ade8044; }
+.mem-op.op-revise, .mem-op.op-merge { color: var(--warn); border-color: #f5a52344; }
+.mem-op.op-forget, .mem-op.op-purge { color: var(--bad); border-color: #ff6b8144; }
+.mem-op.op-reinforce { color: var(--accent); border-color: #5db8ff44; }
+.mem-op-note { color: var(--dim); }
+
+.mem-ops-wrap { display: flex; flex-direction: column; gap: 8px; }
+.mem-ops { width: 100%; border-collapse: collapse; font-size: 12px; }
+.mem-ops td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+.mem-ops tr.rejected .mem-op-note { color: var(--warn); }
+.mem-ops .nowrap { white-space: nowrap; }
+.mem-op-axes span { margin-right: 6px; }
+
+.mem-curator { display: flex; flex-direction: column; gap: 12px; max-width: 900px; }
+.mem-cur-intro { font-size: 12px; line-height: 1.6; margin: 0; }
+.mem-applied { font-size: 12px; color: var(--good); }
+.mem-decisions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mem-decisions li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 12px;
+  padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-2); }
+.mem-decisions.refused li { border-color: #ff6b8133; }
+.mem-dec-claim { color: var(--fg); }
+.mem-dec-why { font-size: 11px; }
+.mem-dec-why.bad { color: var(--bad); }
 
 .mem-forget { align-self: flex-start; background: transparent; color: var(--bad); border-color: #ff6b8155;
   font-size: 12px; padding: 5px 12px; }

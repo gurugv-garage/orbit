@@ -1238,8 +1238,18 @@ export class BotBrainSession {
     // only — coherence-layer.md step 1): idle remarks authored from raw mush were the
     // out-of-place-line generator. User turns keep the full raw tail (a conversation
     // may reference anything just heard, including the shaky bits).
-    try { grounding = this.#d.getGrounding?.()?.forBot(this.bot, { coherent: this.#triggerKind === 'self' }); }
-    catch (err) { this.#d.log?.(`[brain] ${this.bot}: grounding failed (ignored): ${String(err)}`); }
+    //
+    // `query` = what was just said, which is how the durable-belief half of the
+    // block finds what's RELEVANT rather than merely recent (memory-v2 §5.2).
+    // Self-thoughts have no utterance and pass none. Awaited, but bounded: the
+    // embed inside is capped (~300ms) and degrades to a query-less ranking, so
+    // this stays off the turn's critical path in the way that matters.
+    try {
+      grounding = await this.#d.getGrounding?.()?.forBot(this.bot, {
+        coherent: this.#triggerKind === 'self',
+        query: this.#triggerKind === 'self' ? undefined : req.trigger?.text,
+      });
+    } catch (err) { this.#d.log?.(`[brain] ${this.bot}: grounding failed (ignored): ${String(err)}`); }
     // HEARING-IDENTITY (voice fingerprint): who the CURRENT utterance sounded like —
     // deliberately separate from who the bot SEES (the identity/face records inside
     // the grounding). A confident voice match names the interlocutor; an unmatched

@@ -13,7 +13,7 @@
  * the browser console subscribes (undirected `state`) and renders a panel.
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Bus } from '../../core/bus.js';
 import { json } from '../../core/http.js';
@@ -35,10 +35,17 @@ import { PerceiveStore, type PerceivePayload } from './perceive.js';
 import { TakeStore } from './takes.js';
 import { summarize, geminiText, stitch, summaryModelId, setSummaryModel } from './summarizer.js';
 import { pref, setPref } from './prefs.js';
-import { buildGrounding, memoryGroundingSlice, presentRelevantBeliefs, type LastSummary, isSalient } from './grounding.js';
+import { buildGrounding, presentRelevantBeliefs, type LastSummary, isSalient } from './grounding.js';
 import { SidecarSupervisor } from './sidecars.js';
-import { MemoryStore, type MemoryRow, type MemoryType, type RecallFilter, type LineageEdge } from './memory/store.js';
+import {
+  BeliefStore, type Belief, type BeliefType, type LineageEdge, type OpKind, BELIEF_TYPES,
+} from './memory/belief.js';
 import { geminiEmbedder } from './memory/embedder.js';
+import { localEmbedder, localEmbedStatus } from './memory/local-embedder.js';
+import { rankBeliefs, passiveSlice, renderBeliefSlice, type RankHints, type Ranked } from './memory/ranker.js';
+import { admitTold, admitExtracted, parseExtraction, pruneBelowGate, IMPORTANCE_GATE, EXTRACT_SYSTEM } from './memory/admission.js';
+import { MemoryMaintenance } from './memory/maintenance.js';
+import { apply as applyCuratorPlan, type CuratorPlan } from './memory/curator.js';
 import { startGateWatcher, type RaisedThought } from './attention/gate-watcher.js';
 import { startAutoSummarizer } from './auto-summarizer.js';
 import { summarySchedule, setSummarySchedule } from './auto-summarizer.js';
@@ -54,6 +61,23 @@ import {
 import { sttEngineStatus, setSttEngine } from './sidecars.js';
 import { Gallery } from './face/gallery.js';
 import { describeFace, describeAllFaces, type DetectedFace } from './face/recognizer.js';
+
+/**
+ * WHICH text embedder backs belief recall — 'local' (in-process MiniLM) or
+ * 'gemini' (remote). A durable perception pref, exactly like the vision and STT
+ * engine choices: set from the console, survives a restart, and seeded from
+ * MEMORY_EMBEDDER only as a deployment default (pref > env > code).
+ */
+export function memoryEmbedderChoice(): 'local' | 'gemini' {
+  return pref('memory.embedder', process.env.MEMORY_EMBEDDER === 'gemini' ? 'gemini' : 'local') as 'local' | 'gemini';
+}
+
+/** Where a belief's evidence image lives (memory-v2 §3.5) — owned by the belief,
+ *  deleted when it is purged, so it can't rot like a pointer into the obs
+ *  turn-images or the 48h search shots would. */
+export function beliefMediaDir(botId: string): string {
+  return dataPath('memory-media', botId);
+}
 
 /** A base64 JPEG (the bot's on-device camera frame) → its face descriptor. */
 async function describeBase64(b64: string): Promise<number[] | null> {
@@ -213,10 +237,19 @@ export function getFaceTools(): FaceToolsApi | undefined {
  * Returns undefined when nothing has been perceived yet (a cold bot).
  */
 export interface PerceptionGroundingApi {
-  /** the grounding block for `botId` right now, or undefined if there's nothing. */
-  /** `coherent` (coherence-layer.md step 1): salient-events-only tail — the
-   *  self-thought variant. Conversations omit it and get the full raw tail. */
-  forBot(botId: string, opts?: { coherent?: boolean }): string | undefined;
+  /**
+   * The grounding block for `botId` right now, or undefined if there's nothing.
+   *
+   * ASYNC as of memory-v2: the passive belief slice embeds `query` (the turn's
+   * trigger utterance) so it can surface what's RELEVANT to what was just said,
+   * not merely what was written most recently. The embed is capped at ~300ms and
+   * falls back to a query-less ranking, so a turn is never blocked on it; the
+   * episodic half of the block is still assembled synchronously in-process.
+   *
+   * `coherent` (coherence-layer.md step 1): salient-events-only tail — the
+   * self-thought variant. Conversations omit it and get the full raw tail.
+   */
+  forBot(botId: string, opts?: { coherent?: boolean; query?: string }): Promise<string | undefined>;
   /**
    * FORCE a fresh summary of the live moment NOW (docs/perception-to-brain.md 3.2
    * `force_get_current`): flush the in-flight tail (open utterance + a one-shot
@@ -397,89 +430,43 @@ async function trimSpanDigest(records: SnapshotRecord[]): Promise<string> {
   } catch { return ''; }
 }
 
-/** The fact-extraction prompt (§7c unified memory — the summarizer's SECOND output, apart from the
- *  digest). At the same trim pass, pull out DURABLE FACTS worth remembering ("Guru prefers tea",
- *  "the standup is at 5pm") — not "what happened this hour" (that's the digest) but "what's true /
- *  worth keeping as a queryable fact". Faithful: only facts the perception actually supports; a
- *  quiet/empty span yields none. Returns strict JSON so we can store structured beliefs. */
-const FACT_EXTRACT_SYSTEM = [
-  'You are a personal robot deciding what, from a stretch of your perception, is worth REMEMBERING',
-  'as a durable fact — the kind of thing still true and useful long after this hour is forgotten.',
-  '',
-  'REMEMBER mostly about PEOPLE and what passes between you and them: a person\'s name, a preference',
-  'or habit they reveal, their role, a relationship, a commitment or plan, something they asked or',
-  'told you, how an interaction went. That is what a companion keeps. Do NOT catalogue the SCENERY —',
-  'furniture, room layout, lights, windows, fixtures are not facts worth a memory; skip them.',
-  '',
-  'ADDRESSED vs OVERHEARD: speech tagged "[→ TO YOU]" was said to you — a real interaction worth',
-  'remembering. Speech tagged "[overheard — not to you]" is room chatter / a video / another',
-  'conversation you were NOT part of — do NOT store it as a fact about your relationship with',
-  'anyone, and do NOT record its content as something someone told YOU. At most, an overheard',
-  'stretch is context ("someone was doing a workout nearby"), never a fact you were told.',
-  '',
-  'FAITHFULNESS IS EVERYTHING — this becomes permanent memory, so a wrong fact is a false belief you',
-  'will carry for weeks. VISION is a SMALL model that HALLUCINATES objects (it notoriously invents',
-  '"gymnastic rings / a pull-up bar / exercise apparatus" from straps, hooks, or cables). NEVER store',
-  'a fact that rests on a single vision line, or on vision alone — a durable fact needs speech or',
-  'repeated, consistent evidence. When unsure, DON\'T remember it. An empty list is the common,',
-  'correct answer for a quiet or ordinary stretch. Never invent.',
-  '',
-  'Return STRICT JSON only, no prose: {"facts":[{"subject":"<short entity, e.g. guru>","claim":',
-  '"<the durable fact, e.g. prefers tea>","confidence":<0..1>}]}. subject is a short normalized tag',
-  '(a person\'s name where possible); confidence is conservative — 0.4–0.7 typical, only speech-',
-  'corroborated facts go higher.',
-].join('\n');
-
-/** Extract durable facts from an aged-out span and store them (§7c unified memory). The summarizer's
- *  second output — runs in the SAME trim pass as the digest, ONE checkpoint. Append + LIGHT DEDUP:
- *  for each candidate, look for a near-duplicate on the same subject already in the store; if found,
- *  revise it (keeps the store self-maintaining without a separate reconcile job); else remember it.
- *  Best-effort and non-throwing — a failure must never block trim/compression. Injected into
- *  selfCompressAndTrim so retention.ts stays free of Gemini/store deps. */
-async function extractFactsFromSpan(records: SnapshotRecord[], memory: MemoryStore): Promise<number> {
+/**
+ * Extract durable BELIEFS from an aged-out span and admit them (memory-v2 §4.2).
+ * The summarizer's second output — same trim pass as the digest, one checkpoint.
+ *
+ * v2 changes two things about what leaves this function: the model scores an
+ * IMPORTANCE alongside confidence (so "asked me what time it is" can be certain
+ * AND worthless, and gets dropped at the gate instead of becoming a permanent
+ * belief), and every candidate carries the span's LINEAGE, so `inspect_memory`
+ * can name the perception a claim came from instead of calling it something the
+ * user said. The prompt, the gate, and the direction rules all live in
+ * memory/admission.ts — testable without a station.
+ *
+ * Best-effort and non-throwing: a failure must never block trim/compression.
+ */
+async function extractBeliefsFromSpan(records: SnapshotRecord[], store: BeliefStore): Promise<number> {
   try {
     const raw = records.filter((r) => r.source?.kind !== 'summary');
-    if (raw.length < 3) return 0; // too thin to yield a durable fact
+    if (raw.length < 3) return 0; // too thin to yield a durable belief
     const botId = raw[0]!.botId;
     const transcript = stitch(raw);
     const out = await geminiText(
-      `${FACT_EXTRACT_SYSTEM}\n\n=== PERCEPTION TIMELINE (span) ===\n${transcript}\n\n=== JSON ===`,
-      botId, 'fact-extract',
+      `${EXTRACT_SYSTEM}\n\n=== PERCEPTION TIMELINE (span) ===\n${transcript}\n\n=== JSON ===`,
+      botId, 'belief-extract',
     );
-    const m = out.match(/\{[\s\S]*\}/);
-    if (!m) return 0;
-    let facts: Array<{ subject?: string; claim?: string; confidence?: number }> = [];
-    try { facts = (JSON.parse(m[0]) as { facts?: typeof facts }).facts ?? []; } catch { return 0; }
-    let stored = 0;
-    for (const f of facts) {
-      const claim = (f.claim || '').trim();
-      if (!claim) continue;
-      const subject = (f.subject || '').trim().toLowerCase();
-      const confidence = typeof f.confidence === 'number' ? Math.max(0, Math.min(1, f.confidence)) : 0.5;
-      // LIGHT DEDUP: semantic recall on the same subject; a close claim → revise, else remember.
-      let dupId: string | undefined;
-      try {
-        const hits = await memory.recall({ botId, subject: subject || undefined, query: claim, limit: 3 });
-        dupId = hits.find((h) => sameFact(h.claim, claim))?.id;
-      } catch { /* recall best-effort */ }
-      try {
-        if (dupId) { await memory.revise(dupId, { claim, confidence }); }
-        else { await memory.remember({ botId, type: 'fact', subject: subject || undefined, claim, confidence, derivation: 'derived' }); }
-        stored++;
-      } catch { /* store best-effort */ }
+    // LINEAGE: the span's own records (capped) — coarse but honest. Asking the
+    // model for per-claim evidence would bloat the prompt for a precision we
+    // don't need; what matters is that the trail exists at all.
+    const lineage: LineageEdge[] = raw.slice(-8).map((r) => ({
+      sourceKind: 'snapshot', sourceId: `${r.source.kind}@${r.interval.from}`,
+    }));
+    const tally = admitExtracted(store, botId, parseExtraction(out), lineage);
+    if (tally.rejected) {
+      console.log(`[memory] ${botId}: extraction admitted ${tally.stored} new / ${tally.reinforced} reinforced`
+        + ` / ${tally.revised} revised, dropped ${tally.rejected} below the bar`);
     }
-    return stored;
+    return tally.stored + tally.revised;
   } catch { return 0; }
-}
-
-/** Cheap near-duplicate test for two fact claims (light dedup — not a full reconcile). Normalizes
- *  and checks token-overlap; a high overlap on the same subject means "the same fact, refresh it". */
-function sameFact(a: string, b: string): boolean {
-  const norm = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2));
-  const A = norm(a), B = norm(b);
-  if (!A.size || !B.size) return false;
-  let inter = 0; for (const w of A) if (B.has(w)) inter++;
-  return inter / Math.min(A.size, B.size) >= 0.6;
 }
 
 /** The live PerceptionGroundingApi (set when the perception module inits). */
@@ -496,14 +483,21 @@ export function getPerceptionGrounding(): PerceptionGroundingApi | undefined {
  * FaceToolsApi). A `memoryHit` carries the lineage inline for inspect.
  */
 export interface MemoryApi {
-  recall(f: RecallFilter): Promise<MemoryRow[]>;
-  inspect(id: string): { memory: MemoryRow; lineage: LineageEdge[] } | undefined;
-  remember(m: { botId: string; type: MemoryType; subject?: string; claim: string; confidence?: number }): Promise<string>;
-  update(id: string, patch: { claim?: string; confidence?: number; subject?: string }): Promise<string | null>;
-  forget(id: string): boolean;
+  /** RANKED recall (memory-v2 §5.1): hints boost, they never filter — so a
+   *  wrong `type` guess reorders the answer instead of emptying it. */
+  recall(botId: string, query?: string, hints?: RankHints, limit?: number): Promise<Array<Ranked<Belief>>>;
+  inspect(botId: string, id: string): { belief: Belief; lineage: LineageEdge[] } | undefined;
+  remember(t: { botId: string; type?: BeliefType; subject?: string; claim: string; mediaRef?: string; actor: string }):
+    { action: string; id?: string; reason?: string };
+  update(botId: string, id: string, patch: { claim?: string; subject?: string; importance?: number }, actor: string): string | null;
+  forget(botId: string, id: string, actor: string): boolean;
+  /** Model-facing `[8-char]` handle → live id, following revisions/merges forward. */
+  resolveId(botId: string, handle: string): string | undefined;
   subjects(botId: string): string[];
-  recent(botId: string, limit?: number): MemoryRow[];
+  recent(botId: string, limit?: number): Belief[];
   count(botId: string): number;
+  /** Absolute path of a belief's evidence image (§3.5). */
+  mediaPath(botId: string, basename: string): string;
 }
 
 const memoryRef: { current?: MemoryApi } = {};
@@ -511,11 +505,22 @@ const memoryRef: { current?: MemoryApi } = {};
 export function getMemoryApi(): MemoryApi | undefined {
   return memoryRef.current;
 }
-/** The live MemoryStore (for the console's memory inspector REST routes). */
-const memoryStoreRef: { current?: MemoryStore } = {};
-export function getMemoryStore(): MemoryStore | undefined {
-  return memoryStoreRef.current;
+/** The live BeliefStore (the console's memory inspector REST routes). */
+const beliefStoreRef: { current?: BeliefStore } = {};
+export function getBeliefStore(): BeliefStore | undefined {
+  return beliefStoreRef.current;
 }
+
+/** Set by the perception module at init; called by the CONDUCTOR's
+ *  `consolidation` behaviour (memory-v2 §4.10) — heavy memory upkeep runs only
+ *  in the idle windows the conductor already governs for this bot. */
+export let setConsolidationAllowed: (botId: string, on: boolean) => void = () => {};
+/** One maintenance tick for a bot (`force` = the console's Run-now). */
+export let runMemoryMaintenance: (botId: string, force?: boolean) => Promise<unknown> = async () => undefined;
+/** One curator pass; `dry` returns the plan without applying it. */
+export let runMemoryCurator: (botId: string, dry: boolean) => Promise<unknown> = async () => undefined;
+/** Switch the belief embedder live (persisted; the store re-embeds itself). */
+export let setMemoryEmbedder: (choice: string) => 'local' | 'gemini' = () => 'local';
 
 /** RUNTIME state of the AUDIO ENRICHER (Gemini) — flippable live from the Perception Studio
  *  (GET/POST /api/perception/enricher). The enricher is ALWAYS ON (it's
@@ -827,9 +832,80 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       writeFileSync(LAST_SUMMARY_FILE, JSON.stringify(Object.fromEntries(lastSummary), null, 2));
     } catch (err) { console.warn(`[perception] last-summary persist failed: ${String(err)}`); }
   };
-  // The unified per-bot MEMORY store (Decision 4) — durable sqlite, gemini-embedded
-  // for semantic recall. Backs the recall_memory/inspect/remember/update/forget tools.
-  const memory = new MemoryStore(orbitDb(), geminiEmbedder());
+  // The per-bot BELIEF store (memory-v2) — durable sqlite; vectors are stamped by
+  // the maintenance backfill, never inline on a write. Backs the six memory tools,
+  // the passive grounding slice, and the console.
+  const beliefs = new BeliefStore(orbitDb());
+  // WHICH EMBEDDER — a live, durable choice like the vision and STT engines
+  // (prefs.ts, not env: a console click must survive a restart). LOCAL is the
+  // default: belief claims and recall queries are the contents of someone's
+  // memory, and a 90MB in-process model keeps them on this machine while being
+  // ~50× faster than the remote call. Gemini remains the fallback if the ONNX
+  // can't load, and switching is safe — vectors carry their model id, so the
+  // backfill re-embeds the store automatically (memory-v2 §4.7).
+  const embedderFor = (choice: string) =>
+    (choice === 'gemini' ? geminiEmbedder() : localEmbedder(geminiEmbedder()));
+  let embedder = embedderFor(memoryEmbedderChoice());
+  /** Per-bot flag set by the CONDUCTOR's `consolidation` behaviour: may the heavy
+   *  half of maintenance (embed batches, the curator's LLM pass) run right now?
+   *  The conductor owns WHEN; maintenance owns WHAT (memory-v2 §4.10). */
+  const consolidationAllowed = new Map<string, boolean>();
+  /** The last dry-run plan per bot — what `curate?dry=0` applies, so a human
+   *  approves the decisions they actually saw. */
+  const lastCuratorPlan = new Map<string, CuratorPlan>();
+  /**
+   * Embed a retrieval query under a hard time cap — used by the PULL path
+   * (recall_memory) only. The model has already decided to search there, and a
+   * tool call that takes ~600ms is unremarkable.
+   *
+   * The passive slice deliberately does NOT call this: Gemini embeddings
+   * measured 580–745ms live (2026-08-09), which is a lot to put in front of
+   * every reply, so the per-turn slice uses the ranker's LEXICAL tier instead
+   * (ranker.ts). The cap is generous rather than tight because a cap that
+   * always fires would make semantic recall silently dead — the exact failure
+   * mode this rewrite exists to remove.
+   */
+  const QUERY_EMBED_CAP_MS = 2500;
+  /** The per-TURN cap. Tight on purpose: the local embedder answers in ~9ms, so
+   *  anything slower means the remote fallback is in play and the slice should
+   *  fall back to lexical rather than delay a reply. */
+  const PASSIVE_EMBED_CAP_MS = 120;
+  const embedQueryCapped = async (query?: string, capMs = QUERY_EMBED_CAP_MS): Promise<Float32Array | null> => {
+    const q = (query ?? '').trim();
+    if (!q) return null;
+    return Promise.race([
+      embedder.embed(q).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), capMs).unref?.()),
+    ]);
+  };
+  /**
+   * Embed a JUST-WRITTEN belief in the background — fire-and-forget, never
+   * awaited by the caller (memory-v2 §4.7: writes return the moment the row
+   * lands, and no network call may sit between a person speaking and the bot
+   * answering).
+   *
+   * Without this a new belief is only semantically searchable after the next
+   * maintenance tick — up to 30 minutes, and only once the bot is idle. "Remember
+   * my sister dances" followed a minute later by "what do you know about my
+   * sister?" would find it lexically but not by meaning. This closes that window
+   * to about a second while keeping the write itself synchronous.
+   */
+  const embedSoon = (botId: string, id: string | undefined): void => {
+    if (!id) return;
+    const b = beliefs.get(botId, id);
+    if (!b || b.embedModel === embedder.model) return;
+    void embedder.embed(`${b.subject ? `${b.subject}: ` : ''}${b.claim}`)
+      .then((vec) => { if (vec) beliefs.applyEmbedding(botId, id, vec, embedder.model); })
+      .catch(() => { /* the backfill retries it — never surfaces to the caller */ });
+  };
+
+  const maintenance = new MemoryMaintenance({
+    store: beliefs, embedder,
+    heavyAllowed: (botId) => consolidationAllowed.get(botId) ?? false,
+    curate: (botId, prompt) => geminiText(prompt, botId, 'memory-curator'),
+    deleteMedia: (botId, base) => { try { unlinkSync(`${beliefMediaDir(botId)}/${base}`); } catch { /* gone already */ } },
+    log: (line) => console.log(line),
+  });
   const sidecars = new SidecarSupervisor(); // start/stop the MLX sidecars from the console
   let bus: Bus;
   const gallery = new Gallery(GALLERY_PATH);
@@ -1115,7 +1191,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       // per-turn context block for a bot — last summary (with staleness) + the raw
       // stream since it, from this bot's records. No network; the brain injects it.
       groundingRef.current = {
-        forBot(botId: string, opts?: { coherent?: boolean }): string | undefined {
+        async forBot(botId: string, opts?: { coherent?: boolean; query?: string }): Promise<string | undefined> {
           const now = Date.now();
           // this bot's recent records (the store mixes bots; records are tagged).
           const recent = dropSupersededSpeech(snapshots.list().filter((r) => r.botId === botId && r.source.kind !== 'summary'));
@@ -1126,19 +1202,30 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
             nowIso: isoIst(new Date(now)),
             coherent: opts?.coherent === true,
           });
-          // PASSIVE long-term memory: append a small, confidence-ranked slice of durable
-          // beliefs about WHO IS PRESENT (so the agent knows what it knows without calling
-          // recall_memory). Best-effort + synchronous: read recent active beliefs for this
-          // bot and let the pure slice filter/rank/cap. Present-subject relevance is a
-          // light filter — if we can name who's here, prefer their beliefs.
+          // PASSIVE long-term memory (memory-v2 §5.2): the beliefs most RELEVANT to
+          // what was just said, so the agent knows what it knows without having to
+          // call recall_memory. v1 took the 40 most-recently-WRITTEN rows and sorted
+          // them by confidence — no relevance at all — which is how a told birthday
+          // sat unseen behind six newer, more-confident scraps of chatter.
+          //
+          // The utterance is the query, matched LEXICALLY (ranker.ts): pure code,
+          // no network, so this stays off the turn's critical path. Semantic
+          // matching lives in the recall_memory tool, where waiting is fine.
           let memBlock = '';
           try {
             const present = presentNamesFromRecent(recent);   // names in the latest identity record
-            const rows = memory.recent(botId, 40);            // active beliefs, recent-first
-            const cand = presentRelevantBeliefs(rows, present)
-              .map((m) => ({ subject: m.subject, claim: m.claim, confidence: m.confidence }));
-            memBlock = memoryGroundingSlice(cand);
-          } catch { /* grounding must never fail on the memory read */ }
+            const cand = presentRelevantBeliefs(beliefs.candidates(botId), present);
+            // BOTH relevance signals: lexical always, plus the semantic vector
+            // when the local embedder can produce one inside the cap. This is
+            // affordable per-turn only because the embedder is in-process
+            // (~9ms); with the remote one it degrades to lexical alone.
+            const qv = await embedQueryCapped(opts?.query, PASSIVE_EMBED_CAP_MS);
+            const top = passiveSlice(cand, opts?.query, now, qv);
+            memBlock = renderBeliefSlice(top.map((r) => r.belief));
+            if (top.length) beliefs.touchRecalled(botId, top.map((r) => r.belief.id));
+          } catch (err) {
+            console.warn(`[memory] ${botId}: passive slice failed (ignored): ${String(err)}`);
+          }
 
           const out = [block, memBlock].filter(Boolean).join('\n\n');
           return out || undefined;
@@ -1192,22 +1279,54 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         t.unref?.();
       };
 
-      // MEMORY facade (Decision 4) — the brain's discover/recall/inspect/mutate
-      // surface over the unified store. The brain never imports MemoryStore directly.
-      memoryStoreRef.current = memory;
+      // MEMORY facade (memory-v2 §5.3) — the brain's discover/recall/inspect/mutate
+      // surface. Every entry is BOT-SCOPED (v1's id-only mutators let one bot
+      // forget another's belief and report success), and recall goes through the
+      // ranker, so a `type`/`subject` hint reorders instead of dead-ending.
+      beliefStoreRef.current = beliefs;
       memoryRef.current = {
-        recall: (f) => memory.recall(f),
-        inspect: (id) => {
-          const m = memory.get(id);
-          return m ? { memory: m, lineage: memory.lineage(id) } : undefined;
+        async recall(botId, query, hints, limit) {
+          const qv = await embedQueryCapped(query);
+          const top = rankBeliefs(beliefs.candidates(botId), qv, hints ?? {}, Date.now(), limit ?? 12, query);
+          if (top.length) beliefs.touchRecalled(botId, top.map((r) => r.belief.id));
+          return top;
         },
-        remember: (m) => memory.remember({ ...m, derivation: 'observed' }),
-        update: (id, patch) => memory.revise(id, patch),
-        forget: (id) => memory.forget(id),
-        subjects: (botId) => memory.subjects(botId),
-        recent: (botId, limit) => memory.recent(botId, limit),
-        count: (botId) => memory.count(botId),
+        inspect(botId, id) {
+          const b = beliefs.get(botId, id);
+          return b ? { belief: b, lineage: beliefs.lineage(id) } : undefined;
+        },
+        remember: (t) => {
+          const out = admitTold(beliefs, t, t.actor);
+          embedSoon(t.botId, 'id' in out ? out.id : undefined);   // background, not awaited
+          return out;
+        },
+        update: (botId, id, patch, actor) => {
+          const newId = beliefs.revise(botId, id, patch, actor);
+          embedSoon(botId, newId ?? undefined);
+          return newId;
+        },
+        forget: (botId, id, actor) => beliefs.forget(botId, id, actor),
+        resolveId: (botId, handle) => beliefs.resolveId(botId, handle),
+        subjects: (botId) => beliefs.subjects(botId),
+        recent: (botId, limit) => beliefs.list({ botId, limit }),
+        count: (botId) => beliefs.count(botId),
+        mediaPath: (botId, base) => `${beliefMediaDir(botId)}/${base}`,
       };
+      setMemoryEmbedder = (choice) => {
+        const next = choice === 'gemini' ? 'gemini' : 'local';
+        setPref('memory.embedder', next);
+        embedder = embedderFor(next);
+        maintenance.setEmbedder(embedder);
+        // Nothing else to do: every stored vector carries the model that made it,
+        // so the next maintenance tick re-embeds what no longer matches.
+        console.log(`[memory] embedder → ${next} (store will re-embed on the next tick)`);
+        return next;
+      };
+      // The CONDUCTOR's `consolidation` behaviour flips this (memory-v2 §4.10):
+      // the bot's existing idle system decides when heavy memory work may run.
+      setConsolidationAllowed = (botId, on) => { consolidationAllowed.set(botId, on); };
+      runMemoryMaintenance = (botId, force) => maintenance.tick(botId, force);
+      runMemoryCurator = (botId, dry) => maintenance.runCurator(botId, dry);
 
       // PROACTIVE ATTENTION GATE (Phase 5) — watches the snapshot stream and raises a
       // self-thought when something is worth the robot's attention (arrival / strong
@@ -1229,19 +1348,23 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
 
       // Durable perception retention + SELF-COMPRESSION (§7c). The ONE summarizer pass, at trim,
       // per closed clock-hour, produces TWO outputs (apart from each other, one checkpoint):
-      //   ① trimSpanDigest    → a durable span-summary (COMPRESSES the timeline; replaces aged raw)
-      //   ② extractFactsFromSpan → durable FACTS into the memory store (append + light dedup)
-      // `summarizeSpan` failing keeps the raw for a retry (no hole); fact-extraction is best-effort
-      // (the digest is the contract). This replaces the old separate background curator job — one
-      // pipeline, one checkpoint. Interval env-tunable (accelerate for tests).
+      //   ① trimSpanDigest       → a durable span-summary (COMPRESSES the timeline; replaces aged raw)
+      //   ② extractBeliefsFromSpan → durable BELIEFS into the store (gated + deduped, memory-v2 §4.2)
+      // `summarizeSpan` failing keeps the raw for a retry (no hole); extraction is best-effort
+      // (the digest is the contract). Interval env-tunable (accelerate for tests).
+      //
+      // The SAME timer runs the memory maintenance tick (memory-v2 §4.10) — one
+      // periodic owner for backfill/purge/curator/integrity. Its heavy half waits
+      // for the conductor's idle window; purge + integrity run every tick.
       const trimTimer = setInterval(() => {
         selfCompressAndTrim(
           Date.now(),
           (records) => trimSpanDigest(records),
-          (records) => extractFactsFromSpan(records, memory).then(() => {}),
+          (records) => extractBeliefsFromSpan(records, beliefs).then(() => {}),
         )
           .then((touched) => { if (touched.length) console.log(`[perception] retention self-compress+trim: ${touched.join(',')}`); })
           .catch((err) => console.error('[perception] retention trim failed', err));
+        maintenance.tickAll().catch((err) => console.error('[memory] maintenance tick failed', err));
       }, Number(process.env.PERCEPTION_TRIM_INTERVAL_MS ?? 30 * 60_000));
       (trimTimer as { unref?: () => void }).unref?.();
 
@@ -1616,54 +1739,181 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         return true;
       }
 
-      // ── MEMORY (Decision 4) — the console's memory inspector (4c). bot-scoped. ──
-      // GET /memory?bot=X[&query=&subject=&type=&inactive=1] → recall/list
+      // ── MEMORY v2 — the console's belief inspector. Every route bot-scoped. ──
+      // GET /memory?bot=X[&q=&subject=&type=&inactive=1&order=score]
+      //   order=score → the RANKER's view: exactly what a turn would see, with the
+      //   per-term breakdown, so "why didn't X surface?" is answered by looking.
       if (req.method === 'GET' && subPath === '/memory') {
         const u = new URL(req.url ?? '', 'http://x');
         const bot = u.searchParams.get('bot') ?? '';
         if (!bot) { json(res, 400, { error: 'bot query param required' }); return true; }
-        const rows = await memory.recall({
-          botId: bot,
-          query: u.searchParams.get('query') || undefined,
-          subject: u.searchParams.get('subject') || undefined,
-          type: (u.searchParams.get('type') as MemoryType) || undefined,
-          includeInactive: u.searchParams.get('inactive') === '1',
-          limit: Number(u.searchParams.get('limit') ?? 50),
+        const q = u.searchParams.get('q') || u.searchParams.get('query') || '';
+        const subject = u.searchParams.get('subject') || undefined;
+        const type = (u.searchParams.get('type') as BeliefType) || undefined;
+        const limit = Number(u.searchParams.get('limit') ?? 50);
+        const base = {
+          count: beliefs.count(bot), subjects: beliefs.subjects(bot),
+          coverage: beliefs.embedCoverage(bot, embedder.model), embedModel: embedder.model,
+          types: BELIEF_TYPES,
+        };
+        if (u.searchParams.get('order') === 'score' || q) {
+          const qv = await embedQueryCapped(q);
+          const ranked = rankBeliefs(beliefs.candidates(bot), qv, { subject, type }, Date.now(), limit, q);
+          json(res, 200, {
+            ...base, ranked: true, embeddedQuery: !!qv,
+            passiveCut: { topK: 6, minScore: 0.35 },
+            beliefs: ranked.map((r) => ({ ...r.belief, vector: undefined, score: r.score, parts: r.parts })),
+          });
+          return true;
+        }
+        json(res, 200, {
+          ...base, ranked: false,
+          beliefs: beliefs.list({ botId: bot, subject, type, limit, includeInactive: u.searchParams.get('inactive') === '1' }),
         });
-        json(res, 200, { count: memory.count(bot), subjects: memory.subjects(bot), memories: rows });
         return true;
       }
-      // GET /memory/item/:id → one memory + its lineage (the "why" view)
+      // GET /memory/embedder → { choice, model, state } · POST {choice} to switch.
+      // Same shape as the vision/STT engine routes: a live, durable model choice.
+      if (subPath === '/memory/embedder' && (req.method === 'GET' || req.method === 'POST')) {
+        if (req.method === 'POST') {
+          const b = await parseBody<{ choice?: string }>(req);
+          setMemoryEmbedder(String(b.choice ?? ''));
+        }
+        json(res, 200, {
+          choice: memoryEmbedderChoice(), model: embedder.model, local: localEmbedStatus(),
+        });
+        return true;
+      }
+      // GET /memory/ops?bot=X[&belief=&op=&actor=&limit=] → the operations log (§3.4):
+      // every write the store has made, including the automatic ones.
+      if (req.method === 'GET' && subPath === '/memory/ops') {
+        const u = new URL(req.url ?? '', 'http://x');
+        const bot = u.searchParams.get('bot') ?? '';
+        if (!bot) { json(res, 400, { error: 'bot query param required' }); return true; }
+        json(res, 200, {
+          ops: beliefs.ops(bot, {
+            limit: Number(u.searchParams.get('limit') ?? 100),
+            beliefId: u.searchParams.get('belief') || undefined,
+            op: (u.searchParams.get('op') as OpKind) || undefined,
+            actor: u.searchParams.get('actor') || undefined,
+          }),
+        });
+        return true;
+      }
+      // GET /memory/item/:id?bot=X → one belief + lineage + its own op history
       let mm = subPath.match(/^\/memory\/item\/([^/]+)$/);
       if (mm && req.method === 'GET') {
-        const id = decodeURIComponent(mm[1]!);
-        const m = memory.get(id);
-        if (!m) { json(res, 404, { error: 'no such memory' }); return true; }
-        json(res, 200, { memory: m, lineage: memory.lineage(id) });
+        const u = new URL(req.url ?? '', 'http://x');
+        const bot = u.searchParams.get('bot') ?? '';
+        const id = beliefs.resolveId(bot, decodeURIComponent(mm[1]!)) ?? decodeURIComponent(mm[1]!);
+        const b = beliefs.get(bot, id);
+        if (!b) { json(res, 404, { error: 'no such belief' }); return true; }
+        json(res, 200, { belief: b, lineage: beliefs.lineage(id), ops: beliefs.ops(bot, { beliefId: id, limit: 50 }) });
         return true;
       }
-      // POST /memory {bot, type, subject?, claim, confidence?} → remember (console add)
+      // GET /memory/media/:bot/:file → a belief's evidence image (§3.5)
+      // The bot segment is matched BEFORE decoding, so `[^/]+` happily accepts
+      // `..%2f..%2fetc` and decodeURIComponent then turns it into a traversal.
+      // Decode first, then require a plain bot name — same shape as the basename
+      // guard the search-shot reader uses.
+      const mediaM = subPath.match(/^\/memory\/media\/([^/]+)\/([a-zA-Z0-9._-]+\.jpg)$/);
+      if (mediaM && req.method === 'GET') {
+        const mediaBot = decodeURIComponent(mediaM[1]!);
+        if (!/^[a-zA-Z0-9._-]+$/.test(mediaBot)) { json(res, 400, { error: 'bad bot' }); return true; }
+        try {
+          const buf = readFileSync(`${beliefMediaDir(mediaBot)}/${mediaM[2]!}`);
+          res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=3600' });
+          res.end(buf);
+        } catch { json(res, 404, { error: 'no image for that belief' }); }
+        return true;
+      }
+      // POST /memory {bot, type?, subject?, claim} → a TOLD belief (console add)
       if (req.method === 'POST' && subPath === '/memory') {
-        const b = await parseBody<{ bot?: string; type?: MemoryType; subject?: string; claim?: string; confidence?: number }>(req);
+        const b = await parseBody<{ bot?: string; type?: BeliefType; subject?: string; claim?: string }>(req);
         if (!b.bot || !b.claim?.trim()) { json(res, 400, { error: 'bot + claim required' }); return true; }
-        const id = await memory.remember({ botId: b.bot, type: b.type || 'fact', subject: b.subject, claim: b.claim.trim(), confidence: b.confidence });
-        json(res, 200, { ok: true, id });
+        const out = admitTold(beliefs, { botId: b.bot, type: b.type, subject: b.subject, claim: b.claim.trim() }, 'console');
+        embedSoon(b.bot, 'id' in out ? out.id : undefined);
+        json(res, 200, { ok: out.action !== 'rejected', ...out });
         return true;
       }
-      // PATCH /memory/item/:id {claim?, confidence?, subject?} → revise (supersede)
+      // PATCH /memory/item/:id {bot, claim?, subject?, importance?} → revise
       mm = subPath.match(/^\/memory\/item\/([^/]+)$/);
       if (mm && req.method === 'PATCH') {
-        const id = decodeURIComponent(mm[1]!);
-        const b = await parseBody<{ claim?: string; confidence?: number; subject?: string }>(req);
-        const newId = await memory.revise(id, b);
+        const b = await parseBody<{ bot?: string; claim?: string; subject?: string; importance?: number }>(req);
+        if (!b.bot) { json(res, 400, { error: 'bot required' }); return true; }
+        const id = beliefs.resolveId(b.bot, decodeURIComponent(mm[1]!));
+        const newId = id ? beliefs.revise(b.bot, id, b, 'console') : null;
+        embedSoon(b.bot, newId ?? undefined);
         json(res, newId ? 200 : 404, { ok: !!newId, id: newId });
         return true;
       }
-      // DELETE /memory/item/:id → forget (purge from active recall)
+      // POST /memory/item/:id/reinforce {bot} → more evidence, no new version
+      const rf = subPath.match(/^\/memory\/item\/([^/]+)\/reinforce$/);
+      if (rf && req.method === 'POST') {
+        const b = await parseBody<{ bot?: string }>(req);
+        const id = b.bot ? beliefs.resolveId(b.bot, decodeURIComponent(rf[1]!)) : undefined;
+        const ok = !!(b.bot && id && beliefs.reinforce(b.bot, id, {}, 'console'));
+        json(res, ok ? 200 : 404, { ok });
+        return true;
+      }
+      // DELETE /memory/item/:id?bot=X → forget
       mm = subPath.match(/^\/memory\/item\/([^/]+)$/);
       if (mm && req.method === 'DELETE') {
-        const ok = memory.forget(decodeURIComponent(mm[1]!));
+        const bot = new URL(req.url ?? '', 'http://x').searchParams.get('bot') ?? '';
+        const id = beliefs.resolveId(bot, decodeURIComponent(mm[1]!));
+        const ok = !!(id && beliefs.forget(bot, id, 'console'));
         json(res, ok ? 200 : 404, { ok });
+        return true;
+      }
+      // POST /memory/curate?bot=X[&dry=1] → the curator (§4.8). DRY BY DEFAULT:
+      // a pass that deletes beliefs must be looked at before it runs.
+      if (req.method === 'POST' && subPath === '/memory/curate') {
+        const u = new URL(req.url ?? '', 'http://x');
+        const bot = u.searchParams.get('bot') ?? '';
+        if (!bot) { json(res, 400, { error: 'bot query param required' }); return true; }
+        const dry = u.searchParams.get('dry') !== '0';
+        if (dry) {
+          const run = await maintenance.runCurator(bot, true);
+          lastCuratorPlan.set(bot, run.plan);
+          json(res, 200, { dry, ...run });
+          return true;
+        }
+        // APPLY THE PLAN THE HUMAN JUST READ. Re-running the LLM here would make
+        // the dry-run gate theatre: the model could return an entirely different
+        // set of decisions from the ones that were approved.
+        const approved = lastCuratorPlan.get(bot);
+        if (!approved) { json(res, 409, { error: 'no reviewed plan — run a dry pass first' }); return true; }
+        lastCuratorPlan.delete(bot);
+        json(res, 200, { dry: false, plan: approved, applied: applyCuratorPlan(beliefs, bot, approved) });
+        return true;
+      }
+      // POST /memory/maintain?bot=X[&force=1] → one tick, on demand
+      if (req.method === 'POST' && subPath === '/memory/maintain') {
+        const u = new URL(req.url ?? '', 'http://x');
+        const bot = u.searchParams.get('bot') ?? '';
+        const force = u.searchParams.get('force') === '1';
+        json(res, 200, bot ? await maintenance.tick(bot, force) : { ticks: await maintenance.tickAll(force) });
+        return true;
+      }
+      // POST /memory/prune?bot=X[&dry=0] → retire derived beliefs the live
+      // admission gate would refuse (the v1 import's grandfathered rows). DRY by
+      // default, like every other destructive memory route.
+      if (req.method === 'POST' && subPath === '/memory/prune') {
+        const u = new URL(req.url ?? '', 'http://x');
+        const bot = u.searchParams.get('bot') ?? '';
+        if (!bot) { json(res, 400, { error: 'bot query param required' }); return true; }
+        const dry = u.searchParams.get('dry') !== '0';
+        json(res, 200, { dry, gate: IMPORTANCE_GATE, ...pruneBelowGate(beliefs, bot, dry) });
+        return true;
+      }
+      // POST /memory/sweep?bot=X[&dry=0] → curator over the WHOLE store in
+      // batches, rather than the one batch a daily tick takes.
+      if (req.method === 'POST' && subPath === '/memory/sweep') {
+        const u = new URL(req.url ?? '', 'http://x');
+        const bot = u.searchParams.get('bot') ?? '';
+        if (!bot) { json(res, 400, { error: 'bot query param required' }); return true; }
+        const dry = u.searchParams.get('dry') !== '0';
+        json(res, 200, { dry, ...(await maintenance.sweep(bot, dry)) });
         return true;
       }
 

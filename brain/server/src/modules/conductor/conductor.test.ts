@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  wakeUp, moods, CONDUCTED, initConductedState,
+  wakeUp, moods, consolidation, CONDUCTED, initConductedState,
   type World, type ConductedState, type Tunings,
 } from './conducted.js';
 import { reconcile, type Effects } from './reconcile.js';
@@ -20,6 +20,31 @@ const baseWorld = (over: Partial<World> = {}): World => ({
   now: T0, present: false, lastPresenceMs: 0, identity: null,
   listening: false, turnActive: false, lastConversationMs: 0,
   bodyHolder: null, bodyOnline: true, phonePresent: true, tasks: [], ...over,
+});
+
+// ── consolidation — memory upkeep's idle window (memory-v2 §4.10) ─────────────────────────
+
+test('consolidation: never while a conversation is live', () => {
+  assert.equal(consolidation.decide({}, baseWorld({ turnActive: true }), initConductedState()).desired, 'off');
+  assert.equal(consolidation.decide({}, baseWorld({ listening: true }), initConductedState()).desired, 'off');
+});
+
+test('consolidation: opens after the idle window (default 10 min), and on a silent bot', () => {
+  const cfg = { activateAfterMs: 600_000 };
+  assert.equal(consolidation.decide(cfg, baseWorld({ lastConversationMs: T0 - 60_000 }), initConductedState()).desired, 'off');
+  assert.equal(consolidation.decide(cfg, baseWorld({ lastConversationMs: T0 - 600_001 }), initConductedState()).desired, 'running');
+  assert.equal(consolidation.decide(cfg, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'running');
+});
+
+test('consolidation: bgTask — an empty house is the BEST time to consolidate', () => {
+  // reconcile's phone-presence gate forces non-bgTask things off when the phone
+  // drops; memory upkeep must be exempt (nobody to perform for ≠ nothing to do).
+  assert.equal(consolidation.bgTask, true);
+  assert.equal(consolidation.kind, 'behaviour', 'in-process work, not a spawned task');
+});
+
+test('consolidation: disabled → off even when idle', () => {
+  assert.equal(consolidation.decide({ enabled: false }, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'off');
 });
 
 // ── moods — the idle-personality gate (WHEN only; WHICH mood is the task's picker) ────────

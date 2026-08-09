@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildBotTools, buildMemoryTools, type ToolDeps } from './tools.js';
 import type { PerceptionGroundingApi, MemoryApi } from '../perception/index.js';
-import type { MemoryRow } from '../perception/memory/store.js';
+import type { Belief } from '../perception/memory/belief.js';
 
 const text = (r: { content: readonly unknown[] }) =>
   r.content.map((c) => (c as { text?: string }).text ?? '').join('');
@@ -40,7 +40,7 @@ test('force_get_current is NOT offered without a grounding facade', () => {
 test('force_get_current flushes+summarizes the live moment and reports it', async () => {
   let calledWith: { bot?: string; streamId?: string } = {};
   const grounding: PerceptionGroundingApi = {
-    forBot: () => undefined,
+    forBot: async () => undefined,
     async forceCurrent(bot, streamId) {
       calledWith = { bot, streamId };
       return {
@@ -62,7 +62,7 @@ test('force_get_current flushes+summarizes the live moment and reports it', asyn
 
 test('force_get_current surfaces a summarizer error as a thrown tool error', async () => {
   const grounding: PerceptionGroundingApi = {
-    forBot: () => undefined,
+    forBot: async () => undefined,
     async forceCurrent() {
       return { summary: '', error: 'gemini 503: overloaded', window: { from: 'a', to: 'b' } };
     },
@@ -85,28 +85,34 @@ test('force_get_current throws cleanly if perception vanished at call time', asy
   );
 });
 
-// ── memory tools (Decision 4) — a mock MemoryApi captures the calls ──────────
+// ── memory tools (memory-v2 §5.3) — a mock MemoryApi captures the calls ──────
 
-function mkRow(over: Partial<MemoryRow> = {}): MemoryRow {
+const ID = 'abcd1234-5678-90ab-cdef-111122223333';
+
+function mkBelief(over: Partial<Belief> = {}): Belief {
   return {
-    id: 'abcd1234-5678-90ab-cdef-111122223333', botId: 'desk-1', type: 'preference',
-    subject: 'guru', claim: 'prefers tea', valueJson: null, confidence: 0.8,
-    derivation: 'observed', status: 'active', createdAt: 1_000, validFrom: 1_000,
-    validTo: null, supersedes: null, ...over,
+    id: ID, botId: 'desk-1', type: 'preference', subject: 'guru', claim: 'prefers tea',
+    value: null, confidence: 0.8, importance: 0.6, derivation: 'observed', status: 'active',
+    createdAt: 1_000, validFrom: 1_000, validTo: null, supersedes: null, lastRecalledAt: null,
+    mediaRef: null, embedModel: null, embedDim: null, ...over,
   };
 }
+const ranked = (b: Belief) => ({ belief: b, score: 0.9,
+  parts: { relevance: 0.4, importance: 0.2, recency: 0.2, observed: 0.1, hints: 0 } });
 
 function mockMemory(over: Partial<MemoryApi> = {}): { api: MemoryApi; calls: any } {
   const calls: any = {};
   const api: MemoryApi = {
-    recall: async (f) => { calls.recall = f; return [mkRow()]; },
-    inspect: (id) => { calls.inspect = id; return { memory: mkRow(), lineage: [{ sourceKind: 'snapshot', sourceId: 'vision-1' }] }; },
-    remember: async (m) => { calls.remember = m; return 'new-id'; },
-    update: async (id, p) => { calls.update = { id, p }; return 'rev-id'; },
-    forget: (id) => { calls.forget = id; return true; },
+    recall: async (botId, query, hints, limit) => { calls.recall = { botId, query, hints, limit }; return [ranked(mkBelief())]; },
+    inspect: (botId, id) => { calls.inspect = { botId, id }; return { belief: mkBelief(), lineage: [{ sourceKind: 'snapshot', sourceId: 'vision-1' }] }; },
+    remember: (t) => { calls.remember = t; return { action: 'stored', id: 'new-id-0000-0000' }; },
+    update: (botId, id, patch, actor) => { calls.update = { botId, id, patch, actor }; return 'rev-id-1111-2222'; },
+    forget: (botId, id) => { calls.forget = { botId, id }; return true; },
+    resolveId: (_botId, handle) => { calls.resolveId = handle; return handle.length >= 32 ? handle : ID; },
     subjects: () => ['guru', 'kitchen'],
-    recent: () => [mkRow()],
+    recent: () => [mkBelief()],
     count: () => 1,
+    mediaPath: (_botId, base) => `/tmp/nonexistent/${base}`,
     ...over,
   };
   return { api, calls };
@@ -114,20 +120,29 @@ function mockMemory(over: Partial<MemoryApi> = {}): { api: MemoryApi; calls: any
 
 const memTools = (api?: MemoryApi) => new Map(buildMemoryTools('desk-1', () => api).map((t) => [t.name, t]));
 
-test('recall_memory passes filters through and renders rows with ids', async () => {
+test('recall_memory passes the query + hints and renders beliefs with ids', async () => {
   const { api, calls } = mockMemory();
   const r = await memTools(api).get('recall_memory')!.execute('c', { query: 'about guru', type: 'preference' } as never);
-  assert.equal(calls.recall.query, 'about guru');
-  assert.equal(calls.recall.type, 'preference');
   assert.equal(calls.recall.botId, 'desk-1');
+  assert.equal(calls.recall.query, 'about guru');
+  assert.equal(calls.recall.hints.type, 'preference');
   assert.match(text(r), /prefers tea/);
-  assert.match(text(r), /\[abcd1234\]/); // 8-char id shown for follow-up tools
+  assert.match(text(r), /\[abcd1234\]/);            // the handle follow-up tools need
+  assert.match(text(r), /conf 0\.80, matters 0\.60/); // BOTH axes, so the model can hedge
 });
 
-test('recall_memory: empty result reads naturally', async () => {
+test('recall_memory: an empty ANSWER never reads as an empty memory', async () => {
+  // The v1 dead end: a narrow filter returned nothing and the bot said it had no
+  // memories at all — while holding a birthday it had been told. With hints as
+  // boosts, reaching zero means the store really is empty of that subject, so the
+  // reply must say what DOES exist rather than deny everything.
   const { api } = mockMemory({ recall: async () => [] });
-  const r = await memTools(api).get('recall_memory')!.execute('c', {} as never);
-  assert.match(text(r), /don't have any memories/);
+  const r = await memTools(api).get('recall_memory')!.execute('c', { type: 'event' } as never);
+  assert.match(text(r), /Nothing came up for that/);
+  assert.match(text(r), /about: guru, kitchen/);
+  const empty = mockMemory({ recall: async () => [], subjects: () => [], count: () => 0 });
+  assert.match(text(await memTools(empty.api).get('recall_memory')!.execute('c', {} as never)),
+    /don't have any memories yet/);
 });
 
 test('list_subjects + list_recent orient the agent', async () => {
@@ -136,36 +151,49 @@ test('list_subjects + list_recent orient the agent', async () => {
   assert.match(text(await t.get('list_recent')!.execute('c', { limit: 5 } as never)), /prefers tea/);
 });
 
-test('inspect_memory surfaces lineage + confidence (the "why do I believe this")', async () => {
+test('inspect_memory tells the truth about provenance', async () => {
   const { api, calls } = mockMemory();
-  // full id passed straight through
-  const r = await memTools(api).get('inspect_memory')!.execute('c', { id: 'abcd1234-5678-90ab-cdef-111122223333' } as never);
-  assert.equal(calls.inspect, 'abcd1234-5678-90ab-cdef-111122223333');
-  assert.match(text(r), /snapshot:vision-1/);
-  assert.match(text(r), /confidence 0.80/);
+  const r = await memTools(api).get('inspect_memory')!.execute('c', { id: ID } as never);
+  assert.equal(calls.inspect.id, ID);
+  assert.match(text(r), /someone told you this/);
+  assert.match(text(r), /Confidence 0\.80, importance 0\.60/);
+  // a DERIVED belief must name what it was worked out from, never claim it was told
+  const derived = mockMemory({
+    inspect: () => ({ belief: mkBelief({ derivation: 'derived' }), lineage: [{ sourceKind: 'snapshot', sourceId: 'vision@10:00' }] }),
+  });
+  const d = text(await memTools(derived.api).get('inspect_memory')!.execute('c', { id: ID } as never));
+  assert.match(d, /worked it out from 1 thing you perceived \(vision@10:00\)/);
+  assert.doesNotMatch(d, /told you/);
 });
 
-test('inspect/update/forget resolve an 8-char id prefix via recent()', async () => {
+test('handles resolve through the STORE, and a bad one says what to do', async () => {
   const { api, calls } = mockMemory();
   await memTools(api).get('forget_memory')!.execute('c', { id: 'abcd1234' } as never);
-  // resolved to the full id from recent()
-  assert.equal(calls.forget, 'abcd1234-5678-90ab-cdef-111122223333');
+  assert.equal(calls.resolveId, 'abcd1234');
+  assert.equal(calls.forget.id, ID);
+  const missing = mockMemory({ resolveId: () => undefined });
+  await assert.rejects(
+    () => memTools(missing.api).get('forget_memory')!.execute('c', { id: 'nope1234' } as never),
+    /recall it first/);
 });
 
-test('remember records a new fact with subject + type', async () => {
+test('remember stores a told belief; a duplicate reads as already-known', async () => {
   const { api, calls } = mockMemory();
   const r = await memTools(api).get('remember')!.execute('c', { claim: 'likes hiking', subject: 'guru', type: 'preference' } as never);
   assert.equal(calls.remember.claim, 'likes hiking');
   assert.equal(calls.remember.subject, 'guru');
-  assert.equal(calls.remember.type, 'preference');
+  assert.equal(calls.remember.actor, 'tool:remember');
   assert.match(text(r), /remember that about guru/);
+  const dup = mockMemory({ remember: () => ({ action: 'reinforced', id: ID }) });
+  assert.match(text(await memTools(dup.api).get('remember')!.execute('c', { claim: 'prefers tea' } as never)),
+    /already knew that/);
 });
 
-test('update_memory revises (keeps history per the facade)', async () => {
+test('update_memory returns the NEW id (v1 left the model holding a dead handle)', async () => {
   const { api, calls } = mockMemory();
-  const r = await memTools(api).get('update_memory')!.execute('c', { id: 'abcd1234-5678-90ab-cdef-111122223333', claim: 'now prefers coffee' } as never);
-  assert.equal(calls.update.p.claim, 'now prefers coffee');
-  assert.match(text(r), /Updated/);
+  const r = await memTools(api).get('update_memory')!.execute('c', { id: ID, claim: 'now prefers coffee' } as never);
+  assert.equal(calls.update.patch.claim, 'now prefers coffee');
+  assert.match(text(r), /Updated \[rev-id-1\]/);
 });
 
 test('memory tools throw cleanly when the facade is unavailable', async () => {

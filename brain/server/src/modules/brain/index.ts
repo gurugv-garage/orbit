@@ -1457,12 +1457,18 @@ export function brainModule(w: BrainWiring): StationModule {
         // thinking) + the grounding block, for the console's 2c test surface. The
         // session may not exist yet (lazy) → 'idle' + whatever grounding exists.
         const live = sessions.get(bot);
-        void buildBotProfile(bot, w, store).then((p) => json(res, 200, {
-          ...p,
-          state: live?.state() ?? 'idle',
-          listening: live?.isListening() ?? false,
-          grounding: getPerceptionGrounding()?.forBot(bot) ?? null,
-        }));
+        // forBot is async (the belief slice ranks against the utterance) — an
+        // un-awaited promise here serialized as {} and blanked the profile's
+        // grounding.
+        void (async () => {
+          const p = await buildBotProfile(bot, w, store);
+          json(res, 200, {
+            ...p,
+            state: live?.state() ?? 'idle',
+            listening: live?.isListening() ?? false,
+            grounding: (await getPerceptionGrounding()?.forBot(bot)) ?? null,
+          });
+        })();
         return true;
       }
       // ── 2c DEBUG: toggle the stubbed `listening` state (user mid-utterance) so the
@@ -1951,8 +1957,9 @@ async function buildBotProfile(bot: string, w: BrainWiring, store: SessionStore)
     skills: [skills.promptBlock, fileAccess ? FILE_TOOLS_PROMPT : ''].filter(Boolean).join('\n\n') || undefined,
     context: bodyLine,
     // the live grounding the bot would inject right now (so the console preview
-    // matches a real turn). Best-effort — undefined on a cold bot.
-    grounding: getPerceptionGrounding()?.forBot(bot),
+    // matches a real turn). Best-effort — undefined on a cold bot. No query: a
+    // preview has no utterance, so the belief slice ranks without relevance.
+    grounding: await getPerceptionGrounding()?.forBot(bot),
   });
 
   const grantsAll = cfg('brainGrants') as Record<string, unknown> | undefined;

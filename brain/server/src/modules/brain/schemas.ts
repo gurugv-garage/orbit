@@ -9,6 +9,8 @@
  * runtime — these cast cleanly.
  */
 
+import { BELIEF_TYPES } from '../perception/memory/belief.js';
+
 export const FACES = [
   'neutral', 'happy', 'curious', 'concerned', 'surprised', 'sad', 'excited', 'angry', 'love',
 ] as const;
@@ -605,7 +607,10 @@ export const FORGET_FACE_DESC =
   'was wrong: if you mis-guessed and the person is actually someone new, use remember_face with their real name instead.';
 
 // ── memory tools (docs/perception-to-brain.md 3.2 + Decision 4) ──────────────
-export const MEMORY_TYPES = ['person', 'summary', 'event', 'preference', 'fact', 'place'] as const;
+// SINGLE SOURCE: the store owns the vocabulary and this imports it, so the
+// enum the model is validated against and the column CHECK can't drift (v1
+// declared them separately in two modules; only one was enforced).
+export const MEMORY_TYPES = BELIEF_TYPES;
 
 export const recallMemorySchema = {
   type: 'object',

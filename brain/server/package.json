@@ -21,7 +21,8 @@
     "slack:check": "tsx src/dev/slack-check.ts",
     "whatsapp:check": "tsx src/dev/whatsapp-check.ts",
     "e2e:console-tasks": "node src/dev/e2e-console-tasks.mjs",
-    "bench:cli": "tsx src/modules/bench/cli.ts"
+    "bench:cli": "tsx src/modules/bench/cli.ts",
+    "eval:memory-tools": "tsx src/dev/eval-memory-tools.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "^0.79.1",

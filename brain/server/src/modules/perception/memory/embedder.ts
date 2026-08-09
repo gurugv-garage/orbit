@@ -1,47 +1,66 @@
 /**
- * The production embedder for memory semantic recall (docs/perception-to-brain.md
- * 4.4) — Gemini's embeddings API (`text-embedding-004`). Chosen for v1 because it
- * reuses the GEMINI_API_KEY already in `.env` (no new sidecar surface) and is cheap
- * for our scale (per-bot, hundreds–low-thousands of memories). Swappable: the
- * MemoryStore takes any `Embedder`; this is just the default wiring.
+ * The production embedder for belief semantic recall (memory-v2 §4.7) —
+ * Gemini's embeddings API. Reuses the GEMINI_API_KEY already in `.env` (no new
+ * sidecar) and is cheap at our scale.
  *
- * Graceful: returns null on any failure (no key, network, bad response). The store
- * stores the memory anyway — it's just not semantically recallable until re-embedded
- * — and recall falls back to recency. Never throws into the caller.
+ * VERSIONED (the v2 change): the embedder reports the model id it is using, and
+ * the store stamps that on every vector. v1 stored bare blobs, so changing
+ * MEMORY_EMBED_MODEL silently made every existing vector a different length —
+ * cosine returned 0 for all of them, semantic recall quietly degraded to
+ * recency, and nothing logged it. Now a model change simply re-queues the store
+ * for backfill.
+ *
+ * Graceful: returns null on any failure (no key, network, bad response). The
+ * store writes the belief anyway — insert-first — and the backfill retries.
+ * Never throws into the caller.
  */
 
-import type { Embedder } from './store.js';
-import { reportGeminiCost, type GeminiUsage } from '../cost-report.js';
+import { reportGeminiCost } from '../cost-report.js';
 
-const MODEL = process.env.MEMORY_EMBED_MODEL ?? 'gemini-embedding-001';
+export const EMBED_MODEL = process.env.MEMORY_EMBED_MODEL ?? 'gemini-embedding-001';
 const BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 function geminiKey(): string | undefined {
   return process.env.GEMINI_API_KEY_PAID_ACC || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
 }
 
-/** The default Gemini embedder. No key → a no-op embedder (always null), so the
- *  memory store still works (structured recall + recency) without semantic search. */
-export function geminiEmbedder(): Embedder {
-  return async (text: string): Promise<Float32Array | null> => {
-    const key = geminiKey();
-    if (!key || !text.trim()) return null;
-    try {
-      const r = await fetch(`${BASE}/${MODEL}:embedContent?key=${key}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: `models/${MODEL}`, content: { parts: [{ text }] } }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!r.ok) return null;
-      const data = (await r.json()) as { embedding?: { values?: number[] }; usageMetadata?: GeminiUsage };
-      // Record embedding spend in the Cost tab. The Embedder contract carries no
-      // botId (one shared instance), so attribute it to a generic 'station' source.
-      reportGeminiCost('station', MODEL, 'mem-embed', data.usageMetadata, Date.now());
-      const values = data?.embedding?.values;
-      if (!Array.isArray(values) || values.length === 0) return null;
-      return Float32Array.from(values);
-    } catch {
-      return null;
-    }
+/** Text → vector, or null. */
+export type EmbedFn = (text: string) => Promise<Float32Array | null>;
+
+/** An embedder that knows WHICH model it is (so vectors can be stamped). */
+export interface VersionedEmbedder { model: string; embed: EmbedFn }
+
+export function geminiEmbedder(model = EMBED_MODEL): VersionedEmbedder {
+  return {
+    model,
+    async embed(text: string): Promise<Float32Array | null> {
+      const key = geminiKey();
+      if (!key || !text.trim()) return null;
+      try {
+        const r = await fetch(`${BASE}/${model}:embedContent?key=${key}`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model: `models/${model}`, content: { parts: [{ text }] } }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!r.ok) return null;
+        const data = (await r.json()) as { embedding?: { values?: number[] } };
+        const values = data?.embedding?.values;
+        if (!Array.isArray(values) || values.length === 0) return null;
+        // COST: embedContent returns no usageMetadata, so v1's pass-through
+        // metered nothing at all (silently $0 in the Cost tab, forever). Bill an
+        // ESTIMATE instead — ~4 chars/token, output not billed for embeddings —
+        // and label it so nobody mistakes it for a measured number.
+        reportGeminiCost('station', model, 'mem-embed~', { promptTokenCount: Math.ceil(text.length / 4) }, Date.now());
+        return Float32Array.from(values);
+      } catch {
+        return null;
+      }
+    },
   };
+}
+
+/** A no-op embedder (tests, or a station with no key): everything unembedded,
+ *  which the ranker handles as neutral relevance rather than burying rows. */
+export function nullEmbedder(model = 'none'): VersionedEmbedder {
+  return { model, embed: async () => null };
 }

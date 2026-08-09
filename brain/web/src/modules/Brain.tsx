@@ -94,13 +94,13 @@ interface BotProfile {
   grounding?: string | null;
 }
 
-/** 4c memory inspector (docs/perception-to-brain.md Decision 4). */
+/** The slim inline belief inspector (the full console is the Memory view). */
 interface MemoryItem {
   id: string; type: string; subject: string; claim: string; confidence: number;
-  derivation: string; status: string; createdAt: number; validFrom: number;
+  importance: number; derivation: string; status: string; createdAt: number; validFrom: number;
 }
-interface MemoryView { count: number; subjects: string[]; memories: MemoryItem[] }
-interface MemoryDetail { memory: MemoryItem; lineage: { sourceKind: string; sourceId: string }[] }
+interface MemoryView { count: number; subjects: string[]; beliefs: MemoryItem[] }
+interface MemoryDetail { belief: MemoryItem; lineage: { sourceKind: string; sourceId: string }[] }
 
 /** 5c proactive attention gate (docs/perception-to-brain.md Phase 5). */
 interface GateDecision { ts: number; botId: string; raised: boolean; detail: string }
@@ -592,20 +592,22 @@ export function Brain() {
     const d = botRef.current.trim() || 'web-test';
     const u = new URL(`/api/perception/memory`, location.origin);
     u.searchParams.set('bot', d);
-    if (query?.trim()) u.searchParams.set('query', query.trim());
+    if (query?.trim()) u.searchParams.set('q', query.trim());
     try {
       const r = await fetch(u.toString());
       if (r.ok) setMemData(await r.json() as MemoryView);
     } catch { /* station down */ }
   };
   const inspectMemory = async (id: string) => {
+    const d = botRef.current.trim() || 'web-test';
     try {
-      const r = await fetch(`/api/perception/memory/item/${encodeURIComponent(id)}`);
+      const r = await fetch(`/api/perception/memory/item/${encodeURIComponent(id)}?bot=${encodeURIComponent(d)}`);
       if (r.ok) setMemSel(await r.json() as MemoryDetail);
     } catch { /* ignore */ }
   };
   const forgetMemory = async (id: string) => {
-    await fetch(`/api/perception/memory/item/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const d = botRef.current.trim() || 'web-test';
+    await fetch(`/api/perception/memory/item/${encodeURIComponent(id)}?bot=${encodeURIComponent(d)}`, { method: 'DELETE' });
     setMemSel(null);
     await loadMemory(memQuery);
   };
@@ -805,9 +807,9 @@ export function Brain() {
           </div>
           <div className="br-mem-body">
             <div className="br-mem-list">
-              {(memData?.memories ?? []).length === 0 && <div className="dim" style={{ padding: 8 }}>no memories yet</div>}
-              {(memData?.memories ?? []).map((m) => (
-                <div key={m.id} className={`br-mem-row ${memSel?.memory.id === m.id ? 'sel' : ''}`} onClick={() => void inspectMemory(m.id)}>
+              {(memData?.beliefs ?? []).length === 0 && <div className="dim" style={{ padding: 8 }}>no memories yet</div>}
+              {(memData?.beliefs ?? []).map((m) => (
+                <div key={m.id} className={`br-mem-row ${memSel?.belief.id === m.id ? 'sel' : ''}`} onClick={() => void inspectMemory(m.id)}>
                   <span className={`br-mem-type t-${m.type}`}>{m.type}</span>
                   {m.subject && <span className="br-mem-subj">{m.subject}</span>}
                   <span className="br-mem-claim">{m.claim}</span>
@@ -818,15 +820,15 @@ export function Brain() {
             {memSel && (
               <div className="br-mem-detail">
                 <div className="br-mem-detail-h">why do I believe this</div>
-                <div className="br-mem-claim-lg">"{memSel.memory.claim}"</div>
-                <div className="br-kv"><span className="br-kv-k">type</span><span className="br-kv-v">{memSel.memory.type}{memSel.memory.subject ? ` · ${memSel.memory.subject}` : ''}</span></div>
-                <div className="br-kv"><span className="br-kv-k">deriv</span><span className="br-kv-v">{memSel.memory.derivation} · conf {memSel.memory.confidence.toFixed(2)}</span></div>
-                <div className="br-kv"><span className="br-kv-k">when</span><span className="br-kv-v">{new Date(memSel.memory.createdAt).toLocaleString()}</span></div>
+                <div className="br-mem-claim-lg">"{memSel.belief.claim}"</div>
+                <div className="br-kv"><span className="br-kv-k">type</span><span className="br-kv-v">{memSel.belief.type}{memSel.belief.subject ? ` · ${memSel.belief.subject}` : ''}</span></div>
+                <div className="br-kv"><span className="br-kv-k">deriv</span><span className="br-kv-v">{memSel.belief.derivation} · conf {memSel.belief.confidence.toFixed(2)} · matters {memSel.belief.importance.toFixed(2)}</span></div>
+                <div className="br-kv"><span className="br-kv-k">when</span><span className="br-kv-v">{new Date(memSel.belief.createdAt).toLocaleString()}</span></div>
                 <div className="br-mem-detail-h" style={{ marginTop: 8 }}>lineage</div>
                 {memSel.lineage.length === 0
                   ? <div className="dim" style={{ fontSize: 11 }}>told / inferred directly (no recorded source)</div>
                   : memSel.lineage.map((e, i) => <div key={i} className="br-mem-lin mono">{e.sourceKind}:{e.sourceId}</div>)}
-                <button className="br-btn" style={{ marginTop: 10 }} onClick={() => void forgetMemory(memSel.memory.id)}>forget this</button>
+                <button className="br-btn" style={{ marginTop: 10 }} onClick={() => void forgetMemory(memSel.belief.id)}>forget this</button>
               </div>
             )}
           </div>

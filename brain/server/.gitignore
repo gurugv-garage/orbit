@@ -2,3 +2,6 @@
 # matches source dirs like src/modules/data/, silently untracking them.
 /data/
 /models/embed/*.onnx
+# the MiniLM vocabulary ships with its ONNX — a deterministic export from a
+# pinned HF model (scripts/export-minilm.py), regenerated on first run, not source
+/models/embed/*.txt
