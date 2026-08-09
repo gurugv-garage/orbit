@@ -49,7 +49,8 @@ import type { Directory } from '../bots/directory.js';
 import type { MotionExecutor } from '../bodylink/motion.js';
 import type { FaceToolsApi, PerceptionGroundingApi, MemoryApi } from '../perception/index.js';
 import { gesturesFromConfig } from '../bodylink/motion.js';
-import { buildSystemPrompt, buildTurnContext, stripTurnContext, isVisionIntent, MOOD_TAG_RE, MOVE_TAG_RE, stripMoodTag } from './prompt.js';
+import { buildSystemPrompt, buildTurnContext, stripTurnContext, MOOD_TAG_RE, MOVE_TAG_RE, stripMoodTag } from './prompt.js';
+import { wantsVision } from './vision-intent.js';
 import { SpeechGate } from './speech-gate.js';
 import { decideThought, type SessionState } from './thought-router.js';
 import { ConversationState, type AdmitTrace, type ConvTransition } from './conversation-state.js';
@@ -1363,15 +1364,26 @@ export class BotBrainSession {
     // vision-gate bypass for task turns: the triggering frame IS the evidence,
     // and task text won't match the vision-intent regex (tasks §7a).
     const gate = VISION_GATE && this.#triggerKind === 'user';
+    // TWO TIERS (vision-intent.ts): the hand-tuned regex, OR a semantic match
+    // against exemplars — "is anyone else in the room" and "did I leave my keys
+    // on the desk" mean LOOK and match no keyword. Additive by construction, so
+    // a cold embedder degrades to exactly the regex behaviour.
+    const vi = gate ? await wantsVision(req.trigger.text) : { wants: true, via: 'none' as const, score: 0 };
     const content: (TextContent | ImageContent)[] = [{ type: 'text', text: `${turnContext}\n\n${req.trigger.text}` }];
-    if (!gate || isVisionIntent(req.trigger.text)) {
+    if (!gate || vi.wants) {
       // no live-frame grab on a replay: the responses are canned, an image is dead weight
       const grabbed = req.imageBase64 == null && streamId != null && !req.replay
         ? this.#d.getFaces()?.frame(streamId) : undefined;
       const image = req.imageBase64 ?? grabbed;
       if (image) {
         content.push({ type: 'image', data: image, mimeType: req.imageBase64 ? (req.imageMime ?? 'image/jpeg') : 'image/jpeg' });
-        this.#debug('vision', { source: req.imageBase64 ? 'phone-photo' : 'sfu-frame' });
+        // WHY the frame was attached, alongside where it came from: the tier
+        // that decided and its score, so the semantic threshold is tunable from
+        // real turns instead of from the 22 strings that calibrated it.
+        this.#debug('vision', {
+          source: req.imageBase64 ? 'phone-photo' : 'sfu-frame',
+          via: vi.via, score: Number(vi.score.toFixed(3)),
+        });
         // Keep the EXACT frame the model saw (the request ring strips images):
         // bounded dump keyed bot/turnId, ref rides TurnStart → TurnRecord.image →
         // the obs UI renders the thumbnail. "What did it actually look at?" must

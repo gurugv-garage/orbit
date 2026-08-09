@@ -27,6 +27,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { Database, Statement } from 'better-sqlite3';
+import { nearDuplicate } from '../../../core/text-similarity.js';
 
 /** Belief kinds. SINGLE SOURCE — brain/schemas.ts imports this for the tool
  *  enum, so the model's vocabulary and the store's can't drift (v1 declared the
@@ -144,24 +145,21 @@ export function cosine(a: Float32Array, b: Float32Array): number {
   return denom > 0 ? dot / denom : 0;
 }
 
-/** Token set of a claim (dedup §4.4) — words of 3+ chars, punctuation dropped. */
-function tokens(s: string): Set<string> {
-  return new Set(s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2));
-}
-
 /**
- * Do two claims say the same thing? Token-overlap over the SMALLER set, ≥ 0.75.
+ * Do two claims say the same thing? Token-overlap ≥ 0.75 (core/text-similarity).
  * Deliberately stricter than v1's 0.6, which let "birthday party was fun"
- * capture (and overwrite) "birthday is March 3". Deterministic and synchronous
- * by design: insert-first means no vector exists at write time, so semantic
- * dedup is the curator's job (it runs after the backfill).
+ * capture (and overwrite) "birthday is March 3".
+ *
+ * Still LEXICAL, now by choice rather than by constraint: the original reason
+ * was that insert-first leaves no vector at write time and the remote embedder
+ * cost ~600ms. The local one costs ~5ms, so a semantic check here is affordable
+ * — but it is also DESTRUCTIVE (a same-claim verdict supersedes), and
+ * "guru's birthday is Aug 6" sits very close to "guru's SISTER's birthday is
+ * Aug 6". The safer shape is to let semantics WIDEN the curator's merge
+ * candidates rather than decide a rewrite here.
  */
 export function sameClaim(a: string, b: string, threshold = 0.75): boolean {
-  const A = tokens(a), B = tokens(b);
-  if (!A.size || !B.size) return false;
-  let inter = 0;
-  for (const w of A) if (B.has(w)) inter++;
-  return inter / Math.min(A.size, B.size) >= threshold;
+  return nearDuplicate(a, b, threshold);
 }
 
 function f32ToBlob(v: Float32Array): Buffer {

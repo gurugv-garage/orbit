@@ -33,6 +33,7 @@ import type { StreamContext, StreamProcessor } from '../processor.js';
 import { makeSnapshot, isoIst, type SnapshotStore } from '../snapshots.js';
 import { fuseWho, bestFace, type FaceSignal, type VoiceSignal } from '../who.js';
 import { botConditions } from '../../../core/conditions.js';
+import { nearDuplicate } from '../../../core/text-similarity.js';
 import { recordConvEvent } from '../../observability/conv-events.js';
 import {
   UtteranceDetector, SAMPLE_RATE, ENDPOINT_MS, wavHeader,
@@ -1161,7 +1162,12 @@ export function speechWatchProcessor(
               // aligner), so we never seek by them; the whole clip is the unit you can trust.
               const stitched = segs.map((s) => s.text.trim()).filter(Boolean).join(' ');
               const nt = normText(stitched);
-              if (nt.length > 3 && recentEnriched.includes(nt)) return; // cross-call repeat (finally() releases the guard)
+              // NEAR-duplicate, not exact: the enricher re-transcribes OVERLAPPING
+              // audio windows, so the same speech comes back with different
+              // punctuation and filler ("So, how do we separate the potassium
+              // salts?" vs "how do we separate potassium salts"). Exact equality
+              // caught almost none of those and let the duplicate record through.
+              if (nt.length > 3 && recentEnriched.some((prev) => nearDuplicate(prev, nt))) return;
               recentEnriched.push(nt); if (recentEnriched.length > 6) recentEnriched.shift();
               // roll-ups so simple consumers (isSalient / dropSuperseded / vision-gate) don't walk segments.
               const hasSpeech = segs.some((s) => s.source === 'speech');
