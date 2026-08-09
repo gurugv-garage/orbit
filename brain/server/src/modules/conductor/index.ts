@@ -15,6 +15,7 @@ import { json } from '../../core/http.js';
 import type { RouteContext, StationModule } from '../../core/module.js';
 import { CONDUCTED, type ConductedState, type World, type Tunings } from './conducted.js';
 import { reconcile, type Effects } from './reconcile.js';
+import { setConsolidationAllowed } from '../perception/index.js';
 
 const TICK_MS = 1000;
 /** IDLE INTROSPECTION cadence (ego.md §3.2). The bot introspects when it's been idle at least
@@ -159,6 +160,14 @@ export function conductorModule(w: ConductorWiring): StationModule {
       for (const t of taskList) if (t.name === taskName && t.state === 'running') w.stopTask(bot, t.instanceId);
     },
     setBehaviour: (_d, name, on, tunings) => {
+      if (name === 'consolidation') {
+        // Memory upkeep's HEAVY half (embed batches + the curator's LLM pass over
+        // the whole store) runs only inside this window — the same idle notion
+        // that governs moods, rather than a second one invented in the memory
+        // module (memory-v2 §4.10).
+        setConsolidationAllowed(bot, on);
+        return;
+      }
       if (name === 'wakeUp') {
         // tunings arrive PREPARED by the descriptor's prepareTunings (wakeTunings shape).
         const t = tunings as { phrase?: string; prompt?: string; aliases?: string[] };

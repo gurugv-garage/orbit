@@ -141,5 +141,29 @@ export const moods: Conducted = {
   },
 };
 
+// ── consolidation — a BEHAVIOUR: memory upkeep runs in the quiet moments ──────
+// The heavy half of the memory maintenance tick (embed backfill + the curator's
+// LLM pass over the whole store — docs/inprogress/memory-v2.md §4.10) must not
+// land mid-conversation. Rather than invent a second notion of "idle", memory
+// asks the conductor the way moods does: same World, same arithmetic. The enact
+// flips a flag the maintenance tick reads; the CHEAP steps (purge, integrity)
+// ignore it and run every tick regardless.
+//
+// bgTask: consolidating with nobody home is ideal — reconcile's phone-presence
+// gate would otherwise force this off exactly when the house is empty.
+export const consolidation: Conducted = {
+  name: 'consolidation', kind: 'behaviour', bgTask: true,
+  instrumentedAt: 'perception/memory/maintenance.ts: MemoryMaintenance.tick (heavyAllowed gate)',
+  defaults: { enabled: true, activateAfterMs: 600_000 },
+  decide(t, world, self) {
+    if (!bool(t.enabled, true) || world.turnActive || world.listening) {
+      return { desired: 'off', self: { ...self, desired: 'off' } };
+    }
+    const idleFor = world.lastConversationMs === 0 ? Infinity : world.now - world.lastConversationMs;
+    const desired: Desired = idleFor >= num(t.activateAfterMs, 600_000) ? 'running' : 'off';
+    return { desired, self: { ...self, desired } };
+  },
+};
+
 /** The v1 conducted set (fixed; pluggable loading is a later generalization). */
-export const CONDUCTED: Conducted[] = [wakeUp, moods];
+export const CONDUCTED: Conducted[] = [wakeUp, moods, consolidation];

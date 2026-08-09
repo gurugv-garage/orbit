@@ -1,20 +1,24 @@
 /**
  * BotMemory — a task's DIRECT, bot-scoped handle on the station's durable memory.
  *
- * Memory is a sqlite file (`.data/orbit.db`) + an embedder that needs only the env
- * GEMINI key — all reconstructible from the SHARED code + `.env` a task process
- * already has. So a task reaches it DIRECTLY here (same `MemoryStore` class the
- * station uses), NOT over the wire — the wire (capabilities) is reserved for the
- * station's live in-process state. See tasks.md "direct vs. the wire".
+ * Memory is a sqlite file (`.data/orbit.db`) — reconstructible from the SHARED
+ * code a task process already has. So a task reaches it DIRECTLY here (the same
+ * `BeliefStore` class the station uses), NOT over the wire — the wire
+ * (capabilities) is reserved for the station's live in-process state. See
+ * tasks.md "direct vs. the wire".
  *
  * The bot is BOUND at construction (the task's verified identity, never an
- * argument), so every op is implicitly scoped to this task's own bot — a task can
- * neither read nor mutate another bot's beliefs.
+ * argument), so every op is implicitly scoped to this task's own bot. In v2 the
+ * store enforces that too — every method takes botId and carries it into the SQL
+ * — so this class no longer needs its own defence-in-depth ownership checks.
  *
- * Heavy deps (the store, the embedder, sqlite) are imported lazily on first use, so a
- * task that never touches memory pays nothing.
+ * Recall goes through the RANKER: a `type`/`subject` argument is a hint that
+ * reorders results, never a filter that can empty them.
+ *
+ * Heavy deps (the store, sqlite) are imported lazily on first use, so a task that
+ * never touches memory pays nothing.
  */
-import type { MemoryStore, MemoryType, MemoryRow } from '../../modules/perception/memory/store.js';
+import type { BeliefStore, BeliefType, Belief } from '../../modules/perception/memory/belief.js';
 
 /** One recalled belief (the author-facing subset). */
 export interface MemoryHit {
@@ -22,72 +26,83 @@ export interface MemoryHit {
   type: string;
   subject: string;
   claim: string;
+  /** how sure the bot is it's TRUE */
   confidence: number;
+  /** how much it MATTERS long-term (the axis v1 didn't have) */
+  importance: number;
+  /** 'observed' = a person said it; 'derived' = the bot worked it out */
+  derivation: string;
   createdAt: number;
 }
 
-const trim = (r: MemoryRow): MemoryHit =>
-  ({ id: r.id, type: r.type, subject: r.subject, claim: r.claim, confidence: r.confidence, createdAt: r.createdAt });
+const trim = (b: Belief): MemoryHit => ({
+  id: b.id, type: b.type, subject: b.subject, claim: b.claim,
+  confidence: b.confidence, importance: b.importance, derivation: b.derivation, createdAt: b.createdAt,
+});
 
 export class BotMemory {
-  #store?: MemoryStore;
-  /** `store` is injectable for tests (an in-memory MemoryStore); production omits it
-   *  and the SAME store the station uses is opened lazily from shared code + `.env`. */
-  constructor(private readonly bot: string, store?: MemoryStore) { this.#store = store; }
+  #store?: BeliefStore;
+  /** `store` is injectable for tests (an in-memory BeliefStore); production omits
+   *  it and the SAME store the station uses is opened lazily from shared code. */
+  constructor(private readonly bot: string, store?: BeliefStore) { this.#store = store; }
 
-  /** Lazily open the SAME store the station uses (shared code + `.env` + db file). */
-  async #s(): Promise<MemoryStore> {
+  async #s(): Promise<BeliefStore> {
     if (!this.#store) {
-      const { MemoryStore } = await import('../../modules/perception/memory/store.js');
+      const { BeliefStore } = await import('../../modules/perception/memory/belief.js');
       const { orbitDb } = await import('../../core/db.js');
-      const { geminiEmbedder } = await import('../../modules/perception/memory/embedder.js');
-      this.#store = new MemoryStore(orbitDb(), geminiEmbedder());
+      this.#store = new BeliefStore(orbitDb());
     }
     return this.#store;
   }
 
-  /** Recall this bot's beliefs. `query` ⇒ semantic; subject/type filter. */
-  async recall(f: { query?: string; subject?: string; type?: string; limit?: number; includeInactive?: boolean } = {}): Promise<MemoryHit[]> {
+  /**
+   * Recall this bot's beliefs, best first. `query` ranks semantically when the
+   * beliefs have been embedded (the station's maintenance tick does that in the
+   * background); subject/type are hints, not filters.
+   */
+  async recall(f: { query?: string; subject?: string; type?: string; limit?: number } = {}): Promise<MemoryHit[]> {
     const s = await this.#s();
-    const rows = await s.recall({
-      botId: this.bot,
-      query: f.query, subject: f.subject, type: f.type as MemoryType | undefined,
-      limit: f.limit, includeInactive: f.includeInactive,
-    });
-    return rows.map(trim);
+    const { rankBeliefs } = await import('../../modules/perception/memory/ranker.js');
+    // A task has no embedder budget of its own; it ranks on the stored vectors
+    // with importance/recency/provenance, which needs no network.
+    const ranked = rankBeliefs(s.candidates(this.bot), null,
+      { subject: f.subject, type: f.type as BeliefType | undefined }, Date.now(), f.limit ?? 20);
+    return ranked.map((r) => trim(r.belief));
   }
 
-  /** Record a NEW durable belief; returns the new memory id. */
-  async remember(m: { type: string; claim: string; subject?: string; confidence?: number }): Promise<string> {
+  /** Record a NEW durable belief (told: a task acting on a person's behalf).
+   *  Returns the belief id — new, reinforced, or revised. */
+  async remember(m: { type?: string; claim: string; subject?: string }): Promise<string> {
     const claim = m.claim?.trim();
     if (!claim) throw new Error('remember needs a non-empty claim');
     const s = await this.#s();
-    return s.remember({ botId: this.bot, type: m.type as MemoryType, claim, subject: m.subject, confidence: m.confidence });
+    const { admitTold } = await import('../../modules/perception/memory/admission.js');
+    const out = admitTold(s, { botId: this.bot, type: m.type as BeliefType | undefined, subject: m.subject, claim },
+      'task');
+    if (out.action === 'rejected') throw new Error(out.reason);
+    return out.id;
   }
 
-  /** CORRECT a belief (supersedes; history kept). Returns the new id, or null if unknown.
-   *  Refuses an id that belongs to another bot (defence-in-depth, though the store is
-   *  the same one — keeps the bot-scoping contract honest). */
-  async revise(id: string, patch: { claim?: string; confidence?: number; subject?: string }): Promise<string | null> {
+  /** CORRECT a belief (supersedes; history kept). Returns the new id, or null. */
+  async revise(id: string, patch: { claim?: string; subject?: string; importance?: number }): Promise<string | null> {
     const s = await this.#s();
-    const existing = s.get(id);
-    if (existing && existing.botId !== this.bot) throw new Error('that memory belongs to another bot');
-    return s.revise(id, patch);
+    const resolved = s.resolveId(this.bot, id);
+    return resolved ? s.revise(this.bot, resolved, patch, 'task') : null;
   }
 
   /** Retire a belief from active recall (history preserved). */
   async forget(id: string): Promise<boolean> {
     const s = await this.#s();
-    const existing = s.get(id);
-    if (existing && existing.botId !== this.bot) throw new Error('that memory belongs to another bot');
-    return s.forget(id);
+    const resolved = s.resolveId(this.bot, id);
+    return resolved ? s.forget(this.bot, resolved, 'task') : false;
   }
 
   /** Inspect a belief + its lineage ("why do I believe this"). */
   async inspect(id: string) {
     const s = await this.#s();
-    const m = s.get(id);
-    if (!m || m.botId !== this.bot) return undefined;
-    return { memory: m, lineage: s.lineage(id) };
+    const resolved = s.resolveId(this.bot, id);
+    const b = resolved ? s.get(this.bot, resolved) : undefined;
+    if (!b) return undefined;
+    return { memory: trim(b), lineage: s.lineage(b.id) };
   }
 }

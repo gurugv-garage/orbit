@@ -18,7 +18,7 @@ import { promisify } from 'node:util';
 import { mkdirSync, writeFileSync, readdirSync, unlinkSync, readFileSync } from 'node:fs';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import type { FaceToolsApi, PerceptionGroundingApi, MemoryApi, RecognizeOut, RecognizedPerson } from '../perception/index.js';
-import type { MemoryRow } from '../perception/memory/store.js';
+import type { Belief, BeliefType } from '../perception/memory/belief.js';
 import type { MotionExecutor } from '../bodylink/motion.js';
 import { PRIORITY } from '../bodylink/lease.js';
 import type { GateOutcome } from './speech-gate.js';
@@ -512,12 +512,19 @@ function renderTurnExplanation(t: import('../observability/types.js').TurnRecord
   return lines.join('\n');
 }
 
-/** Render a memory for the model: id (so it can inspect/update/forget), the claim,
- *  subject, confidence, and when it took effect. Short — the model reads many. */
-function fmtMemory(m: MemoryRow): string {
-  const when = new Date(m.validFrom).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const subj = m.subject ? ` about ${m.subject}` : '';
-  return `[${m.id.slice(0, 8)}] (${m.type}${subj}, conf ${m.confidence.toFixed(2)}, ${when}) ${m.claim}`;
+/** Render a belief for the model: the id it can act on, both axes (confidence to
+ *  hedge with, importance to explain why it's in front of it), and when it took
+ *  effect — in IST, like every other timestamp the bot sees. v1 formatted in the
+ *  SERVER's timezone, so on a UTC host the bot cited times 5.5h off from the
+ *  perception around them. */
+function fmtBelief(b: Belief): string {
+  const when = new Date(b.validFrom).toLocaleString('en-US', {
+    timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+  const subj = b.subject ? ` about ${b.subject}` : '';
+  const src = b.derivation === 'observed' ? 'told' : 'noticed';
+  return `[${b.id.slice(0, 8)}] (${b.type}${subj}, ${src}, conf ${b.confidence.toFixed(2)}, `
+    + `matters ${b.importance.toFixed(2)}, ${when})${b.mediaRef ? ' 📷' : ''} ${b.claim}`;
 }
 
 /**
@@ -532,14 +539,32 @@ export function buildMemoryTools(bot: string, getMemory: () => MemoryApi | undef
     if (!m) throw new Error('memory is not available right now');
     return m;
   };
+  /** Resolve a handle the model supplied, or explain what went wrong in words it
+   *  can act on. Resolution lives in the STORE now (all statuses, chain-follow,
+   *  bot-scoped) — v1 scanned only the 100 newest active rows here in the tool
+   *  layer, so "forget that" failed on the very memory it had just listed. */
+  const resolve = (handle: string): string => {
+    const id = mem().resolveId(bot, handle);
+    if (!id) throw new Error(`no memory with the id ${handle} — recall it first, then use the id you get back`);
+    return id;
+  };
+
   return [
     tool('recall_memory', S.RECALL_MEMORY_DESC, S.recallMemorySchema, async (_id, args: { query?: string; subject?: string; type?: string }) => {
-      const rows = await mem().recall({
-        botId: bot, query: args.query, subject: args.subject,
-        type: args.type as MemoryRow['type'] | undefined, limit: 12,
-      });
-      if (rows.length === 0) return textResult('You don\'t have any memories matching that.');
-      return textResult(`Your memories:\n${rows.map(fmtMemory).join('\n')}`);
+      const ranked = await mem().recall(bot, args.query, {
+        subject: args.subject, type: args.type as BeliefType | undefined,
+      }, 12);
+      if (ranked.length === 0) {
+        // An EMPTY store is the only honest "nothing" — a narrow filter must
+        // never look like an empty memory (that dead end is what made the bot
+        // deny a birthday it had been told; the ranker now treats the filters
+        // as hints, so getting here means there is genuinely nothing).
+        const subs = mem().subjects(bot);
+        return textResult(subs.length
+          ? `Nothing came up for that. You do have ${mem().count(bot)} memories — about: ${subs.join(', ')}.`
+          : 'You don\'t have any memories yet.');
+      }
+      return textResult(`Your memories (closest first):\n${ranked.map((r) => fmtBelief(r.belief)).join('\n')}`);
     }),
 
     tool('list_subjects', S.LIST_SUBJECTS_DESC, { type: 'object', properties: {} }, async () => {
@@ -549,46 +574,70 @@ export function buildMemoryTools(bot: string, getMemory: () => MemoryApi | undef
 
     tool('list_recent', S.LIST_RECENT_DESC, S.listRecentSchema, async (_id, args: { limit?: number }) => {
       const rows = mem().recent(bot, Math.max(1, Math.min(30, Math.floor(args.limit ?? 10))));
-      return textResult(rows.length ? `Recent memories:\n${rows.map(fmtMemory).join('\n')}` : 'Nothing in memory yet.');
+      return textResult(rows.length ? `Recent memories:\n${rows.map(fmtBelief).join('\n')}` : 'Nothing in memory yet.');
     }),
 
     tool('inspect_memory', S.INSPECT_MEMORY_DESC, S.inspectMemorySchema, async (_id, args: { id: string }) => {
-      const got = mem().inspect(resolveId(mem(), bot, args.id));
+      const got = mem().inspect(bot, resolve(args.id));
       if (!got) return textResult('No memory with that id.');
-      const { memory, lineage } = got;
-      const src = lineage.length ? lineage.map((e) => `${e.sourceKind}:${e.sourceId}`).join(', ') : 'something you were told / inferred directly (no recorded source)';
-      return textResult(
-        `"${memory.claim}" — ${memory.derivation}, confidence ${memory.confidence.toFixed(2)}, ` +
-        `learned ${new Date(memory.createdAt).toLocaleString()}. Derived from: ${src}.`,
-      );
+      const { belief, lineage } = got;
+      // Provenance, honestly: every derived belief now carries lineage, so the
+      // bot can say what it SAW rather than claiming it was told (v1 reported
+      // "something you were told" for every hallucination the extractor kept).
+      const src = belief.derivation === 'observed'
+        ? 'someone told you this'
+        : lineage.length
+          ? `you worked it out from ${lineage.length} thing${lineage.length === 1 ? '' : 's'} you perceived (${lineage.slice(0, 3).map((e) => e.sourceId).join(', ')})`
+          : 'no recorded source';
+      const when = new Date(belief.createdAt).toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
+      const text = `"${belief.claim}" — ${src}. Confidence ${belief.confidence.toFixed(2)}, `
+        + `importance ${belief.importance.toFixed(2)}, learned ${when} IST.`;
+      // If the belief kept the frame it came from, SHOW it — looking at the
+      // evidence beats reciting a sentence about it.
+      const photo = belief.mediaRef ? readBeliefImage(mem(), bot, belief.mediaRef) : undefined;
+      if (!photo) return textResult(text);
+      return {
+        content: [
+          { type: 'text', text: `${text} Here is what you saw:` },
+          { type: 'image', data: photo, mimeType: 'image/jpeg' },
+        ],
+        details: undefined,
+      } as AgentToolResult<unknown>;
     }),
 
     tool('remember', S.REMEMBER_DESC, S.rememberSchema, async (_id, args: { claim: string; subject?: string; type?: string }) => {
       if (!args.claim?.trim()) throw new Error('nothing to remember — the claim was empty');
-      await mem().remember({ botId: bot, type: (args.type as MemoryRow['type']) || 'fact', subject: args.subject, claim: args.claim.trim(), confidence: 0.7 });
-      return textResult(`Okay, I'll remember that${args.subject ? ` about ${args.subject}` : ''}.`);
+      const out = mem().remember({
+        botId: bot, type: args.type as BeliefType | undefined, subject: args.subject,
+        claim: args.claim.trim(), actor: 'tool:remember',
+      });
+      if (out.action === 'rejected') throw new Error(out.reason ?? 'could not store that');
+      const handle = out.id ? ` [${out.id.slice(0, 8)}]` : '';
+      return textResult(out.action === 'reinforced'
+        ? `You already knew that${args.subject ? ` about ${args.subject}` : ''} — noted again${handle}.`
+        : `Okay, I'll remember that${args.subject ? ` about ${args.subject}` : ''}.${handle}`);
     }),
 
     tool('update_memory', S.UPDATE_MEMORY_DESC, S.updateMemorySchema, async (_id, args: { id: string; claim: string }) => {
-      const newId = await mem().update(resolveId(mem(), bot, args.id), { claim: args.claim });
-      return textResult(newId ? 'Updated — that\'s what I\'ll remember now (I kept the old version in my history).' : 'I couldn\'t find that memory to update.');
+      const newId = mem().update(bot, resolve(args.id), { claim: args.claim }, 'tool:update_memory');
+      // The NEW id goes back in the reply: a revision retires the old row, so
+      // without this the model's only handle is dead the moment it succeeds.
+      return textResult(newId
+        ? `Updated [${newId.slice(0, 8)}] — that's what I'll remember now (the old version stays in my history).`
+        : 'I couldn\'t update that memory.');
     }),
 
     tool('forget_memory', S.FORGET_MEMORY_DESC, S.forgetMemorySchema, async (_id, args: { id: string }) => {
-      const ok = mem().forget(resolveId(mem(), bot, args.id));
+      const ok = mem().forget(bot, resolve(args.id), 'tool:forget_memory');
       return textResult(ok ? 'Done — I\'ve let that go.' : 'I couldn\'t find that memory to forget.');
     }),
   ];
 }
 
-/** Resolve a possibly-truncated id (the model sees `[8-char]` prefixes in lists)
- *  to a full id by matching against this bot's recent memories. Falls back to the
- *  raw arg (a full id passed straight through). */
-function resolveId(api: MemoryApi, bot: string, idArg: string): string {
-  const id = (idArg ?? '').trim();
-  if (id.length >= 32) return id; // already a full uuid
-  const hit = api.recent(bot, 100).find((m) => m.id.startsWith(id));
-  return hit?.id ?? id;
+/** A belief's evidence image as base64, or undefined if the file is gone. */
+function readBeliefImage(api: MemoryApi, bot: string, basename: string): string | undefined {
+  try { return readFileSync(api.mediaPath(bot, basename)).toString('base64'); }
+  catch { return undefined; }
 }
 
 /** The face fan-out shared by the set_face TOOL and the inline mood tag
@@ -1081,7 +1130,11 @@ export function buildBotTools(deps: ToolDeps): AgentTool<any>[] {
       if (details) {
         const mem = deps.getMemory?.();
         if (mem) {
-          await mem.remember({ botId: deps.bot, type: 'fact', subject: args.name, claim: details, confidence: 0.7 });
+          // Admission dedups, so a re-introduction after a failed enroll
+          // reinforces the belief instead of stacking another identical row
+          // (v1 inserted one per attempt, and duplicates then double-occupied
+          // the passive slice).
+          mem.remember({ botId: deps.bot, type: 'person', subject: args.name, claim: details, actor: 'tool:remember_face' });
           noted = ` Noted about them: ${details}.`;
         } else {
           noted = ' (I could not save the extra details — memory is unavailable.)';

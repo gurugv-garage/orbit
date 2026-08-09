@@ -46,6 +46,7 @@ import { otaModule } from './modules/ota/index.js';
 import { egoModule, introspectBot } from './modules/ego/index.js';
 import { stationModule } from './modules/station.js';
 import { senseModule } from './modules/sense/index.js';
+import { loadDotEnv } from './core/env.js';
 
 // LLM provider keys live in the STATION's environment now (never in device
 // builds — docs/decision-traces/server-brain-impl.md §3.1). For dev convenience they load
@@ -55,22 +56,6 @@ console.log(`brain starting with Node ${process.version}`);
 const PORT = Number(process.env.PORT ?? 8099);
 const HOST = process.env.HOST ?? '0.0.0.0';
 
-function loadDotEnv(path: string): void {
-  // Boot-visible either way: a missing/late-created .env once cost a debugging
-  // session (the watcher doesn't watch .env — touch main.ts to reload it).
-  try {
-    let n = 0;
-    for (const line of readFileSync(path, 'utf8').split('\n')) {
-      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-      if (!m || line.trim().startsWith('#')) continue;
-      if (process.env[m[1]!] == null) process.env[m[1]!] = m[2]!;
-      n++;
-    }
-    console.log(`  .env: ${n} key(s) loaded`);
-  } catch {
-    console.log('  .env: none (provider keys must come from the environment)');
-  }
-}
 
 async function main() {
   const bus = new Bus();

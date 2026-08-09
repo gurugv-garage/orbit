@@ -31,7 +31,9 @@ import { stripTurnContext } from './prompt.js';
 import { pruneStaleImages } from './session.js';
 import { buildMemoryTools } from './tools.js';
 import { newLatch, tap as tapLatch, decideAddressed, type AddressedLatch } from './addressed.js';
-import { MemoryStore, type Embedder } from '../perception/memory/store.js';
+import { BeliefStore } from '../perception/memory/belief.js';
+import { rankBeliefs } from '../perception/memory/ranker.js';
+import { admitTold } from '../perception/memory/admission.js';
 import type { MemoryApi, PerceptionGroundingApi } from '../perception/index.js';
 
 const BOT = 'desk-1';
@@ -60,7 +62,7 @@ test('E2E grounding: a cached summary reaches the prompt the LLM receives (turn 
 
   // a REAL grounding facade with a cached summary for this bot.
   const grounding: PerceptionGroundingApi = {
-    forBot: (bot) => bot === BOT
+    forBot: async (bot) => bot === BOT
       ? 'Perception — last summary (2 min ago, covering 14:30–14:35 IST): Guru has been debugging and sounded frustrated.'
       : undefined,
     forceCurrent: async () => ({ summary: '', window: { from: '', to: '' } }),
@@ -122,38 +124,52 @@ test('pruneStaleImages: old frames become placeholders, fresh + untimestamped st
   assert.equal(again.messages, messages);
 });
 
-test('E2E memory: remember then recall_memory round-trip through the real store', async () => {
-  // real store + real facade + real tools.
-  const fakeEmbed: Embedder = async () => null; // recency recall (no network)
-  const memStore = new MemoryStore(new Database(':memory:'), fakeEmbed);
+test('E2E memory: told → recalled → corrected → forgotten, through the real store', async () => {
+  // real BeliefStore + real facade wiring + real tools. No embedder: vectors are
+  // backfilled in the background, so every read path must work without them.
+  const beliefs = new BeliefStore(new Database(':memory:'));
   const api: MemoryApi = {
-    recall: (f) => memStore.recall(f),
-    inspect: (id) => { const m = memStore.get(id); return m ? { memory: m, lineage: memStore.lineage(id) } : undefined; },
-    remember: (m) => memStore.remember({ ...m, derivation: 'observed' }),
-    update: (id, p) => memStore.revise(id, p),
-    forget: (id) => memStore.forget(id),
-    subjects: (d) => memStore.subjects(d),
-    recent: (d, l) => memStore.recent(d, l),
-    count: (d) => memStore.count(d),
+    recall: async (botId, query, hints, limit) =>
+      rankBeliefs(beliefs.candidates(botId), null, hints ?? {}, Date.now(), limit ?? 12),
+    inspect: (botId, id) => {
+      const b = beliefs.get(botId, id);
+      return b ? { belief: b, lineage: beliefs.lineage(id) } : undefined;
+    },
+    remember: (t) => admitTold(beliefs, t, t.actor),
+    update: (botId, id, patch, actor) => beliefs.revise(botId, id, patch, actor),
+    forget: (botId, id, actor) => beliefs.forget(botId, id, actor),
+    resolveId: (botId, handle) => beliefs.resolveId(botId, handle),
+    subjects: (botId) => beliefs.subjects(botId),
+    recent: (botId, limit) => beliefs.list({ botId, limit }),
+    count: (botId) => beliefs.count(botId),
+    mediaPath: (_botId, base) => base,
   };
   const tools = new Map(buildMemoryTools(BOT, () => api).map((t) => [t.name, t]));
   const text = (r: { content: readonly unknown[] }) => r.content.map((c) => (c as { text?: string }).text ?? '').join('');
+  const handle = (s: string) => /\[([0-9a-f]{8})\]/.exec(s)?.[1] ?? '';
 
-  // 1) the agent remembers a fact (tool → facade → store)
+  // 1) the agent remembers something it was told
   await tools.get('remember')!.execute('c1', { claim: 'prefers tea', subject: 'guru', type: 'preference' } as never);
-  assert.equal(memStore.count(BOT), 1, 'the memory landed in the real store');
+  assert.equal(beliefs.count(BOT), 1, 'the belief landed in the real store');
 
-  // 2) the agent recalls it back (store → facade → tool)
-  const recall = await tools.get('recall_memory')!.execute('c2', { subject: 'guru' } as never);
+  // 2) it recalls it back — with a type hint that does NOT match. The v1 store
+  //    answered "no memories" here; the ranker must still return it.
+  const recall = await tools.get('recall_memory')!.execute('c2', { subject: 'guru', type: 'event' } as never);
   assert.match(text(recall), /prefers tea/);
 
-  // 3) list_subjects sees it
   assert.match(text(await tools.get('list_subjects')!.execute('c3', {} as never)), /guru/);
 
-  // 4) forget it (resolve the 8-char id the recall surfaced)
-  const id = memStore.recent(BOT, 1)[0]!.id;
-  await tools.get('forget_memory')!.execute('c4', { id: id.slice(0, 8) } as never);
-  assert.equal(memStore.count(BOT), 0, 'forget purged it from active recall');
+  // 3) the person corrects themselves; the reply carries the NEW handle
+  const updated = text(await tools.get('update_memory')!.execute('c4',
+    { id: handle(text(recall)), claim: 'prefers coffee now' } as never));
+  assert.match(updated, /Updated \[[0-9a-f]{8}\]/);
+  assert.equal(beliefs.count(BOT), 1);
+  assert.equal(beliefs.list({ botId: BOT })[0]!.claim, 'prefers coffee now');
+
+  // 4) "forget that" — using the handle from BEFORE the correction, which is
+  //    what a real conversation would still be holding
+  await tools.get('forget_memory')!.execute('c5', { id: handle(text(recall)) } as never);
+  assert.equal(beliefs.count(BOT), 0, 'the CURRENT version is what got forgotten');
 });
 
 test('E2E addressed (A1.2): a tapped final transcript becomes a user turn; an un-tapped one does not', async () => {
