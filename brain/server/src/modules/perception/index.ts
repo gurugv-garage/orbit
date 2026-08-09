@@ -43,6 +43,7 @@ import {
 import { localEmbedder, localEmbedStatus } from './memory/local-embedder.js';
 import { rankBeliefs, passiveSlice, renderBeliefSlice, type RankHints, type Ranked } from './memory/ranker.js';
 import { admitTold, admitExtracted, parseExtraction, pruneBelowGate, IMPORTANCE_GATE, EXTRACT_SYSTEM } from './memory/admission.js';
+import { scheduleReminder, reminderOf, historyOf, clearReminder, readReminderRequest } from './memory/errands.js';
 import { MemoryMaintenance } from './memory/maintenance.js';
 import { apply as applyCuratorPlan, type CuratorPlan } from './memory/curator.js';
 import { startGateWatcher, type RaisedThought } from './attention/gate-watcher.js';
@@ -487,6 +488,14 @@ export interface MemoryApi {
   count(botId: string): number;
   /** Absolute path of a belief's evidence image (§3.5). */
   mediaPath(botId: string, basename: string): string;
+  /** Set a light-weight errand — a reminder the bot raises at a quiet moment
+   *  once its (coarse) window opens. errands.ts explains why this is not a task. */
+  remind(r: { botId: string; claim: string; subject?: string; window?: string; minutes?: number; repeat?: 'daily' | 'weekly' | null; actor: string }):
+    { id: string; dueAt: number; updated: boolean };
+  /** Create the errand the WORDS asked for, without waiting for the model to
+   *  call anything. null when the utterance wasn't a reminder request. */
+  remindFromUtterance(botId: string, utterance: string, minutes?: number | null):
+    { id: string; dueAt: number; updated: boolean; claim: string } | null;
 }
 
 const memoryRef: { current?: MemoryApi } = {};
@@ -1290,6 +1299,21 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         recent: (botId, limit) => beliefs.list({ botId, limit }),
         count: (botId) => beliefs.count(botId),
         mediaPath: (botId, base) => `${beliefMediaDir(botId)}/${base}`,
+        remind: (r) => {
+          const out = scheduleReminder(beliefs, r, r.actor);
+          embedSoon(r.botId, out.id);
+          return out;
+        },
+        // The deterministic backstop (errands.ts readReminderRequest): the words
+        // asked for a reminder, so one exists whether or not the model calls the
+        // tool. Idempotent — if it does call, dedup merges them.
+        remindFromUtterance: (botId, utterance, minutes) => {
+          const req = readReminderRequest(utterance, minutes);
+          if (!req) return null;
+          const out = scheduleReminder(beliefs, { botId, ...req }, 'utterance');
+          embedSoon(botId, out.id);
+          return { ...out, claim: req.claim };
+        },
       };
       // The CONDUCTOR's `consolidation` behaviour flips this (memory-v2 §4.10):
       // the bot's existing idle system decides when heavy memory work may run.
@@ -1746,6 +1770,38 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       // leaving a silent degradation to be discovered later).
       if (subPath === '/memory/embedder' && req.method === 'GET') {
         json(res, 200, localEmbedStatus());
+        return true;
+      }
+      // GET /memory/errands?bot=X → the light-weight reminders, with their
+      // schedule and how they've gone before. Separate from the belief list
+      // because they read as a to-do list, not as things the bot believes.
+      if (req.method === 'GET' && subPath === '/memory/errands') {
+        const u = new URL(req.url ?? '', 'http://x');
+        const bot = u.searchParams.get('bot') ?? '';
+        if (!bot) { json(res, 400, { error: 'bot query param required' }); return true; }
+        const now = Date.now();
+        const rows = beliefs.list({ botId: bot, limit: 500 })
+          .map((b) => ({ b, r: reminderOf(b) }))
+          .filter((x) => x.r)
+          .map(({ b, r }) => ({
+            id: b.id, claim: b.claim, subject: b.subject,
+            window: r!.window, dueAt: r!.dueAt, repeat: r!.repeat ?? null,
+            due: r!.dueAt <= now, validTo: b.validTo,
+            ...historyOf(beliefs, bot, b.id),
+            occurrences: beliefs.occurrences(bot, b.id, 5).recent,
+          }))
+          .sort((a, b) => a.dueAt - b.dueAt);
+        json(res, 200, { errands: rows, now });
+        return true;
+      }
+      // DELETE /memory/errands/:id?bot=X → cancel outright. Hard delete, not the
+      // soft forget beliefs get: "stop reminding me" must leave nothing behind.
+      const errM = subPath.match(/^\/memory\/errands\/([^/]+)$/);
+      if (errM && req.method === 'DELETE') {
+        const bot = new URL(req.url ?? '', 'http://x').searchParams.get('bot') ?? '';
+        const id = beliefs.resolveId(bot, decodeURIComponent(errM[1]!));
+        const ok = !!(id && clearReminder(beliefs, bot, id));
+        json(res, ok ? 200 : 404, { ok });
         return true;
       }
       // GET /memory/ops?bot=X[&belief=&op=&actor=&limit=] → the operations log (§3.4):

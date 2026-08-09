@@ -85,6 +85,10 @@ export interface NewBelief {
   lineage?: LineageEdge[];
   mediaRef?: string;
   validFrom?: number;
+  /** when this belief STOPS being live (errands.ts). Almost everything a person
+   *  says is true until corrected and leaves this null; a reminder for tomorrow
+   *  is one of the few things that genuinely expires. */
+  validTo?: number | null;
 }
 
 /** Who caused a mutation (op log §3.4). Free-form but conventional:
@@ -269,6 +273,19 @@ export class BeliefStore {
       );
       CREATE INDEX IF NOT EXISTS belief_op_bot_ts ON belief_op (bot_id, ts DESC);
       CREATE INDEX IF NOT EXISTS belief_op_belief ON belief_op (belief_id, ts DESC);
+
+      -- WORKED INSTANCES of a recurring belief (errands.ts): every time an
+      -- errand was actually raised, kept as child rows so the bot can answer
+      -- "when did we last do this, and how many times?" rather than only "it is
+      -- due". Cleared WITH the parent — a cancelled errand leaves nothing.
+      CREATE TABLE IF NOT EXISTS belief_occurrence (
+        belief_id TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        outcome TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS belief_occ_bid ON belief_occurrence (belief_id, at DESC);
+      CREATE INDEX IF NOT EXISTS belief_op_belief ON belief_op (belief_id, ts DESC);
     `);
   }
 
@@ -294,12 +311,12 @@ export class BeliefStore {
           derivation, status, created_at, valid_from, valid_to, supersedes, last_recalled_at,
           media_ref, embedding, embed_model, embed_dim)
         VALUES (@id, @bot, @type, @subject, @claim, @value, @confidence, @importance,
-          @derivation, 'active', @now, @validFrom, NULL, NULL, NULL, @media, NULL, NULL, NULL)
+          @derivation, 'active', @now, @validFrom, @validTo, NULL, NULL, @media, NULL, NULL, NULL)
       `).run({
         id, bot: b.botId, type: b.type, subject: normSubject(b.subject), claim: b.claim.trim(),
         value: b.value != null ? JSON.stringify(b.value) : null,
         confidence, importance, derivation: b.derivation,
-        now, validFrom: b.validFrom ?? now, media: b.mediaRef ?? null,
+        now, validFrom: b.validFrom ?? now, validTo: b.validTo ?? null, media: b.mediaRef ?? null,
       });
       if (b.lineage?.length) this.#addLineage(id, b.lineage);
       this.#log({ ts: now, botId: b.botId, beliefId: id, op: 'remember', actor,
@@ -323,7 +340,7 @@ export class BeliefStore {
   revise(
     botId: string, id: string,
     patch: { claim?: string; value?: unknown; confidence?: number; importance?: number; subject?: string;
-      type?: BeliefType; derivation?: Derivation; mediaRef?: string | null },
+      type?: BeliefType; derivation?: Derivation; mediaRef?: string | null; validTo?: number | null },
     actor: Actor, note = '', lineage?: LineageEdge[],
   ): string | null {
     const old = this.get(botId, id);
@@ -345,9 +362,9 @@ export class BeliefStore {
           derivation, status, created_at, valid_from, valid_to, supersedes, last_recalled_at,
           media_ref, embedding, embed_model, embed_dim)
         VALUES (@id, @bot, @type, @subject, @claim, @value, @confidence, @importance,
-          @derivation, 'active', @now, @now, NULL, @supersedes, NULL, @media, NULL, NULL, NULL)
+          @derivation, 'active', @now, @now, @validTo, @supersedes, NULL, @media, NULL, NULL, NULL)
       `).run({
-        id: newId, bot: botId, type: patch.type ?? old.type,
+        id: newId, bot: botId, type: patch.type ?? old.type, validTo: patch.validTo !== undefined ? patch.validTo : old.validTo,
         subject: normSubject(patch.subject ?? old.subject),
         claim: (patch.claim ?? old.claim).trim(),
         value: value != null ? JSON.stringify(value) : null,
@@ -409,6 +426,79 @@ export class BeliefStore {
       ok = true;
     })();
     return ok;
+  }
+
+  /**
+   * Update an ERRAND in place — claim, schedule and expiry together.
+   *
+   * The deliberate exception to "claims are versioned". A belief's past wordings
+   * matter, so revising one supersedes it; a to-do's do not. More importantly,
+   * its occurrence rows hang off the id, so superseding an errand would orphan
+   * the very history that makes a recurring one useful ("you did this three
+   * times, last on Tuesday"). Moving the time should not cost that.
+   */
+  updateErrand(botId: string, id: string, patch: { claim?: string; value?: unknown; validTo?: number | null }): boolean {
+    const old = this.get(botId, id);
+    if (!old || old.status !== 'active') return false;
+    const now = Date.now();
+    this.#db.transaction(() => {
+      this.#q(`UPDATE belief SET claim=@claim, value_json=@value, valid_to=@validTo, embedding=NULL
+                WHERE id=@id AND bot_id=@bot AND status='active'`).run({
+        claim: (patch.claim ?? old.claim).trim(),
+        value: patch.value !== undefined
+          ? (patch.value != null ? JSON.stringify(patch.value) : null)
+          : (old.value != null ? JSON.stringify(old.value) : null),
+        validTo: patch.validTo !== undefined ? patch.validTo : old.validTo,
+        id, bot: botId,
+      });
+      this.#log({ ts: now, botId, beliefId: id, op: 'revise', actor: 'errand',
+        confBefore: old.confidence, confAfter: old.confidence,
+        impBefore: old.importance, impAfter: old.importance,
+        note: patch.claim && patch.claim !== old.claim ? `reworded (was: ${old.claim})` : 'rescheduled' });
+    })();
+    return true;
+  }
+
+  /** Replace a belief's structured payload in place — errand schedules and
+   *  confirm marks (errands.ts), never the claim itself, so this needs no new
+   *  version and no op-log churn. */
+  setValue(botId: string, id: string, value: unknown): boolean {
+    const r = this.#q(`UPDATE belief SET value_json=@value WHERE id=@id AND bot_id=@bot AND status='active'`)
+      .run({ value: value != null ? JSON.stringify(value) : null, id, bot: botId });
+    return r.changes > 0;
+  }
+
+  /**
+   * Errands whose window has opened, soonest first (errands.ts). The schedule
+   * lives in value_json, so this reads it with sqlite's own json_extract rather
+   * than materializing every belief to check a timestamp.
+   */
+  dueErrands(botId: string, now: number): Belief[] {
+    const rows = this.#q(`
+      SELECT id, bot_id, type, subject, claim, value_json, confidence, importance, derivation,
+             status, created_at, valid_from, valid_to, supersedes, last_recalled_at, media_ref,
+             embed_model, embed_dim
+        FROM belief
+       WHERE bot_id=@bot AND status='active'
+         AND json_extract(value_json, '$.kind') = 'reminder'
+         AND json_extract(value_json, '$.dueAt') <= @now
+       ORDER BY json_extract(value_json, '$.dueAt') ASC
+    `).all({ bot: botId, now }) as Array<Record<string, unknown>>;
+    return rows.map(toBelief);
+  }
+
+  /**
+   * Retire beliefs whose validity has run out — the column has always existed
+   * and nothing ever acted on it. Errands are the first real user: a reminder
+   * nobody was around to hear should stop being live, not nag next month.
+   */
+  expire(botId: string, now: number, actor: Actor = 'maintenance'): number {
+    const doomed = this.#q(
+      `SELECT id FROM belief WHERE bot_id=? AND status='active' AND valid_to IS NOT NULL AND valid_to < ?`)
+      .all(botId, now) as Array<{ id: string }>;
+    let n = 0;
+    for (const d of doomed) if (this.forget(botId, d.id, actor, 'expired')) n++;
+    return n;
   }
 
   /** Attach/replace a belief's evidence image (§3.5) without a new version. */
@@ -478,6 +568,41 @@ export class BeliefStore {
       cur = next.id;
     }
     return undefined;
+  }
+
+  /** Record that a recurring belief was acted on — one child row per instance. */
+  addOccurrence(botId: string, beliefId: string, outcome: string, note = '', at = Date.now()): boolean {
+    if (!this.get(botId, beliefId)) return false;         // bot-scoped like everything else
+    this.#q(`INSERT INTO belief_occurrence (belief_id, at, outcome, note) VALUES (?, ?, ?, ?)`)
+      .run(beliefId, at, outcome, note);
+    return true;
+  }
+
+  /** Its worked instances, newest first, plus how many there have been. */
+  occurrences(botId: string, beliefId: string, limit = 20): { total: number; recent: Array<{ at: number; outcome: string; note: string }> } {
+    if (!this.get(botId, beliefId)) return { total: 0, recent: [] };
+    const total = (this.#q(`SELECT COUNT(*) AS n FROM belief_occurrence WHERE belief_id=?`)
+      .get(beliefId) as { n: number }).n;
+    const recent = this.#q(`SELECT at, outcome, note FROM belief_occurrence WHERE belief_id=? ORDER BY at DESC LIMIT ?`)
+      .all(beliefId, limit) as Array<{ at: number; outcome: string; note: string }>;
+    return { total, recent };
+  }
+
+  /**
+   * CLEAR a belief outright — the row, its occurrences, its lineage and its op
+   * history. Forgetting is the soft, auditable default everywhere else, but a
+   * cancelled errand is not history worth keeping: "stop reminding me" should
+   * leave nothing behind that can surface again.
+   */
+  clear(botId: string, id: string): boolean {
+    if (!this.get(botId, id)) return false;
+    this.#db.transaction(() => {
+      this.#q(`DELETE FROM belief_occurrence WHERE belief_id=?`).run(id);
+      this.#q(`DELETE FROM belief_lineage WHERE belief_id=?`).run(id);
+      this.#q(`DELETE FROM belief_op WHERE belief_id=?`).run(id);
+      this.#q(`DELETE FROM belief WHERE id=? AND bot_id=?`).run(id, botId);
+    })();
+    return true;
   }
 
   /** A belief's stored vector, for the console's inspector. Kept off the normal
@@ -640,8 +765,9 @@ export class BeliefStore {
     const del = this.#q(`DELETE FROM belief WHERE id=?`);
     const delLin = this.#q(`DELETE FROM belief_lineage WHERE belief_id=?`);
     const delOps = this.#q(`DELETE FROM belief_op WHERE belief_id=?`);
+    const delOcc = this.#q(`DELETE FROM belief_occurrence WHERE belief_id=?`);
     this.#db.transaction(() => {
-      for (const d of doomed) { del.run(d.id); delLin.run(d.id); delOps.run(d.id); }
+      for (const d of doomed) { del.run(d.id); delLin.run(d.id); delOps.run(d.id); delOcc.run(d.id); }
     })();
     return { purged: doomed.length, media: doomed.map((d) => d.media_ref).filter((m): m is string => !!m) };
   }

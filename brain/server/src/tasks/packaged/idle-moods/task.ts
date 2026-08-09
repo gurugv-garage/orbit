@@ -14,7 +14,7 @@
  * authors + speaks the line with its own context (rate-capped here AND floored station-side).
  */
 import { Task, runTask, type TaskManifest } from '../../_harness/index.js';
-import { BITS, thoughtPrompt, type Bit } from './bits.js';
+import { BITS, thoughtPrompt, reminderPrompt, confirmPrompt, type Bit } from './bits.js';
 import { inQuietHours, pickBit, type MoodCfg } from './picker.js';
 
 export const manifest = {
@@ -104,6 +104,23 @@ class IdleMoodsTask extends Task {
       // spoken-bit prompt so the model can calibrate its remark to how long it's been
       // quiet. Approximate by design; a lower bound only ever under-states the lull.
       const msSinceConversation = activateAfterMs + (now - startedAt);
+
+      // ── ERRANDS FIRST (errands.ts) ─────────────────────────────────────────
+      // Memory can have something for the bot to raise: a reminder whose window
+      // has opened, or a belief it is unsure of and could just ask about. These
+      // are the reason someone asked for a light-weight alternative to tasks, so
+      // they take precedence over a random mood — and they SKIP the chatter
+      // speak-gate, which exists to stop musing too often and would otherwise
+      // sit on a reminder for an hour. Quiet hours still apply: nothing here is
+      // worth waking the house for.
+      if (!inQuietHours(new Date().getHours(), cfg.quietStartHour, cfg.quietEndHour)) {
+        const errand = await this.raiseErrand().catch((e) => {
+          console.log(`[mood] errand check failed (ignored): ${String(e).slice(0, 90)}`);
+          return false;
+        });
+        if (errand) { lastSpokeAt = Date.now(); this.state.lastSpokeAt = lastSpokeAt; this.checkpoint(); continue; }
+      }
+
       const pick = pickBit({
         hourLocal: new Date().getHours(),
         facesPresent: presentSince !== 0,
@@ -194,6 +211,44 @@ class IdleMoodsTask extends Task {
       const done = await this.holdBodyThrough((step.duration_ms ?? 500) + (step.wait_ms ?? 0));
       if (!done) { console.log('[mood] preempted mid-bit — abandoning'); return; }
     }
+  }
+
+  /**
+   * Raise ONE errand if memory has one, else do nothing. Returns whether it
+   * spoke, so the caller can skip the mood bit for this cycle.
+   *
+   * Reminders win over confirmations: someone explicitly asked for the first,
+   * and the second is the bot's own housekeeping.
+   */
+  private async raiseErrand(): Promise<boolean> {
+    const due = await this.memory.due();
+    if (due.length > 0) {
+      const e = due[0]!;
+      this.status(`errand due: ${e.claim.slice(0, 40)}`);
+      const ok = await this.request<{ ok: boolean }>('think', {
+        text: reminderPrompt(e.claim, e.window, { times: e.times, lastAt: e.lastAt }),
+        coalesceKey: 'errand', via: `errand:${e.id.slice(0, 8)}`,
+      }).then((r) => !!r?.ok).catch(() => false);
+      // Only mark it delivered if the brain actually took the thought — a
+      // deferred or rate-floored one must come round again, not vanish.
+      if (ok) {
+        const outcome = await this.memory.delivered(e.id);
+        console.log(`[mood] errand raised (${e.claim.slice(0, 40)}) → ${outcome}`);
+      }
+      return ok;
+    }
+
+    // Nothing due — is there something the bot is unsure of and could ask about?
+    // Rare by construction: each belief is asked about at most once, ever.
+    const unsure = await this.memory.toConfirm();
+    if (!unsure) return false;
+    this.status(`confirming: ${unsure.claim.slice(0, 40)}`);
+    const ok = await this.request<{ ok: boolean }>('think', {
+      text: confirmPrompt(unsure.claim, unsure.id.slice(0, 8)), coalesceKey: 'errand',
+      via: `confirm:${unsure.id.slice(0, 8)}`,
+    }).then((r) => !!r?.ok).catch(() => false);
+    console.log(`[mood] confirm asked (${unsure.claim.slice(0, 40)}) → ${ok}`);
+    return ok;
   }
 
   getStatus(): string { return 'idle-moods'; }

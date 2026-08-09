@@ -47,6 +47,12 @@ interface Op {
   confBefore: number | null; confAfter: number | null;
   impBefore: number | null; impAfter: number | null; note: string;
 }
+interface Errand {
+  id: string; claim: string; subject: string; window: string; dueAt: number;
+  repeat: string | null; due: boolean; validTo: number | null;
+  times: number; lastAt: number | null;
+  occurrences: Array<{ at: number; outcome: string; note: string }>;
+}
 interface VectorInfo { model: string | null; dim: number; norm: number; preview: number[] }
 interface Detail { belief: Belief; vector: VectorInfo | null; lineage: LineageEdge[]; ops: Op[] }
 
@@ -147,7 +153,8 @@ export function Memory() {
   const [bot, setBot] = useState('');
   const [data, setData] = useState<BeliefView | null>(null);
   const [sel, setSel] = useState<Detail | null>(null);
-  const [tab, setTab] = useState<'beliefs' | 'ops' | 'curator'>('beliefs');
+  const [tab, setTab] = useState<'beliefs' | 'errands' | 'ops' | 'curator'>('beliefs');
+  const [errands, setErrands] = useState<Errand[]>([]);
 
   // filters / the ranker preview query
   const [query, setQuery] = useState('');
@@ -187,6 +194,14 @@ export function Memory() {
     } catch { /* station down */ }
   }, [bot, query, typeFilter, subjectFilter, includeInactive]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  const loadErrands = useCallback(async () => {
+    if (!bot) return;
+    try {
+      const r = await fetch(`/api/perception/memory/errands?bot=${encodeURIComponent(bot)}`);
+      if (r.ok) setErrands(((await r.json()) as { errands: Errand[] }).errands);
+    } catch { /* station down */ }
+  }, [bot]);
+
   const loadOps = useCallback(async () => {
     if (!bot) return;
     const u = new URL('/api/perception/memory/ops', location.origin);
@@ -209,6 +224,8 @@ export function Memory() {
     return () => clearTimeout(t);
   }, [query]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (tab === 'ops') void loadOps(); }, [tab, loadOps]);
+  // the errand count drives the tab badge, so it loads regardless of which tab is open
+  useEffect(() => { void loadErrands(); }, [loadErrands, data]);
   useEffect(() => { setSel(null); setRun(null); setTick(null); }, [bot]);
 
   const inspect = async (id: string) => {
@@ -313,9 +330,14 @@ export function Memory() {
       </div>
 
       <div className="mem-tabs">
-        {(['beliefs', 'ops', 'curator'] as const).map((t) => (
+        {(['beliefs', 'errands', 'ops', 'curator'] as const).map((t) => (
           <button key={t} className={`mem-tab ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>
             {t === 'ops' ? 'operations log' : t}
+            {t === 'errands' && errands.length > 0 && (
+              <span className={`mem-badge ${errands.some((e) => e.due) ? 'due' : ''}`}>
+                {errands.filter((e) => e.due).length || errands.length}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -390,6 +412,10 @@ export function Memory() {
                       onClick={() => void inspect(m.id)}>
                       <span className="mem-pill" style={{ color: TYPE_TONE[m.type], borderColor: TYPE_TONE[m.type] }}>{m.type}</span>
                       <span className={`mem-src ${m.derivation}`}>{m.derivation === 'observed' ? 'told' : 'noticed'}</span>
+                      {errands.some((e) => e.id === m.id) && (
+                        <span className={`mem-errand-dot ${errands.find((e) => e.id === m.id)?.due ? 'due' : ''}`}
+                          title={errands.find((e) => e.id === m.id)?.due ? 'errand — due now' : 'errand — waiting for its window'}>⏰</span>
+                      )}
                       {m.mediaRef
                         ? <img className="mem-thumb" alt="evidence"
                             src={`/api/perception/memory/media/${encodeURIComponent(bot)}/${m.mediaRef}`} />
@@ -566,6 +592,49 @@ export function Memory() {
         </div>
       </>}
 
+      {tab === 'errands' && (
+        <div className="mem-errands">
+          <p className="dim mem-cur-intro">
+            Light-weight reminders — a row, not a process. Timing is a coarse window, and the bot
+            raises one at a quiet moment once that window opens, so it waits out a conversation
+            rather than interrupting. Cancelling removes it completely, history included.
+          </p>
+          {errands.length === 0
+            ? <div className="empty">nothing pending</div>
+            : <div className="mem-list">{errands.map((e) => (
+              <div key={e.id} className={`mem-errand ${e.due ? 'due' : ''}`}>
+                <div className="mem-errand-top">
+                  <span className="mem-errand-when">{e.due ? 'DUE NOW' : e.window}</span>
+                  <span className="mem-errand-claim">{e.claim}</span>
+                  {e.repeat && <span className="mem-pill">{e.repeat}</span>}
+                  {e.subject && <span className="mem-subj-tag">{e.subject}</span>}
+                  <span className="mem-chip-sep" />
+                  <button className="mini ghost" title="cancel it and everything about it"
+                    onClick={() => { void fetch(`/api/perception/memory/errands/${encodeURIComponent(e.id)}?bot=${encodeURIComponent(bot)}`,
+                      { method: 'DELETE' }).then(() => { void loadErrands(); void load(); }); }}>clear</button>
+                </div>
+                <div className="mem-errand-meta dim">
+                  {e.due ? 'window opened ' : 'opens '}{relTime(e.dueAt, now)}
+                  {e.times > 0
+                    ? ` · raised ${e.times}×, last ${relTime(e.lastAt!, now)}`
+                    : ' · never raised yet'}
+                  {e.validTo ? ` · expires ${relTime(e.validTo, now)}` : ' · no expiry (recurring)'}
+                  <span className="mono"> · {e.id.slice(0, 8)}</span>
+                </div>
+                {e.occurrences.length > 0 && (
+                  <div className="mem-errand-occ">
+                    {e.occurrences.map((o, i) => (
+                      <span key={i} className="mem-occ" title={new Date(o.at).toLocaleString()}>
+                        {relTime(o.at, now)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}</div>}
+        </div>
+      )}
+
       {tab === 'ops' && (
         <div className="mem-ops-wrap">
           <div className="mem-chips">
@@ -668,6 +737,26 @@ export function Memory() {
 }
 
 const CSS = `
+.mem-badge { display: inline-block; margin-left: 6px; font-size: 10px; padding: 0 6px;
+  border-radius: 20px; background: var(--panel-2); color: var(--dim); border: 1px solid var(--line); }
+.mem-badge.due { color: var(--warn); border-color: #f5a52355; background: #f5a52318; }
+.mem-errand-dot { flex: none; font-size: 11px; opacity: .5; }
+.mem-errand-dot.due { opacity: 1; }
+
+.mem-errands { display: flex; flex-direction: column; gap: 10px; max-width: 900px; }
+.mem-errand { padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--line);
+  border-radius: var(--radius); background: linear-gradient(180deg, var(--panel), var(--bg-2));
+  display: flex; flex-direction: column; gap: 5px; }
+.mem-errand.due { border-left-color: var(--warn); }
+.mem-errand-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mem-errand-when { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
+.mem-errand.due .mem-errand-when { color: var(--warn); }
+.mem-errand-claim { color: var(--fg); flex: 1; min-width: 0; }
+.mem-errand-meta { font-size: 11px; }
+.mem-errand-occ { display: flex; gap: 6px; flex-wrap: wrap; }
+.mem-occ { font-size: 10px; color: var(--dim); padding: 1px 7px; border-radius: 20px;
+  border: 1px solid var(--line); }
+
 .mem-expand { padding: 10px 16px 12px; border-left: 3px solid var(--accent);
   background: var(--bg-2); border-radius: 0 0 var(--radius) var(--radius); display: flex;
   flex-direction: column; gap: 10px; }

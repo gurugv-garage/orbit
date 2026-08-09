@@ -97,6 +97,43 @@ export class BotMemory {
     return resolved ? s.forget(this.bot, resolved, 'task') : false;
   }
 
+  /**
+   * ERRANDS the bot should raise now — reminders whose (coarse) window has
+   * opened, soonest first. Read directly, like everything else here: this is a
+   * sqlite query, not live station state, so it needs no wire round-trip.
+   */
+  async due(): Promise<Array<{ id: string; claim: string; window: string; repeat: string | null;
+    times: number; lastAt: number | null }>> {
+    const s = await this.#s();
+    const { dueReminders, reminderOf, historyOf } = await import('../../modules/perception/memory/errands.js');
+    return dueReminders(s, this.bot).map((b) => {
+      const r = reminderOf(b)!;
+      return { id: b.id, claim: b.claim, window: r.window, repeat: r.repeat ?? null, ...historyOf(s, this.bot, b.id) };
+    });
+  }
+
+  /** Mark an errand delivered: a repeating one advances to its next window, a
+   *  one-shot is done. */
+  async delivered(id: string): Promise<'advanced' | 'retired' | 'gone'> {
+    const s = await this.#s();
+    const { completeReminder } = await import('../../modules/perception/memory/errands.js');
+    return completeReminder(s, this.bot, id);
+  }
+
+  /**
+   * A belief the bot is UNSURE of and could simply ask about — its own guess,
+   * thin, settled, never asked before. Returns the most important one, or null.
+   * Asking marks it, so the same belief is never raised twice.
+   */
+  async toConfirm(): Promise<{ id: string; claim: string; confidence: number } | null> {
+    const s = await this.#s();
+    const { confirmCandidates, markAsked } = await import('../../modules/perception/memory/errands.js');
+    const top = confirmCandidates(s, this.bot)[0];
+    if (!top) return null;
+    markAsked(s, this.bot, top.id);
+    return { id: top.id, claim: top.claim, confidence: top.confidence };
+  }
+
   /** Inspect a belief + its lineage ("why do I believe this"). */
   async inspect(id: string) {
     const s = await this.#s();

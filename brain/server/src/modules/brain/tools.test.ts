@@ -113,12 +113,38 @@ function mockMemory(over: Partial<MemoryApi> = {}): { api: MemoryApi; calls: any
     recent: () => [mkBelief()],
     count: () => 1,
     mediaPath: (_botId, base) => `/tmp/nonexistent/${base}`,
+    remind: (r) => { calls.remind = r; return { id: 'errand-0000-0000', dueAt: 1, updated: false }; },
+    remindFromUtterance: () => null,
     ...over,
   };
   return { api, calls };
 }
 
-const memTools = (api?: MemoryApi) => new Map(buildMemoryTools('desk-1', () => api).map((t) => [t.name, t]));
+const memTools = (api?: MemoryApi, utterance?: string) =>
+  new Map(buildMemoryTools('desk-1', () => api, () => utterance).map((t) => [t.name, t]));
+
+test('remind: a delay SPOKEN by the person overrides the model rounding it away', async () => {
+  const { api, calls } = mockMemory();
+  // the model reliably passes when:'soon' for "in 7 minutes" — the words win
+  await memTools(api, 'remind me in 7 minutes to take the bread out.')
+    .get('remind')!.execute('c', { claim: 'to take the bread out', when: 'soon' } as never);
+  assert.equal(calls.remind.minutes, 7, 'the number the person said');
+  assert.equal(calls.remind.window, undefined, 'and the vague bucket is dropped');
+});
+
+test('remind: with no spoken delay the coarse window is used as-is', async () => {
+  const { api, calls } = mockMemory();
+  await memTools(api, 'remind me tomorrow morning to call mum')
+    .get('remind')!.execute('c', { claim: 'call mum', when: 'tomorrow morning' } as never);
+  assert.equal(calls.remind.minutes, undefined);
+  assert.equal(calls.remind.window, 'tomorrow morning');
+});
+
+test('remind: an explicit minutes argument still works when nothing was spoken', async () => {
+  const { api, calls } = mockMemory();
+  await memTools(api, undefined).get('remind')!.execute('c', { claim: 'stretch', minutes: 20 } as never);
+  assert.equal(calls.remind.minutes, 20);
+});
 
 test('recall_memory passes the query + hints and renders beliefs with ids', async () => {
   const { api, calls } = mockMemory();

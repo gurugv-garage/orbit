@@ -53,6 +53,8 @@ export const MAX_DEFER_MS = 24 * 3600_000;
 export interface TickReport {
   botId: string;
   backfilled: number;
+  /** beliefs whose valid_to ran out — mostly errands nobody was around to hear */
+  expired: number;
   purged: number;
   opsTrimmed: number;
   curated: { forgotten: number; merged: number; refused: number } | null;
@@ -148,7 +150,10 @@ export class MemoryMaintenance {
       }
     }
 
-    // ── 2. purge + op-log trim (cheap: always) ─────────────────────────────
+    // ── 2. expire + purge + op-log trim (cheap: always) ────────────────────
+    // Expiry runs on EVERY tick, gate or no gate: an errand whose window has
+    // long closed should stop being live even on a busy day.
+    const expired = store.expire(botId, t0);
     const { purged, media } = store.purge(botId, t0);
     for (const m of media) { try { this.#d.deleteMedia?.(botId, m); } catch { /* best-effort */ } }
     const opsTrimmed = store.trimOps(botId, t0);
@@ -185,11 +190,11 @@ export class MemoryMaintenance {
 
     this.#state.set(botId, st);
     const report: TickReport = {
-      botId, backfilled, purged, opsTrimmed, curated, deferred, integrity,
+      botId, backfilled, expired, purged, opsTrimmed, curated, deferred, integrity,
       curatorError: st.lastCuratorError, ms: this.#now() - t0,
     };
-    if (backfilled || purged || curated || opsTrimmed) {
-      this.#d.log?.(`[memory] ${botId}: backfilled ${backfilled}, purged ${purged}, ops trimmed ${opsTrimmed}`
+    if (backfilled || purged || curated || opsTrimmed || expired) {
+      this.#d.log?.(`[memory] ${botId}: backfilled ${backfilled}, expired ${expired}, purged ${purged}, ops trimmed ${opsTrimmed}`
         + (curated ? `, curator forgot ${curated.forgotten} merged ${curated.merged}` : deferred ? `, ${deferred}` : ''));
     }
     return report;

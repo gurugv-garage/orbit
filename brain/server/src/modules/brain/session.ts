@@ -51,6 +51,7 @@ import type { FaceToolsApi, PerceptionGroundingApi, MemoryApi } from '../percept
 import { gesturesFromConfig } from '../bodylink/motion.js';
 import { buildSystemPrompt, buildTurnContext, stripTurnContext, MOOD_TAG_RE, MOVE_TAG_RE, stripMoodTag } from './prompt.js';
 import { wantsVision } from './vision-intent.js';
+import { spokenDelayMinutes } from './tools.js';
 import { SpeechGate } from './speech-gate.js';
 import { decideThought, type SessionState } from './thought-router.js';
 import { ConversationState, type AdmitTrace, type ConvTransition } from './conversation-state.js';
@@ -1145,6 +1146,18 @@ export class BotBrainSession {
     // so a stale replay transport can never survive into a real turn.
     this.#replayStreamFn = req.replay ? makeReplayStreamFn(req.replay) : undefined;
     this.#triggerText = req.trigger.text;
+    // ERRAND BACKSTOP (errands.ts): if the words plainly asked to be reminded,
+    // record it NOW in code. The model sets it most of the time and the rest of
+    // the time announces it without calling anything — and a promise that
+    // silently never happens is the worst outcome available. If it does call the
+    // tool, dedup merges the two and keeps its better wording.
+    if ((req.trigger.kind ?? 'user') === 'user') {
+      try {
+        const made = this.#d.getMemory?.()?.remindFromUtterance(
+          this.bot, req.trigger.text, spokenDelayMinutes(req.trigger.text));
+        if (made) this.#d.log?.(`[brain] ${this.bot}: errand ${made.updated ? 'updated' : 'recorded'} from the utterance — "${made.claim}"`);
+      } catch (err) { this.#d.log?.(`[brain] ${this.bot}: errand backstop failed (ignored): ${String(err)}`); }
+    }
     this.#triggerKind = req.trigger.kind || 'user';
     this.#triggerVia = req.trigger.via;
     this.#triggerWindow = req.trigger.window;
@@ -1222,9 +1235,11 @@ export class BotBrainSession {
       + 'watchers are just two common examples, not the limit). When a request implies '
       + 'ongoing/deferred work, FIRST call list_tasks to see existing definitions, then '
       + 'run_task a fitting one (gather/ask for any required params) — STRONGLY PREFER '
-      + 'reusing an existing definition over writing a new one. For a one-time reminder '
-      + '("remind me in N"), reuse remind-after; for a repeating one ("every N"), reuse '
-      + 'remind-every. Only if nothing fits, CREATE one with write_task. A ONE-TIME job '
+      + 'reusing an existing definition over writing a new one. For an ORDINARY reminder '
+      + '("remind me to call mum tomorrow", "tell me to take the tablet every night") use the '
+      + 'remind TOOL, not a task — it costs a row instead of a process and you raise it at a '
+      + 'quiet moment. Reach for remind-after/remind-every ONLY when it must fire at an exact '
+      + 'time. Only if nothing fits, CREATE one with write_task. A ONE-TIME job '
       + 'must FINISH after it acts (do not leave it looping forever); only repeating jobs '
       + 'keep running. NEVER refuse with "I can only run predefined tasks": browse, reuse, '
       + 'or author. Track with get_task_status; manage with pause/resume/stop_task; answer '
@@ -1318,7 +1333,7 @@ export class BotBrainSession {
       ...buildWebSearchTools(this.bot), // web_search — only when a Gemini key is set
       // memory tools (recall/inspect/remember/update/forget) — only when the bot's
       // memory facade is wired (docs/perception-to-brain.md Decision 4).
-      ...(this.#d.getMemory ? buildMemoryTools(this.bot, this.#d.getMemory) : []),
+      ...(this.#d.getMemory ? buildMemoryTools(this.bot, this.#d.getMemory, () => this.#triggerText) : []),
       ...(this.#skills.tool ? [this.#skills.tool] : []),
       ...(fileAccess ? buildFileTools({ confirm: (s, d) => this.#confirmOnBot(s, d) }) : []),
       ...(this.#d.getTaskTools?.(this.bot, () => this.#meta?.sessionId) ?? []),

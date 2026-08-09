@@ -67,6 +67,40 @@ export function thoughtPrompt(bit: Bit, idleMinutes?: number): string {
     + 'nothing genuine comes to mind, reply empty.';
 }
 
+/**
+ * ERRAND prompts — the two things memory can ask the idle loop to raise
+ * (errands.ts). Neither is a mood: they are not weighted, not random, and not
+ * subject to the chatter speak-gate, because a reminder suppressed for an hour
+ * because the bot recently mused about the weather would be useless. They ARE
+ * subject to quiet hours and to the conductor's idle window — the whole point
+ * of putting them here rather than in a task is that they wait for a quiet
+ * moment instead of interrupting.
+ */
+export function reminderPrompt(claim: string, window: string, history?: { times: number; lastAt: number | null }): string {
+  // A recurring errand that has come round before should sound like it — "did
+  // you get to this yesterday?" reads as a companion; repeating the same line
+  // verbatim every night reads as an alarm clock.
+  const past = history && history.times > 0 && history.lastAt
+    ? ` You have brought this up ${history.times} time${history.times === 1 ? '' : 's'} before, last on `
+      + `${new Date(history.lastAt).toLocaleString('en-US', { timeZone: 'Asia/Kolkata', weekday: 'long', hour: 'numeric' })}`
+      + ' — so you may ask whether it actually got done rather than just saying it again.'
+    : '';
+  return 'This is a self-thought — not a user\'s spoken words. Earlier someone asked you to '
+    + `bring this up ${window}: "${claim}". That time has come round, and the room is quiet, so `
+    + `say it now — naturally, in your own words, the way a person would remember something out loud.${past}`
+    + ' Do not read it back verbatim and do not explain that it was a reminder.';
+}
+
+/** Asking about a belief the bot is unsure of. The 8-char handle is included so
+ *  the reply can be acted on with the ordinary memory tools — a yes reinforces,
+ *  a no forgets. That is the whole protocol. */
+export function confirmPrompt(claim: string, handle: string): string {
+  return 'This is a self-thought — not a user\'s spoken words. You worked this out yourself and '
+    + `you are not certain of it: "${claim}" (memory ${handle}). The room is quiet, so simply ask `
+    + 'whether you got it right — one short, easy question, no preamble about your memory system. '
+    + 'If they confirm it, keep it; if they correct you, update or forget it.';
+}
+
 export const BITS: Bit[] = [
   // ── bored — restless small motion, mostly silent ─────────────────────────────
   {

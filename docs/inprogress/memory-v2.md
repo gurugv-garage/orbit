@@ -73,6 +73,7 @@ root of most of what broke.
   - [5.3 Pull — the tools](#53-pull--the-tools)
   - [5.4 REST / console](#54-rest--console)
   - [5.5 The memory console (UI v2)](#55-the-memory-console-ui-v2)
+- [5.6 Errands — reminders as beliefs](#56-errands--reminders-as-beliefs)
 - [6. Migration (done, code removed)](#6-migration-done-code-removed)
 - [7. Verification plan](#7-verification-plan)
 - [8. Open questions (deliberately deferred)](#8-open-questions-deliberately-deferred)
@@ -535,6 +536,48 @@ information architecture. Everything below reads existing state (§3.4 op log,
 - **Maintenance strip** — last tick per bot (what ran, what deferred and
   why), backfill queue depth, embed coverage by model, integrity counters,
   Run-now (`force=1`).
+
+## 5.6 Errands — reminders as beliefs
+
+The light-weight half of "do something later", built on what the store already
+had: `type:'event'`, the schedule in `value_json`, and `valid_to` finally doing
+what its name says. No new table, no process, no scheduler
+(`memory/errands.ts`).
+
+**Why not a task.** Tasks spawn an OS process that connects back over the WS —
+right for something that must run on time. Most of what a person asks a desk
+robot to remember is not that, and "remind me to call mum tomorrow" does not
+deserve a process. Errands cost a row, and are raised at the first quiet moment
+after their window opens, so they wait out a conversation rather than
+interrupting one. Anything that must fire at an exact minute still belongs in a
+task, and the tool description says so.
+
+- **Coarse windows** ("tomorrow morning"), rolled forward if the same-day one
+  has passed — asking at 11pm for "this evening" means tomorrow. A spoken
+  number beats the bucket: "in 7 minutes" is kept as 7.
+- **Occurrences** — one child row per time an errand was actually raised
+  (`belief_occurrence`), so a recurring one knows how many times and when last,
+  and can ask "did you get to this?" rather than repeating itself. Cleared with
+  the parent: cancelling an errand deletes the row, its occurrences, lineage and
+  op history, because "stop reminding me" should leave nothing that resurfaces.
+- **Asking again updates** rather than duplicating — matched like any belief
+  (same subject, same claim) but resolved IN PLACE, the documented exception to
+  claim versioning, because the occurrence history hangs off the id.
+- **The second kind of errand has no clock**: a belief the bot is unsure of
+  (its own guess, thin, settled, never asked about) that it can simply raise
+  while idle. The answer needs no protocol — the person replies, and the model
+  reinforces or forgets with the ordinary tools.
+
+**Two writes, deliberately.** The model calls the `remind` tool, AND the words
+are read in code (`readReminderRequest`) as the turn starts. Measured live, the
+model sets the reminder most of the time and the rest of the time says "You got
+it!" — or even "it's already updated for 5 minutes" — and calls nothing, which
+is a promise that silently never happens. Same failure `remember_face` exists to
+prevent, same answer: code performs the write, the model only phrases it. Dedup
+merges the two into one errand and keeps the model's better wording. Validated
+by `npm run validate:errands` against a live Brain: 30/30 cases across five
+consecutive runs, covering minute delays, hour delays, worded delays, coarse
+windows, recurrence, and update-in-place.
 
 ## 6. Migration (done, code removed)
 

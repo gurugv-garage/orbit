@@ -107,6 +107,10 @@ export interface RecordVideoDeps {
 /** Per-turn context the tools read at execution time (set by the session). */
 export interface ToolTurnContext {
   turnId: string;
+  /** what the person actually SAID this turn. Some tools must read the words
+   *  themselves rather than trust the model's paraphrase — see `remind`, where
+   *  the model reliably rounds "in 7 minutes" away to a vague bucket. */
+  triggerText?: string;
   /** the turn's attached camera JPEG (base64), if any. */
   imageBase64?: string;
   /** the bot's live camera stream id (the producing peer), if streaming. */
@@ -533,7 +537,36 @@ function fmtBelief(b: Belief): string {
  * conditionally (empty when the memory facade isn't wired), mirroring the Slack/
  * WhatsApp tool sets. Every tool maps to a natural agent intent.
  */
-export function buildMemoryTools(bot: string, getMemory: () => MemoryApi | undefined): AgentTool<any>[] {
+/**
+ * Read an explicit delay out of what the person SAID — "in 10 minutes", "in 2
+ * mins", "in an hour", "in a couple of hours".
+ *
+ * This exists because the model will not stop rounding. Told to use `minutes`
+ * for a spoken number, it twice chose the vaguer `when: 'soon'` instead and
+ * threw the number away; two rewrites of the tool description did not move it.
+ * The number is right there in the utterance, and a regex reads it perfectly —
+ * so code owns the clock and the model is left owning the only judgment that
+ * actually needs it: what to bring up. Returns null when no delay was spoken,
+ * which is the common case.
+ */
+export function spokenDelayMinutes(utterance: string | undefined): number | null {
+  if (!utterance) return null;
+  const t = utterance.toLowerCase();
+  const words: Record<string, number> = {
+    a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15,
+    twenty: 20, thirty: 30, half: 0.5, couple: 2, few: 3,
+  };
+  const m = t.match(/\bin\s+(?:a\s+)?(\d+|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|half|couple|few)\s*(?:of\s+)?(min|mins|minute|minutes|hour|hours|hr|hrs)\b/);
+  if (!m) return null;
+  const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : words[m[1]!];
+  if (!n || !Number.isFinite(n)) return null;
+  const mins = /^h/.test(m[2]!) ? n * 60 : n;
+  return mins > 0 && mins <= 24 * 60 ? Math.round(mins) : null;
+}
+
+export function buildMemoryTools(
+  bot: string, getMemory: () => MemoryApi | undefined, getUtterance: () => string | undefined = () => undefined,
+): AgentTool<any>[] {
   const mem = (): MemoryApi => {
     const m = getMemory();
     if (!m) throw new Error('memory is not available right now');
@@ -625,6 +658,28 @@ export function buildMemoryTools(bot: string, getMemory: () => MemoryApi | undef
       return textResult(newId
         ? `Updated [${newId.slice(0, 8)}] — that's what I'll remember now (the old version stays in my history).`
         : 'I couldn\'t update that memory.');
+    }),
+
+    tool('remind', S.REMIND_DESC, S.remindSchema, async (_id, args: { claim: string; when?: string; minutes?: number; repeat?: string; subject?: string }) => {
+      if (!args.claim?.trim()) throw new Error('nothing to be reminded of — the claim was empty');
+      // What was SAID wins over what the model passed: it rounds "in 7 minutes"
+      // to "soon" and loses the number the person cared about.
+      const spoken = spokenDelayMinutes(getUtterance());
+      const minutes = spoken ?? args.minutes;
+      if (!args.when && minutes == null) throw new Error('say when: either `when` (a rough window) or `minutes`');
+      const out = mem().remind({
+        botId: bot, claim: args.claim.trim(), subject: args.subject,
+        window: minutes != null ? undefined : args.when, minutes,
+        repeat: args.repeat === 'daily' || args.repeat === 'weekly' ? args.repeat : null,
+        actor: 'tool:remind',
+      });
+      // Say the WINDOW back, not a timestamp: the honesty of this mechanism is
+      // that it's approximate, and a precise-sounding confirmation would promise
+      // something it doesn't do.
+      const whenSaid = minutes != null ? `in about ${Math.round(minutes)} minutes` : args.when;
+      return textResult(out.updated
+        ? `Moved that one — I'll bring it up ${whenSaid}${args.repeat ? `, ${args.repeat}` : ''} instead. [${out.id.slice(0, 8)}]`
+        : `Okay — I'll bring that up ${whenSaid}${args.repeat ? `, ${args.repeat}` : ''}. [${out.id.slice(0, 8)}]`);
     }),
 
     tool('forget_memory', S.FORGET_MEMORY_DESC, S.forgetMemorySchema, async (_id, args: { id: string }) => {

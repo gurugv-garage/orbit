@@ -34,6 +34,7 @@ import { newLatch, tap as tapLatch, decideAddressed, type AddressedLatch } from 
 import { BeliefStore } from '../perception/memory/belief.js';
 import { rankBeliefs } from '../perception/memory/ranker.js';
 import { admitTold } from '../perception/memory/admission.js';
+import { scheduleReminder, readReminderRequest } from '../perception/memory/errands.js';
 import type { MemoryApi, PerceptionGroundingApi } from '../perception/index.js';
 
 const BOT = 'desk-1';
@@ -143,6 +144,11 @@ test('E2E memory: told → recalled → corrected → forgotten, through the rea
     recent: (botId, limit) => beliefs.list({ botId, limit }),
     count: (botId) => beliefs.count(botId),
     mediaPath: (_botId, base) => base,
+    remind: (r) => scheduleReminder(beliefs, r, r.actor),
+    remindFromUtterance: (botId, utterance, minutes) => {
+      const req = readReminderRequest(utterance, minutes);
+      return req ? { ...scheduleReminder(beliefs, { botId, ...req }, 'utterance'), claim: req.claim } : null;
+    },
   };
   const tools = new Map(buildMemoryTools(BOT, () => api).map((t) => [t.name, t]));
   const text = (r: { content: readonly unknown[] }) => r.content.map((c) => (c as { text?: string }).text ?? '').join('');

@@ -651,6 +651,34 @@ export const updateMemorySchema = {
   required: ['id', 'claim'],
 } as const;
 
+/** Coarse windows only — see errands.ts. A reminder here is coalesced into the
+ *  bot's idle moments, so it waits out a conversation rather than interrupting
+ *  one; anything that must fire at an exact minute belongs in a task. */
+export const REMINDER_WINDOWS = [
+  'soon', 'later today', 'this evening', 'tonight',
+  'tomorrow morning', 'tomorrow', 'in a few days', 'next week',
+] as const;
+
+export const REMIND_DESC =
+  'CALL THIS whenever someone asks to be reminded of something — "remind me to water the plants '
+  + 'this evening", "tell me to take my tablet every night". Saying you will remember is NOT '
+  + 'enough; nothing is stored until you call this, and the reminder will simply never happen. '
+  + 'Call it first, then confirm. CHANGING one is the same call: say the same thing again with '
+  + 'the new time and it moves that reminder rather than making a second. Timing is approximate '
+  + '— you raise it at a quiet moment once the window opens — which is what makes it cheap; use '
+  + 'a task only when it must fire at an exact time.';
+
+export const remindSchema = {
+  type: 'object',
+  properties: {
+    claim: { type: 'string', description: 'what to bring up, in your own words, e.g. "remind guru to call his mum"' },
+    when: { type: 'string', enum: REMINDER_WINDOWS, description: 'roughly when to raise it' },
+    repeat: { type: 'string', enum: ['daily', 'weekly'], description: 'omit for a one-off' },
+    subject: { type: 'string', description: 'who it is about, e.g. "guru"' },
+  },
+  required: ['claim', 'when'],
+} as const;
+
 export const forgetMemorySchema = {
   type: 'object',
   properties: { id: { type: 'string', description: 'the memory id to forget (from a recall result)' } },
