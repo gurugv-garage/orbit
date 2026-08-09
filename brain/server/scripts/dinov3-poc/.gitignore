@@ -1,0 +1,7 @@
+# Only the scripts + README are committed. Everything below is local-only:
+# weights/ is Meta-portal gated (and fetch.sh carries personal signed URLs),
+# dinov3-repo/ is a vendored clone, out/ holds frames cut from home captures.
+weights/
+dinov3-repo/
+out/
+__pycache__/

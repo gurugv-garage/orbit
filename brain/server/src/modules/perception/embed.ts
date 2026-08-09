@@ -19,7 +19,15 @@ import * as ort from 'onnxruntime-node';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 
-const MODEL_PATH = fileURLToPath(new URL('../../../models/embed/dinov2_vits14.onnx', import.meta.url));
+/** DINOv3-S/16 (exported from the Meta-portal weights by scripts/dinov3-poc/
+ *  export-dinov3-onnx.py — same 384-d CLS contract) is now the PRIMARY gate model;
+ *  the old DINOv2 export stays as the fallback so a clone without the gated
+ *  weights still gets the semantic gate. Same-scale distances: static pair 0.011
+ *  vs person-entered 0.165 (dinov2: 0.018/0.287), so VISION_EMBED_THRESHOLD=0.06
+ *  holds for both. NOTE the two embedding SPACES are incompatible — anchors are
+ *  in-memory only, so a restart (which resets them anyway) is the swap boundary. */
+const DINOV3_PATH = fileURLToPath(new URL('../../../models/embed/dinov3_vits16.onnx', import.meta.url));
+const DINOV2_PATH = fileURLToPath(new URL('../../../models/embed/dinov2_vits14.onnx', import.meta.url));
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
 
@@ -33,12 +41,13 @@ export const EMBED_GATE_ENABLED = process.env.VISION_EMBED_GATE !== '0';
 
 let session: ort.InferenceSession | null = null;
 let loadState: 'unloaded' | 'ok' | 'failed' = 'unloaded';
+let loadedModel: 'dinov3-s16' | 'dinov2-s14' | null = null;
 
 /** Human status of the embed gate, for the health surface / Studio: is it enabled, and if
- *  so did the model actually load? Lets an operator SEE "requested but degraded to pixels"
- *  instead of silently getting worse gating. */
-export function embedGateStatus(): { enabled: boolean; state: 'unloaded' | 'ok' | 'failed' } {
-  return { enabled: EMBED_GATE_ENABLED, state: loadState };
+ *  so did the model actually load (and WHICH one — dinov3 primary vs dinov2 fallback)?
+ *  Lets an operator SEE "requested but degraded" instead of silently worse gating. */
+export function embedGateStatus(): { enabled: boolean; state: 'unloaded' | 'ok' | 'failed'; model?: string } {
+  return { enabled: EMBED_GATE_ENABLED, state: loadState, ...(loadedModel ? { model: loadedModel } : {}) };
 }
 
 /** Lazy-load the ONNX session once, ONLY when the gate is enabled. Returns null if
@@ -48,11 +57,11 @@ export function embedGateStatus(): { enabled: boolean; state: 'unloaded' | 'ok' 
 async function getSession(): Promise<ort.InferenceSession | null> {
   if (!EMBED_GATE_ENABLED) return null;               // VISION_EMBED_GATE=0 forces pixel gate
   if (session || loadState === 'failed') return session;
-  if (!existsSync(MODEL_PATH)) {
-    // Auto-export on first run (the 84MB ONNX is gitignored — deterministic from torch.hub,
-    // so a fresh clone regenerates it once rather than bloating the repo). Best-effort: if
-    // torch/onnx aren't installed the export fails and we degrade LOUDLY to pixels.
-    console.log('[embed] DINOv2 ONNX not found — exporting once (scripts/export-dino.py)…');
+  if (!existsSync(DINOV3_PATH) && !existsSync(DINOV2_PATH)) {
+    // Auto-export the FALLBACK on first run (dinov2 is ungated torch.hub; the dinov3 export
+    // needs the Meta-portal weights, so it can't be automated on a fresh clone). Best-effort:
+    // if torch/onnx aren't installed the export fails and we degrade LOUDLY to pixels.
+    console.log('[embed] no embed ONNX found — exporting dinov2 fallback once (scripts/export-dino.py)…');
     try {
       const { execFileSync } = await import('node:child_process');
       const script = fileURLToPath(new URL('../../../scripts/export-dino.py', import.meta.url));
@@ -64,14 +73,16 @@ async function getSession(): Promise<ort.InferenceSession | null> {
       return null;
     }
   }
-  if (!existsSync(MODEL_PATH)) { loadState = 'failed'; return null; }
+  const path = existsSync(DINOV3_PATH) ? DINOV3_PATH : DINOV2_PATH;
+  if (!existsSync(path)) { loadState = 'failed'; return null; }
   try {
-    session = await ort.InferenceSession.create(MODEL_PATH);
+    session = await ort.InferenceSession.create(path);
     loadState = 'ok';
-    console.log('[embed] ✅ DINOv2-small ONNX loaded — SEMANTIC change-gate active');
+    loadedModel = path === DINOV3_PATH ? 'dinov3-s16' : 'dinov2-s14';
+    console.log(`[embed] ✅ ${loadedModel} ONNX loaded — SEMANTIC change-gate active`);
     return session;
   } catch (err) {
-    console.error(`[embed] ⚠️  VISION_EMBED_GATE=1 but DINOv2 ONNX FAILED to load: ${String(err)} — `
+    console.error(`[embed] ⚠️  VISION_EMBED_GATE=1 but embed ONNX (${path}) FAILED to load: ${String(err)} — `
       + 'gate is DEGRADED to the pixel path.');
     loadState = 'failed';
     return null;

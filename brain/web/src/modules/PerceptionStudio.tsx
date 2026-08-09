@@ -1827,6 +1827,9 @@ export function PerceptionStudio() {
             </button>
           </div>
         </div>
+        {/* 🧬 DEV watch panel — edits the dinov3-poc live pipeline's text watch-list.
+            Self-hiding: renders only when the Brain runs with PERCEPTION_DEV_INGEST=1. */}
+        <DevWatchPanel />
         {/* NO inner scroll — the list grows naturally and the PAGE (main) scrolls it, so there's
             a single scrollbar. The sticky header above keeps the controls in view. */}
         <div ref={feedRef}
@@ -3302,3 +3305,49 @@ const btnS: React.CSSProperties = {
   padding: '2px 8px', borderRadius: 6, fontSize: 11, cursor: 'pointer',
   background: '#10182a', color: '#9cb', border: '1px solid #1c2233',
 };
+
+/** 🧬 DEV watch panel — edit the text watch-list the dinov3-poc live pipeline scores on
+ *  every frame (brain/server/scripts/dinov3-poc/live.py). Chips = standing queries
+ *  (events fire on a z-score spike, so "always true in this room" never alarms);
+ *  auto-pick additionally scores a built-in household vocabulary and promotes spikers.
+ *  Self-hiding: GET /perception/dev/watch 403s unless the Brain runs with
+ *  PERCEPTION_DEV_INGEST=1, and a 403 renders nothing at all. */
+function DevWatchPanel() {
+  const [w, setW] = useState<{ queries: string[]; auto: boolean } | null>(null);
+  const [txt, setTxt] = useState('');
+  const load = useCallback(() => {
+    api.get<{ queries: string[]; auto: boolean }>('/perception/dev/watch')
+      .then(setW).catch(() => setW(null));
+  }, []);
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
+  if (!w) return null;
+  const save = (patch: { queries?: string[]; auto?: boolean }) =>
+    api.post<{ queries: string[]; auto: boolean }>('/perception/dev/watch', patch)
+      .then(setW).catch(() => {});
+  const add = () => { const q = txt.trim(); if (q && !w.queries.includes(q)) save({ queries: [...w.queries, q] }); setTxt(''); };
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '2px 0 8px',
+      padding: '6px 10px', background: '#0d1220', border: '1px solid #1c2233', borderRadius: 8, fontSize: 12 }}>
+      <span style={{ color: '#8fa8c8' }} title="scored per frame by the dinov3 live pipeline; a row lands in the timeline when one spikes">
+        🧬 watch
+      </span>
+      {w.queries.map((q) => (
+        <span key={q} style={{ display: 'inline-flex', alignItems: 'center', gap: 5,
+          border: '1px solid #2a3450', borderRadius: 6, padding: '1px 7px', color: '#b8c8dc' }}>
+          {q}
+          <button onClick={() => save({ queries: w.queries.filter((x) => x !== q) })} title="stop watching"
+            style={{ background: 'none', border: 'none', color: '#e9a', cursor: 'pointer', padding: 0, fontSize: 12 }}>×</button>
+        </span>
+      ))}
+      <input value={txt} onChange={(e) => setTxt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()}
+        placeholder="watch for… e.g. laundry hanging"
+        style={{ background: '#10141f', border: '1px solid #1c2233', borderRadius: 6, color: '#dde',
+          padding: '2px 8px', fontSize: 12, width: 190 }} />
+      <button onClick={add} style={btnS}>add</button>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', marginLeft: 'auto', color: '#9ab' }}
+        title="also score a built-in household vocabulary every frame and report terms that spike">
+        <input type="checkbox" checked={w.auto} onChange={(e) => save({ auto: e.target.checked })} /> auto-pick
+      </label>
+    </div>
+  );
+}

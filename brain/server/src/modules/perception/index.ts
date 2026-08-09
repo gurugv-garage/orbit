@@ -2060,6 +2060,50 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         res.end(buf);
         return true;
       }
+      // DEV-ONLY watch-list backing the Studio's 🧬 watch panel: the text queries the
+      // dinov3-poc live pipeline scores on every frame, + the auto-vocab toggle. The
+      // sidecar polls GET every ~5s so edits go live in seconds; POST persists to
+      // data/dev-watch.json so a restart keeps the list. 403 when ingest is off — the
+      // panel uses that to hide itself entirely.
+      if (subPath === '/dev/watch' && (req.method === 'GET' || req.method === 'POST')) {
+        if (process.env.PERCEPTION_DEV_INGEST !== '1') { json(res, 403, { error: 'PERCEPTION_DEV_INGEST off' }); return true; }
+        const file = dataPath('dev-watch.json');
+        const fs = await import('node:fs');
+        let watch = { queries: ['a person'], auto: true };
+        try { watch = { ...watch, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* first run */ }
+        if (req.method === 'POST') {
+          const body = await parseBody<{ queries?: string[]; auto?: boolean }>(req);
+          if (Array.isArray(body.queries)) {
+            watch.queries = body.queries.map((q) => String(q).trim()).filter(Boolean).slice(0, 12);
+          }
+          if (typeof body.auto === 'boolean') watch.auto = body.auto;
+          try { fs.writeFileSync(file, JSON.stringify(watch, null, 2)); } catch { /* best-effort */ }
+        }
+        json(res, 200, watch);
+        return true;
+      }
+      // DEV-ONLY (PERCEPTION_DEV_INGEST=1): a measurement sidecar publishes rows into the
+      // console timeline as kind 'probe' — which grounding + stitch exclude by design, so
+      // dev output is visible in the Studio but can never reach the agent or a summary.
+      // POST /dev/probe {botId, text, streamId?, model?, meta?}
+      if (req.method === 'POST' && subPath === '/dev/probe') {
+        if (process.env.PERCEPTION_DEV_INGEST !== '1') { json(res, 403, { error: 'PERCEPTION_DEV_INGEST off' }); return true; }
+        const body = await parseBody<{ botId?: string; streamId?: string; text?: string; model?: string; meta?: Record<string, unknown> }>(req);
+        if (!body.botId || !body.text) { json(res, 400, { error: 'botId + text required' }); return true; }
+        const now = new Date();
+        const rec = makeSnapshot({
+          botId: body.botId,
+          source: { id: body.streamId ?? 'sidecar', kind: 'probe', device: 'sidecar', host: 'local' },
+          model: { name: body.model ?? 'probe', endpoint: 'sidecar' },
+          from: now, to: now,
+          payload: { text: body.text, ...(body.meta ?? {}) },
+        });
+        snapshots.add(rec);
+        fanResult(makeResult({ kind: 'probe', botId: body.botId, streamId: body.streamId ?? 'sidecar',
+          payload: rec.payload, source: 'dev-ingest' }));
+        json(res, 200, { ok: true });
+        return true;
+      }
       // DEBUG: serve a saved enricher WAV so the Studio can PLAY the exact audio a row was made
       // from. GET /api/perception/enrich-audio/:bot/:startedAtMs → the wav (or 404 if not saved,
       // e.g. PERCEPTION_ENRICH_SAVE off or pruned). The console picks the nearest saved file to the

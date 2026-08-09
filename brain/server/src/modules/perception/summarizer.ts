@@ -298,6 +298,8 @@ export function stitch(records: SnapshotRecord[], windowFromIso?: string): strin
     // Studio-only "these frames were not analyzed" marker, not perceived content. Feeding
     // their empty text as a VISION line would be noise the summarizer must not narrate.
     if ((r.payload as { gap?: boolean }).gap) continue;
+    // 'probe' rows are dev measurement output (see snapshots.ts) — console-only, never stitched.
+    if (r.source.kind === 'probe') continue;
     const t = r.interval.from.slice(11, 19); // HH:MM:SS IST
     if (r.source.kind === 'bodymotion') {
       const label = r.payload.text;

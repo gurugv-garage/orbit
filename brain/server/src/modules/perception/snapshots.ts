@@ -45,7 +45,10 @@ export interface SnapshotSource {
   // body has no video stream). (Consolidated 2026-07-20: this replaced BOTH the old thin
   // "camera-is-moving" ego stream AND the separate 'bodycmd' audit log — one well-named stream.
   // The live "is the camera moving now?" question moved to MotionExecutor.recentlyMoved.)
-  kind: 'vision' | 'speech' | 'enriched' | 'identity' | 'emotion' | 'bodymotion' | 'sound' | 'summary';
+  // 'probe' = a DEV measurement row (PERCEPTION_DEV_INGEST=1 sidecars, e.g. the dinov3
+  // POC's streaming bench): console-timeline-only — excluded from grounding (default-out)
+  // and from stitch, so it can never reach the agent or a summary.
+  kind: 'vision' | 'speech' | 'enriched' | 'identity' | 'emotion' | 'bodymotion' | 'sound' | 'summary' | 'probe';
   device: string;
   host: string;
 }
