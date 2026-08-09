@@ -2250,6 +2250,11 @@ export function apiKeyFor(provider: string, paid = false): string | undefined {
     case 'anthropic': return env.ANTHROPIC_API_KEY;
     case 'openai': return env.OPENAI_API_KEY;
     case 'openrouter': return env.OPENROUTER_API_KEY;
+    // A LAN llama.cpp/Ollama endpoint needs no credential, but the agent
+    // refuses to start without SOME key ("No API key for provider"), which
+    // made the openai-compatible spec resolveModel advertises unusable. Send a
+    // placeholder; LOCAL_LLM_API_KEY covers a server started with --api-key.
+    case 'openai-compatible': return env.LOCAL_LLM_API_KEY ?? 'local';
     default: return undefined;
   }
 }

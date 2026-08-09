@@ -8,6 +8,14 @@
     "cost": "$0.30/$2.50 /Mtok"
   },
   {
+    "name": "gemini-2.5-flash-direct",
+    "model": "google/gemini-2.5-flash",
+    "api": "google",
+    "vision": true,
+    "tier": "cloud",
+    "cost": "$0.30/$2.50 /Mtok"
+  },
+  {
     "name": "claude-haiku-4.5",
     "model": "openrouter/anthropic/claude-haiku-4.5",
     "api": "openai",
@@ -22,5 +30,13 @@
     "vision": true,
     "tier": "cloud",
     "cost": "$0.15/$0.60 /Mtok"
+  },
+  {
+    "name": "local-qwen35-a3b",
+    "model": "openai-compatible/qwen@http://127.0.0.1:8130/v1",
+    "api": "openai",
+    "vision": false,
+    "tier": "local",
+    "cost": "$0 (local, Qwen3.6-35B-A3B Q4_K_M)"
   }
 ]

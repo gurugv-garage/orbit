@@ -160,6 +160,60 @@ Run §3/§4 (a bot phone) + §5 (a body) + the browser simultaneously:
 
 ---
 
+## 7. LLM benchmark (which model can be the brain)
+
+`modules/bench` runs candidate models against the **live brain code** — the real
+`buildSystemPrompt`, the real tool schemas, the real turn-context block — and
+scores each case objectively. Bot tools are stubbed to record the call and feed
+back a canned result, so it measures the model's *decisions*, not actuation.
+
+```bash
+cd brain/server
+npm run bench:cli -- --models gemini-2.5-flash-direct,local-qwen35-a3b --runs 2 --no-grade
+npm run bench:cli -- --caps addressing,speech_discipline --runs 3   # scope to capabilities
+```
+
+Flags: `--models` (names from `bench/models.json`), `--caps`, `--runs`,
+`--snapshot`, `--note`, `--no-grade`. Snapshots land in `bench/results/` and are
+picked up by the console viewer via `index.json`. The CLI loads `brain/.env`
+itself, so it runs headless — useful under `tmux` for a long local-model run.
+The console path (`POST /api/bench/run`) does the same thing but needs the Brain up.
+
+**Capabilities** (`bench/cases/*.json`, one file each): `move`,
+`instruction_following`, `tool_calling`, `multistep`, `compute`, `chat`,
+`face_memory`, `capabilities`, `vision`, plus the conversational set added
+2026-08-09 — `addressing`, `self_thought`, `speech_discipline`,
+`memory_grounding`. Prompts marked REAL in a case `note` are verbatim
+utterances taken from `obs_turns`, not invented scenarios.
+
+**Conversational assertions** (`Expect` in `types.ts`): `silent` (mood tag only,
+no words — what OVERHEARD_FRAMING asks for), `maxSpeechChars` (the reply is
+SPOKEN; tags are stripped before measuring), `moodTag`, `noTool`, `forbidTools`,
+`anyOfTools`, `forbidKeywords`. A case may also carry `turn` framing
+(`selfThought` / `overheard` / `grounding` / `context`) which the runner feeds
+through `buildTurnContext` exactly as a live turn does — without it, addressing
+and grounding cases test nothing real.
+
+**Testing a local model.** `models.json` entries use a `resolveModel` spec, so
+`openai-compatible/<id>@<baseUrl>` points at a LAN llama.cpp/Ollama:
+
+```bash
+llama-server -m ~/models/<model>.gguf --host 127.0.0.1 --port 8130 \
+  -c 32768 --parallel 1 -ngl 999 --jinja --reasoning off --reasoning-budget 0
+```
+
+Thinking must be off — the runner asks for `thinkingLevel: 'off'`, but the
+chat template decides, and a reasoning model will otherwise spend the whole
+turn thinking. Prompt caching is on by default and matters: the static prefix
+(system prompt + tool schemas) is prefilled once per server start and then
+shared by every session, so only the first request after boot pays full price.
+
+The 2026-08-09 run of this suite against a local model, and why the brain stayed
+on Gemini, is written up in
+[docs/decision-traces/local-conversational-model.md](../docs/decision-traces/local-conversational-model.md).
+
+---
+
 ## Quick reference — endpoints
 
 ```

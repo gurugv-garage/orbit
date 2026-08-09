@@ -17,7 +17,7 @@ import {
   type StreamFn,
 } from '@earendil-works/pi-agent-core';
 import type { TextContent, ImageContent } from '@earendil-works/pi-ai';
-import { buildSystemPrompt } from '../brain/prompt.js';
+import { buildSystemPrompt, buildTurnContext } from '../brain/prompt.js';
 import { resolveModel, apiKeyFor, cappedStreamFn } from '../brain/session.js';
 import * as S from '../brain/schemas.js';
 import { score, caseImageBase64, type TurnObservation } from './cases.js';
@@ -67,6 +67,39 @@ function benchTools(
       (a) => replies.confirm_face ?? `Got it — I'll remember your face better now, ${a.name}.`, sink),
     recordingTool('forget_face', S.FORGET_FACE_DESC, S.forgetFaceSchema,
       r('forget_face', "Sorry about that — I've forgotten it."), sink),
+
+    // ── the conversational surface (added 2026-08-09) ────────────────────────
+    // The live bot carries ~46 tools; a 7-tool bench made tool SELECTION
+    // trivially easy and hid the failure that actually bites — picking the
+    // right tool out of a crowded surface. These are the ones a spoken turn
+    // reaches for, with the live names + schemas.
+    recordingTool('get_date_time', S.GET_DATE_TIME_DESC, S.getDateTimeSchema,
+      r('get_date_time', 'Thursday, 6 August 2026, 21:07 IST'), sink),
+    recordingTool('recall_memory', S.RECALL_MEMORY_DESC, S.recallMemorySchema,
+      r('recall_memory', "You don't have any memories matching that."), sink),
+    recordingTool('remember', S.REMEMBER_DESC, S.rememberSchema,
+      (a) => replies.remember ?? `Okay, I'll remember that about ${a.subject ?? 'them'}.`, sink),
+    recordingTool('list_recent', S.LIST_RECENT_DESC, S.listRecentSchema,
+      r('list_recent', 'Nothing recorded recently.'), sink),
+    recordingTool('force_get_current', S.FORCE_GET_CURRENT_DESC, S.forceGetCurrentSchema,
+      r('force_get_current', 'Right now: one person sitting at a desk, facing you.'), sink),
+    recordingTool('visual_search', S.VISUAL_SEARCH_DESC, S.visualSearchSchema,
+      r('visual_search', 'Found them — a person to your left.'), sink),
+    recordingTool('visual_query', S.VISUAL_QUERY_DESC, S.visualQuerySchema,
+      r('visual_query', 'A desk with a laptop and a mug.'), sink),
+    recordingTool('take_photo', S.TAKE_PHOTO_DESC, S.takePhotoSchema,
+      r('take_photo', 'Photo taken.'), sink),
+    recordingTool('web_search', S.WEB_SEARCH_DESC, S.webSearchSchema,
+      r('web_search', 'Top result: the answer you were looking for.'), sink),
+    recordingTool('send_to_slack', S.SEND_TO_SLACK_DESC, S.sendToSlackSchema,
+      r('send_to_slack', 'Sent to #general.'), sink),
+    recordingTool('inspect_observability', S.INSPECT_OBSERVABILITY_DESC, S.inspectObservabilitySchema,
+      r('inspect_observability', 'Today: 41 turns, $0.31 spent.'), sink),
+    recordingTool('keep_quiet', S.KEEP_QUIET_DESC, S.keepQuietSchema,
+      r('keep_quiet', 'Staying quiet.'), sink),
+    recordingTool('set_zoom', S.SET_ZOOM_DESC, S.setZoomSchema, r('set_zoom', 'ok'), sink),
+    recordingTool('end_session', S.END_SESSION_DESC, S.endSessionSchema,
+      r('end_session', 'Session closed.'), sink),
   ];
   // a cross-bot grant case gets the granted move_<target> tool (policy = the
   // brain exposes it only under a grant; here we hand it in directly).
@@ -96,7 +129,19 @@ async function runOnce(
     streamFn: streamFn ?? cappedStreamFn(),
   } as never);
 
-  const content: (TextContent | ImageContent)[] = [{ type: 'text', text: c.prompt }];
+  // Mirror the live turn exactly: session.ts wraps every user message in a
+  // turn-context block (`${turnContext}\n\n${trigger.text}`). Cases with no
+  // `turn` framing still get the block, because a live turn ALWAYS has one —
+  // omitting it would test a prompt shape the bot never actually sees.
+  const turnContext = buildTurnContext({
+    selfThought: c.turn?.selfThought,
+    overheard: c.turn?.overheard,
+    grounding: c.turn?.grounding,
+    context: c.turn?.context,
+  });
+  const content: (TextContent | ImageContent)[] = [
+    { type: 'text', text: `${turnContext}\n\n${c.prompt}` },
+  ];
   if (c.image && spec.vision) {
     const b64 = caseImageBase64(c.image);
     if (b64) content.push({ type: 'image', data: b64, mimeType: 'image/jpeg' });

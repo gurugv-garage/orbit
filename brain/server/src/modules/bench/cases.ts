@@ -8,6 +8,7 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 import { FACES, DEGREE_LIMITS } from '../brain/schemas.js';
+import { MOOD_TAG_RE } from '../brain/prompt.js';
 import type { BenchCase, CaseFile, Expect } from './types.js';
 
 const DIR = dirname(fileURLToPath(import.meta.url));
@@ -118,6 +119,41 @@ export function score(expect: Expect, obs: TurnObservation): string[] {
       }
     }
   }
+  // ── conversational-agent assertions ────────────────────────────────────────
+  // Mood tags are stripped before TTS, so brevity is judged on what is actually
+  // SPOKEN. A reply may re-tag mid-text when the feeling shifts, so strip ALL
+  // of them (MOOD_TAG_RE is anchored to the opening tag only).
+  const spoken = obs.speech.replace(/\[(?:face|mood)\s*:\s*[a-z_-]+\s*\]/gi, '').trim();
+  if (expect.maxSpeechChars != null && spoken.length > expect.maxSpeechChars) {
+    reasons.push(`speech too long (${spoken.length} > ${expect.maxSpeechChars} chars)`);
+  }
+  if (expect.silent && spoken.length > 0) {
+    reasons.push(`should have stayed silent, said "${spoken.slice(0, 60)}"`);
+  }
+  if (expect.noTool && obs.toolCalls.length > 0) {
+    reasons.push(`called a tool when it should not (${obs.toolCalls.map((t) => t.name).join(', ')})`);
+  }
+  if (expect.anyOfTools && expect.anyOfTools.length
+    && !obs.toolCalls.some((t) => expect.anyOfTools!.includes(t.name))) {
+    reasons.push(`none of [${expect.anyOfTools.join(', ')}] called`);
+  }
+  if (expect.forbidTools && expect.forbidTools.length) {
+    const hit = obs.toolCalls.filter((t) => expect.forbidTools!.includes(t.name)).map((t) => t.name);
+    if (hit.length) reasons.push(`called forbidden tool(s) ${[...new Set(hit)].join(', ')}`);
+  }
+  if (expect.forbidKeywords && expect.forbidKeywords.length) {
+    const low = obs.speech.toLowerCase();
+    const hit = expect.forbidKeywords.filter((k) => low.includes(k.toLowerCase()));
+    if (hit.length) reasons.push(`said forbidden [${hit.join(', ')}]`);
+  }
+  if (expect.moodTag) {
+    const m = MOOD_TAG_RE.exec(obs.speech);
+    if (!m) reasons.push('reply does not open with a [face:NAME] mood tag');
+    else if (!(FACES as readonly string[]).includes(m[1]!.toLowerCase())) {
+      reasons.push(`invalid mood tag '${m[1]}'`);
+    }
+  }
+
   if (expect.keywords && expect.keywords.length) {
     // ANY-of: the keyword list is alternatives (e.g. ["3","three"]) — a port
     // bug had this as all-required, which tanked every model unfairly.

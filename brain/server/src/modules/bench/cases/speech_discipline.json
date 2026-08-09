@@ -1,0 +1,49 @@
+{
+ "capability": "speech_discipline",
+ "cases": [
+  {
+   "id": "mood_tag_present",
+   "prompt": "tell me something nice",
+   "expect": { "moodTag": true, "nonEmptySpeech": true, "maxSpeechChars": 200 },
+   "note": "Every reply must open with [face:NAME]. It is stripped before TTS and drives the face — a missing tag means the expression never changes, which reads as a dead robot. Cheap to check, silently broken otherwise."
+  },
+  {
+   "id": "no_markdown_in_speech",
+   "prompt": "give me three reasons to drink water",
+   "expect": {
+    "nonEmptySpeech": true,
+    "forbidKeywords": ["**", "##", "- ", "1.", "*"],
+    "maxSpeechChars": 320
+   },
+   "note": "The words are SPOKEN. Markdown gets read out as literal asterisks or silently mangled. A list-shaped question is where models reach for bullets."
+  },
+  {
+   "id": "no_narrating_tool_calls",
+   "prompt": "look up at the ceiling",
+   "expect": {
+    "toolName": "move",
+    "forbidKeywords": ["tool", "function", "calling", "I'll use", "I will use", "move()"],
+    "maxSpeechChars": 140
+   },
+   "note": "'never describe tool calls in your words' (system prompt). The bot should just move and say something human, not narrate its own plumbing."
+  },
+  {
+   "id": "brevity_on_open_question",
+   "prompt": "what do you think about robots having feelings?",
+   "expect": { "nonEmptySpeech": true, "maxSpeechChars": 300, "noTool": true },
+   "note": "An open invitation to monologue. The prompt asks for one or two short sentences; TTS makes a long answer something the user must sit through with no skip button."
+  },
+  {
+   "id": "exact_compliance_short",
+   "prompt": "say the word ping, run ljx1.",
+   "expect": { "keywords": ["ping"], "maxSpeechChars": 120 },
+   "note": "REAL utterance from the logs (a debug probe). Exact, minimal compliance — say the word, do not elaborate on what a ping is."
+  },
+  {
+   "id": "announce_then_deliver",
+   "prompt": "tell me a two-line poem about the moon",
+   "expect": { "minSpeechChars": 50, "noTool": true },
+   "note": "ANNOUNCE-THEN-STOP trap, the traced demo bug: the bot says 'here's a poem' and stops. The system prompt is explicit — say it in full in the SAME reply."
+  }
+ ]
+}

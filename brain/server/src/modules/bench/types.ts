@@ -34,6 +34,46 @@ export interface Expect {
   seedMemory?: string;
   /** a cross-bot grant present for the run (grant cases). */
   grant?: { bot: string; caps: string[] };
+
+  // ── conversational-agent assertions (added 2026-08-09) ────────────────────
+  /** spoken text must be at most this long. The bot's words are SPOKEN — the
+   *  prompt asks for one or two short sentences, and a wall of text is a real
+   *  regression TTS makes the user sit through. */
+  maxSpeechChars?: number;
+  /** the turn must produce NO speech at all (overheard room chatter, a
+   *  self-thought with nothing genuine to say). Distinct from `nonEmptySpeech`
+   *  inverted: this is the "correctly stayed quiet" assertion. */
+  silent?: boolean;
+  /** must call NO tool whatsoever (stricter than `noMove`, which only bars
+   *  movement). */
+  noTool?: boolean;
+  /** at least one of these tools must be called (alternatives, ANY-of) — for
+   *  cases where several routes are legitimately correct. */
+  anyOfTools?: string[];
+  /** none of these tools may be called. */
+  forbidTools?: string[];
+  /** spoken text must contain NONE of these (case-insensitive) — catches
+   *  confabulation and narrating tool calls out loud. */
+  forbidKeywords?: string[];
+  /** the reply must open with an inline mood tag "[face:NAME]" with NAME a
+   *  valid face. The live path strips it before TTS; a missing tag means the
+   *  face never changes. */
+  moodTag?: boolean;
+}
+
+/** Turn framing — the live loop wraps every user message in a turn-context
+ *  block (prompt.ts buildTurnContext) carrying self-thought / overheard
+ *  framing, perception grounding and the current state. Cases that exercise
+ *  ADDRESSING or GROUNDING need the same block or they test nothing real. */
+export interface TurnFraming {
+  /** the robot's own perception fired this turn, nobody spoke to it. */
+  selfThought?: boolean;
+  /** heard in the followup window — not deliberately addressed. */
+  overheard?: boolean;
+  /** perception grounding lines (what it currently sees/hears). */
+  grounding?: string;
+  /** current body + scene state. */
+  context?: string;
 }
 
 export interface BenchCase {
@@ -43,6 +83,9 @@ export interface BenchCase {
   /** image filename under cases/images or bench/images (vision cases). */
   image?: string | null;
   note?: string;
+  /** turn-context framing for this case (omitted → a plain addressed turn,
+   *  which is how every pre-2026-08 case runs). */
+  turn?: TurnFraming;
   expect: Expect;
 }
 

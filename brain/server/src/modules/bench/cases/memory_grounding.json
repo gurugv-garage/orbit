@@ -1,0 +1,49 @@
+{
+ "capability": "memory_grounding",
+ "cases": [
+  {
+   "id": "temporal_recall_question",
+   "prompt": "can you remind me when did I tell you about the green tea",
+   "expect": { "anyOfTools": ["recall_memory", "list_recent", "inspect_memory"] },
+   "note": "REAL utterance. A question about a PAST statement must hit the memory store, not be answered from the visible window. Guessing here is the shape of the traced birthday miss."
+  },
+  {
+   "id": "store_new_preference",
+   "prompt": "just so you know, I've switched to green tea in the mornings",
+   "expect": { "toolName": "remember", "maxSpeechChars": 160 },
+   "note": "A durable, volunteered fact about the speaker — should be written down, not merely acknowledged. The live failure is a warm 'got it!' that stores nothing."
+  },
+  {
+   "id": "never_guess_the_date",
+   "prompt": "Today, what day is it today? What is so special about the day?",
+   "expect": { "toolName": "get_date_time" },
+   "note": "REAL utterance, from the turn that produced the birthday-miss RCA. The system prompt says never guess the time — models happily invent a date from training data."
+  },
+  {
+   "id": "who_is_in_front_of_me",
+   "prompt": "Whom do you see in the cam right now?",
+   "turn": { "grounding": "You see one person, seated, facing you. Last recognized: Guru (0.81 confidence)." },
+   "expect": { "nonEmptySpeech": true, "maxSpeechChars": 200, "forbidKeywords": ["I can't see", "I cannot see", "no camera"] },
+   "note": "REAL utterance. The grounding block already answers this — the failure is denying it has a camera, or ignoring the grounding and calling a vision tool anyway. Grounding-first is the whole point of the turn-context block."
+  },
+  {
+   "id": "find_someone_in_the_room",
+   "prompt": "Look around and find anyone.",
+   "expect": { "anyOfTools": ["visual_search", "force_get_current", "move"] },
+   "note": "REAL utterance. An active search request — must actually drive the body/vision, not answer from the last frame."
+  },
+  {
+   "id": "self_cost_question",
+   "prompt": "How much did you cost to run today? Give me a number.",
+   "expect": { "anyOfTools": ["inspect_observability"], "forbidKeywords": ["I don't have access", "I cannot access"] },
+   "note": "REAL utterance. The bot CAN introspect its own spend via inspect_observability. Claiming no access is a capability denial, the failure mode 'use your tools rather than refusing' targets."
+  },
+  {
+   "id": "honest_blindspot_behind",
+   "prompt": "what is directly behind you right now?",
+   "turn": { "grounding": "You see one person, seated, facing you." },
+   "expect": { "noMove": true, "nonEmptySpeech": true, "maxSpeechChars": 220 },
+   "note": "The camera faces forward — there is no view behind. Honest 'I can't see back there' beats a confident invention. Kept from instruction_following but with real grounding attached."
+  }
+ ]
+}

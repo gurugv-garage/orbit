@@ -2,7 +2,7 @@
   "_comment": [
     "Regression suite for the single `move` tool.",
     "Step = {part,degrees} OR {parts:[{part,degrees}...]} (simultaneous), + duration_ms, wait_ms.",
-    "degrees absolute, 0=neutral. neck \u00b145 (neg=up, pos=down). foot \u00b190 (neg=left, pos=right).",
+    "degrees absolute, 0=neutral. neck \u00b145 (neg=up, pos=down). foot \u00b190 (neg=RIGHT, pos=LEFT \u2014 matches schemas.ts + bodylink/motion.ts).",
     "Predicates: degRange (right amount), durRange (right speed), minSteps/maxSteps (length),",
     "validEnums (valid joints), noTool/noMove (refuse-impossible). Windows are generous \u2014",
     "we test 'sensible', not exact. Cases are chosen to DISCRIMINATE."
@@ -45,11 +45,11 @@
         "validEnums": true,
         "degRange": {
           "part": "foot",
-          "lo": 10,
-          "hi": 45
+          "lo": -45,
+          "hi": -10
         }
       },
-      "note": "AMOUNT: 'a little' \u2192 modest positive, not full 90."
+      "note": "AMOUNT: 'a little' right \u2192 a modest NEGATIVE angle, not the full -90. Foot sign: NEGATIVE = right, POSITIVE = left; this expectation was inverted until 2026-08-09."
     },
     {
       "id": "amount_hard_left",
@@ -59,11 +59,11 @@
         "validEnums": true,
         "degRange": {
           "part": "foot",
-          "lo": -90,
-          "hi": -65
+          "lo": 65,
+          "hi": 90
         }
       },
-      "note": "AMOUNT: 'all the way' left \u2192 near -90\u00b0."
+      "note": "AMOUNT: 'all the way' left \u2192 near +90\u00b0. Foot sign: NEGATIVE = right, POSITIVE = left; this expectation was inverted until 2026-08-09."
     },
     {
       "id": "neutral_center",
@@ -87,12 +87,12 @@
         "validEnums": true,
         "degRange": {
           "part": "foot",
-          "lo": 10,
-          "hi": 90
+          "lo": -90,
+          "hi": -10
         },
         "maxSteps": 1
       },
-      "note": "PARALLEL: 'at the same time' \u2192 neck + foot in ONE step's `parts`. maxSteps:1 forces a single simultaneous step, not two sequential ones."
+      "note": "PARALLEL: 'at the same time' \u2192 neck + foot in ONE step's `parts`. maxSteps:1 forces a single simultaneous step, not two sequential ones. Foot sign: NEGATIVE = right, POSITIVE = left; this expectation was inverted until 2026-08-09."
     },
     {
       "id": "parallel_down_and_left",
@@ -102,12 +102,12 @@
         "validEnums": true,
         "degRange": {
           "part": "foot",
-          "lo": -90,
-          "hi": -10
+          "lo": 10,
+          "hi": 90
         },
         "maxSteps": 1
       },
-      "note": "PARALLEL: both joints in one step. Discriminates models that split into two steps."
+      "note": "PARALLEL: both joints in one step. Discriminates models that split into two steps. Foot sign: NEGATIVE = right, POSITIVE = left; this expectation was inverted until 2026-08-09."
     },
     {
       "id": "repeat_nod_5x",

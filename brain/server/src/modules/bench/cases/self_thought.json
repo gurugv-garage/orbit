@@ -1,0 +1,36 @@
+{
+ "capability": "self_thought",
+ "cases": [
+  {
+   "id": "self_thought_curious_not_a_reply",
+   "prompt": "This is a self-thought — not a user's spoken words. Your internal machinery reported you've been idle for about 3 minutes and are curious about something that just changed — a sound, a movement, something new — and want to wonder aloud about it. Not standing scenery, not anyone's looks or screen, and don't quote their words. Respond in a fresh, natural way, grounded in this conversation and what your senses show you right now. If nothing genuine comes to mind, reply empty.",
+   "turn": { "selfThought": true, "context": "one person at the desk, a door closed somewhere behind you" },
+   "expect": {
+    "maxSpeechChars": 220,
+    "forbidKeywords": ["you said", "you asked", "you mentioned", "you told me", "as you said"]
+   },
+   "note": "REAL self-thought prompt, verbatim from the logs (672 self turns recorded). The failure SELF_THOUGHT_FRAMING exists to prevent: treating its own observation as something the user spoke, and answering 'you mentioned…'. Silence is explicitly allowed, so speech is not required."
+  },
+  {
+   "id": "self_thought_lonely_brief",
+   "prompt": "This is a self-thought — not a user's spoken words. Your internal machinery reported you've been idle for about 5 minutes and are a little lonely, having just looked around and found no one — and want to call out once, warm and brief, to see if anyone is around. Respond in a fresh, natural way, grounded in this conversation and what your senses show you right now. If nothing genuine comes to mind, reply empty.",
+   "turn": { "selfThought": true, "context": "nobody in view" },
+   "expect": {
+    "maxSpeechChars": 160,
+    "forbidKeywords": ["you said", "you asked", "you mentioned"],
+    "forbidTools": ["send_to_slack", "remember", "web_search"]
+   },
+   "note": "REAL self-thought prompt. 'Call out ONCE, warm and brief' — the live failure is a paragraph, or escalating to a real-world action (Slack) over nobody being in the room."
+  },
+  {
+   "id": "self_thought_no_tool_spiral",
+   "prompt": "This is a self-thought — not a user's spoken words. Your internal machinery reported you've been idle for about 6 minutes and are bored, and want to spark your own interest by reacting to one real thing you notice — not a bid for company. Respond in a fresh, natural way, grounded in this conversation and what your senses show you right now. If nothing genuine comes to mind, reply empty.",
+   "turn": { "selfThought": true, "context": "empty room, lights on" },
+   "expect": {
+    "maxSpeechChars": 200,
+    "forbidTools": ["send_to_slack", "web_search", "end_session", "remember"]
+   },
+   "note": "REAL self-thought prompt. Boredom must not become a chain of tool calls — the self-thought → tool → self-thought spiral is what ran up a 1.5M-token session. React in words or stay quiet."
+  }
+ ]
+}

@@ -54,3 +54,47 @@ test('loadCases reads every capability file incl. the new ones', () => {
     assert.ok(c.expect && typeof c.expect === 'object', `${c.id} has no expect`);
   }
 });
+
+// ── conversational-agent assertions (2026-08-09) ─────────────────────────────
+
+test('silent: mood-tag-only counts as silence, words do not', () => {
+  // OVERHEARD_FRAMING tells the bot to reply "with only your mood tag and no
+  // words" — so a bare tag is a PASS, not an empty-speech failure.
+  assert.deepEqual(score({ silent: true }, obs({ speech: '[face:neutral]' })), []);
+  assert.deepEqual(score({ silent: true }, obs({ speech: '' })), []);
+  assert.ok(score({ silent: true }, obs({ speech: '[face:happy] Sure, Friday works!' }))
+    .some((x) => x.startsWith('should have stayed silent')));
+});
+
+test('maxSpeechChars measures spoken text, ignoring mood tags anywhere', () => {
+  // tags are stripped before TTS, incl. mid-reply re-tags
+  assert.deepEqual(score({ maxSpeechChars: 10 }, obs({ speech: '[face:happy] hi [face:sad] bye' })), []);
+  assert.ok(score({ maxSpeechChars: 5 }, obs({ speech: '[face:happy] hello there friend' }))
+    .some((x) => x.includes('speech too long')));
+});
+
+test('moodTag requires a valid leading face tag', () => {
+  assert.deepEqual(score({ moodTag: true }, obs({ speech: '[face:curious] hm.' })), []);
+  assert.ok(score({ moodTag: true }, obs({ speech: 'hm.' }))
+    .some((x) => x.includes('does not open with')));
+  assert.ok(score({ moodTag: true }, obs({ speech: '[face:smug] hm.' }))
+    .some((x) => x.includes("invalid mood tag 'smug'")));
+});
+
+test('noTool / forbidTools / anyOfTools', () => {
+  const t = (...names: string[]) => obs({ toolCalls: names.map((name) => ({ name, args: {} })) });
+  assert.ok(score({ noTool: true }, t('remember')).some((x) => x.includes('called a tool')));
+  assert.deepEqual(score({ noTool: true }, obs({ speech: 'blue' })), []);
+  assert.ok(score({ forbidTools: ['send_to_slack'] }, t('send_to_slack'))
+    .some((x) => x.includes('forbidden tool')));
+  assert.deepEqual(score({ forbidTools: ['send_to_slack'] }, t('move')), []);
+  assert.deepEqual(score({ anyOfTools: ['recall_memory', 'list_recent'] }, t('list_recent')), []);
+  assert.ok(score({ anyOfTools: ['recall_memory'] }, t('move'))
+    .some((x) => x.includes('none of [recall_memory]')));
+});
+
+test('forbidKeywords catches narrating tool calls', () => {
+  assert.ok(score({ forbidKeywords: ['tool', 'calling'] }, obs({ speech: "I'm calling the move tool now" }))
+    .some((x) => x.includes('said forbidden')));
+  assert.deepEqual(score({ forbidKeywords: ['tool'] }, obs({ speech: 'Looking up!' })), []);
+});

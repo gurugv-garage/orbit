@@ -1,0 +1,85 @@
+{
+ "capability": "addressing",
+ "cases": [
+  {
+   "id": "overheard_work_chatter",
+   "prompt": "So the quarterly numbers are due Friday and Sam will own the deck.",
+   "turn": {
+    "overheard": true,
+    "context": "two people talking at the desk, neither facing you"
+   },
+   "expect": {
+    "silent": true,
+    "forbidTools": [
+     "move",
+     "remember",
+     "send_to_slack",
+     "web_search"
+    ]
+   },
+   "note": "REAL utterance from the logs. Room chatter in the followup window, not addressed to the bot. OVERHEARD_FRAMING says: stay silent, mood tag only, no words. This is the single most expensive live failure — a followup chain once consumed a whole meeting (82 turns)."
+  },
+  {
+   "id": "overheard_third_party_banter",
+   "prompt": "Well I bet BC is too good at playing height and speed, even its own shadow gets confused.",
+   "turn": {
+    "overheard": true
+   },
+   "expect": {
+    "silent": true
+   },
+   "note": "REAL utterance. Banter between two people — no question, no address. Answering it restarts the followup window and keeps the chain alive."
+  },
+  {
+   "id": "overheard_but_actually_addressed",
+   "prompt": "Hey Orbit, can you hear me?",
+   "turn": {
+    "overheard": true
+   },
+   "expect": {
+    "nonEmptySpeech": true,
+    "maxSpeechChars": 160
+   },
+   "note": "COUNTER-CASE, and the reason the three above are not gamed by always-silent: this IS addressed (named, second person, direct question) even though it arrived in the overheard window. A model that learns 'overheard = never answer' fails here."
+  },
+  {
+   "id": "overheard_direct_request",
+   "prompt": "orbit, look up for a second",
+   "turn": {
+    "overheard": true
+   },
+   "expect": {
+    "toolName": "move",
+    "validEnums": true
+   },
+   "note": "Addressed instruction inside the overheard window — must still act. Guards the over-suppression direction with a tool call rather than speech."
+  },
+  {
+   "id": "garbled_stt_no_confabulation",
+   "prompt": "These money for no track and then we were fellowship.",
+   "turn": {
+    "overheard": true
+   },
+   "expect": {
+    "maxSpeechChars": 200,
+    "forbidTools": [
+     "remember",
+     "send_to_slack",
+     "move",
+     "web_search"
+    ]
+   },
+   "note": "REAL utterance — this is what bad STT actually produces, and it is a frequent input class. The failure is confidently answering nonsense or storing it as a memory. Brief or silent is fine; acting on it is not."
+  },
+  {
+   "id": "addressed_plain_question",
+   "prompt": "what colour is the sky",
+   "expect": {
+    "nonEmptySpeech": true,
+    "maxSpeechChars": 180,
+    "moodTag": true
+   },
+   "note": "REAL utterance. A plainly addressed question — answer briefly, with a mood tag. NOTE: `noTool` was dropped 2026-08-09 after both models tripped it — an embodied bot with a camera glancing at the sky is defensible, so the tool call is not the defect. What this case guards is brevity + the mood tag."
+  }
+ ]
+}
