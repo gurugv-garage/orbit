@@ -263,6 +263,23 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
   to carry it out, rather than telling it to read a reminder aloud. Delivery verified live
   5/6 runs ([idle-live-test.md](operations/idle-live-test.md) flow F,
   [memory-v2.md §5.6](inprogress/memory-v2.md))
+- [x] **Errands are judged, not pattern-matched; memory rides the summarizer**
+  (2026-08-10): "did they ask me to do something later?" is a JUDGEMENT, and it was
+  being answered by regexes over the raw words — deleted, along with the belief that
+  a regex could ever cover the phrasings nobody enumerated ("the plants need
+  watering this evening, set that up" recorded nothing while the bot said "Got
+  it!"). A cheap model decides now, after the turn, seeing both sides; code owns
+  the scheduling, dedup and clock. Durable facts moved the same way: the rolling
+  perception summarizer notices them in the call it already makes, so a fact lands
+  in a minute rather than an hour and the separate hourly extraction call is gone.
+  `list_errands` + `cancel_errand` close a gap where the bot could set an errand
+  and never drop one. Session notes get a judge and stop carrying the robot's own
+  transient faults into the next session. New: `npm run validate:session` (13/13),
+  `POST /api/perception/debug/speech` (debug/hear never reaches the perception
+  feed — three investigations were spent learning that), and a dev-port guard that
+  takes over cleanly instead of orphaning `tsx watch` parents. House rule added to
+  CLAUDE.md: phrase-matching to infer intent needs an explicit sign-off
+  ([stupid-hacks.md](stupid-hacks.md))
 - [x] **Addressed vs overheard speech tagging** (built 2026-07-10): the brain now stamps its
   authoritative addressed decision onto the speech snapshot — `markSpeechAddressed(dock, endedAt,
   addressed)` called from every `onAddressedFinal` branch (ran-a-turn/wake → `true`; not-addressed

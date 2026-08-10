@@ -58,7 +58,7 @@ root of most of what broke.
   - [3.5 Images (`media_ref`)](#35-images-media_ref)
 - [4. Write paths](#4-write-paths)
   - [4.1 Lane A — told (`observed`)](#41-lane-a--told-observed)
-  - [4.2 Lane B — derived (the extractor), importance-gated](#42-lane-b--derived-the-extractor-importance-gated)
+  - [4.2 Lane B — derived (noticed by the summarizer), importance-gated](#42-lane-b--derived-noticed-by-the-summarizer-importance-gated)
   - [4.3 Explicit mutation (tools + console)](#43-explicit-mutation-tools--console)
   - [4.4 Dedup — direction rules](#44-dedup--direction-rules)
   - [4.5 Reinforcement](#45-reinforcement)
@@ -248,11 +248,23 @@ corrections via `update_memory`, console `POST /memory`.
   camera) but dedups first — a same-subject near-duplicate reinforces (§4.5)
   instead of inserting a twin (v1 duplicated on every retried introduction).
 
-### 4.2 Lane B — derived (the extractor), importance-gated
+### 4.2 Lane B — derived (noticed by the summarizer), importance-gated
 
-`extractBeliefsFromSpan` (moved out of `perception/index.ts`, exported,
-tested). The extraction call returns per candidate `{subject, type, claim,
-confidence, importance}` — one added scored field. Code then gates:
+**Since 2026-08-10 this rides the ROLLING SUMMARIZER's existing call** rather
+than a second one. The perception summarizer runs about once a minute anyway to
+write the situational brief; it now returns `{brief, memories}` from that one
+request, so a stated fact lands within a minute instead of within the hour, and
+the separate hourly `extractBeliefsFromSpan` pass is gone rather than added to.
+
+The bot's current beliefs ride the prompt, so it can say nothing rather than say
+a reworded version of something already known; it is told to skip anything whose
+moment has passed, the scenery, itself, and anything it is not sure was said. An
+empty list is the normal answer, and the BRIEF still parses even if the model
+ignores the JSON contract (losing the brief would blind the robot; losing a
+memory just means waiting a minute).
+
+The extraction returns per candidate `{subject, type, claim, confidence,
+importance}` — one added scored field. Code then gates:
 
 - **`kind: 'event'` → not stored, at any importance.** The model labels each
   candidate `state` (stays true) or `event` (happened once), and code refuses
@@ -610,6 +622,13 @@ is what `remind-at` used to be: that task, plus `remind-after` and
 `remind-every`, competed with this tool for the same sentences and won about
 half the time, so they were retired and the capability moved here. A background
 task is now for work that RUNS; see [tasks.md §1](../tasks.md).
+
+**Cancelling.** `list_errands` shows what is pending with handles; `cancel_errand`
+drops one — a HARD delete of the row, its occurrences, lineage and op history,
+because someone who says "stop reminding me about that" should not hear it again.
+Until 2026-08-10 there was no model-facing way to do this at all: the store could
+clear an errand and the console could, but the bot could not, so it agreed to
+"actually stop reminding me about the orchids" and left it in place.
 
 **No `remind` alias.** One was added when the rename broke live turns — the model
 imitated the `remind` calls in its own persisted session history, got back "Tool
