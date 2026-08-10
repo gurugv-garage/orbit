@@ -285,6 +285,85 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
   connect/disconnect edges too, so a reader sees the body's *situation*, not just its last blip.
   (Pose/pan-tilt would need the C3 to report it — separate, later.) Related seam to the addressed
   tagging above — both are "the stream carries the wrong shape for at-a-moment consumers."
+- [?] **What are tasks FOR, now that errands exist?** (raised 2026-08-10 — discussion item,
+  not yet a plan). The task substrate ([tasks.md](tasks.md)) today carries three different
+  animals, and only one of them still needs the concept:
+  1. **Reminders** (the former `remind-after` / `remind-every` / `remind-at`) — an OS process
+     per *"remind me to call mum"*. Superseded by **errands**
+     ([memory-v2.md §5.6](inprogress/memory-v2.md)): a row, a station-side clock, and the model
+     deciding at trigger time how to carry the request out. This lane is **already gone** —
+     `remind-at` deleted, the other two demoted to `test-timer` / `test-ticker` fixtures — and
+     more of "do something later" should follow it there.
+  2. **Standing loops** (`idle`, `photo-to-slack`, `lease-probe`) — hand-written, long-lived,
+     conducted. Those are the conductor's business
+     ([task-vs-behaviour.md](task-vs-behaviour.md)); process-per-thing is an implementation
+     choice there, not a reason for the concept to exist.
+  3. **Agent-authored code** (`tasks/generated/` — 11 definitions and counting:
+     `house-watcher`, `count-fingers`, `monitor-anya`, `investigate-listening-bug`, …). **This
+     is the surviving justification**: through conversation the bot authors a real, reusable
+     unit of *code*, which can then be fixed, maintained, kept, and triggered later by
+     language. No other lane can do that — a prose pack can't count fingers, and an errand
+     carries no artifact.
+  So the question isn't "keep tasks or not", it's **what the authored-code lane is called and
+  what belongs in it**, with the reminder half explicitly handed to errands.
+  **Naming (undecided — pick one).** Note the bot already has three authoring lanes, each
+  named separately: **Skills** (pi `SKILL.md` prose packs, built 2026-06-12 —
+  [server-brain-selfmod.md §1a](decision-traces/server-brain-selfmod.md)), **tasks** (code),
+  **errands** (intent, no artifact). Candidates:
+    - **skill**, promoted to the DOMAIN word for both authored lanes, in two forms — *told*
+      (prose) and *made* (code). Honest, because the property that matters (authored in
+      conversation, fixable, maintainable, triggerable by language) is identical in both and
+      only the medium differs; the cost is a collision with pi's word until we say out loud
+      that they are the same thing. The "code names lag domain names" convention already
+      covers keeping `tasks/` and pi's `skills/` on disk.
+    - **craft** — keeps the code lane named apart from prose Skills ("a craft is a skill
+      written down as code"). No collision, kebab-fine (`crafts/`).
+    - **routine** — plainest, most conventional; risks reading as *scheduled*, which is now
+      errands' job.
+    - **knack** — the organism-flavoured option, consistent with belief / mood / idle / errand.
+  Whichever wins, a running one is a **run** (not an "instance"), and the trigger vocabulary
+  settles as: **tool** = now, inside the turn · **errand** = later, no artifact · **⟨the
+  word⟩** = code the bot wrote for itself.
+- [?] **One organism, many limbs — shared memory, one ego, replicable embodiments**
+  (raised 2026-08-10 — discussion item). [terminology.md](inprogress/terminology.md) already
+  decided the top of this: exactly one Brain, components belong to the Brain and never to a
+  Bot, binding not ownership. The **shipped code decided the opposite one layer down** —
+  everything that constitutes a *mind* is partitioned per Bot:
+  - **Memory is bot-scoped by construction** — every belief row carries `bot_id` and every read
+    *and* mutation passes it (`memory/belief.ts` ③, deliberately: v1's id-only mutators let one
+    bot forget another's memory and report success). The substrate is already a single
+    `orbit.db`, so this is a **scope + provenance** question, not a migration: replace the
+    partition with source-tagging (learned where, from whom, through which limb) and decide
+    what recall and dedup do with it.
+  - **The ego is per-Bot config** — the `brain*` keys (persona, prompt, model) are per-Bot, and
+    terminology.md states it as a decision: *"two Bots never share an agent config, per the
+    model."* If a dock in the study and a dock in the living room are one being, **that is the
+    line to overturn**, and Bot config becomes **embodiment** config (which mouth, which body,
+    which camera, which room) rather than personality.
+  - **Perception is already right in principle** — streams are source-tagged and components
+    belong to the Brain — but the derived world-state is per-Bot `PerceptionState`; there is no
+    brain-wide "who is where, which room is live".
+  - **Sessions** are modelled as parallel, sharing only through common substrates. Make memory
+    that substrate and *"I told the kitchen one"* becomes knowable in the study — the concrete
+    acceptance test for shared memory.
+  - **Arbitration** — which mouth answers when two limbs hear the same sentence — is still open
+    (terminology.md open item 2); today's only rule is that voiceless Bots run no turns.
+  - **Replication is the other acceptance test**: standing up a second desk companion elsewhere
+    must be a *provisioning* act — claim the components, tag the place, bind a Bot — with **no
+    new mind, no new memory store, no second persona**. `bot-rover-r1` is the first non-dock
+    limb and already exercises the seam.
+  Vocabulary to settle alongside it: today's **Bot** is really an *embodiment* (a limb at a
+  *place*); "left hand, right hand, dock in my room, dock in the living area" is the framing to
+  encode, and it is better than "a second dock".
+  **⚠ Known contradiction, recorded here on purpose and NOT yet fixed at the source.** This
+  item directly contradicts a line in terminology.md's **Decided** section — *"Agent config
+  (persona/prompt/model — the `brain*` keys) is per-Bot: two Bots never share an agent config,
+  per the model"* ([terminology.md](inprogress/terminology.md), Bot pipeline layers) — and sits
+  in tension with the per-Bot scoping shipped in `memory/belief.ts` ③ and `PerceptionState`.
+  terminology.md is **deliberately left untouched** until this item is actually addressed: the
+  decision stands as written until it is overturned by work, not by a TODO. Whoever picks this
+  up owns amending that Decided line (and the memory scope) in the same change — do not let the
+  two docs quietly disagree for longer than that.
 - [ ] HTTPS in real deployment; auth on the WS for non-LAN
 
 ### 3.1 Audio pipeline — ▸ SUPERSEDED by the built perception/media stack
