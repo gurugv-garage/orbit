@@ -179,12 +179,14 @@ export const REGISTRY: ConfigEntry[] = [
     description: 'pi-ai model for bot brain sessions as "provider/modelId" (e.g. "google/gemini-2.5-flash", "anthropic/claude-haiku-4-5", "openai-compatible/<model>@<baseUrl>" for a LAN Ollama). Applied on the next turn.',
   }),
   entry({
-    key: 'brainCompactionModel', type: 'text', schema: z.string(), default: 'google/gemini-2.5-pro', tags: ['station'],
+    key: 'brainCompactionModel', type: 'text', schema: z.string(), default: 'google/gemini-2.5-flash', tags: ['station'],
     label: 'Session compaction model',
     description: 'pi-ai model used ONLY at session close, to write the memory note the next session '
       + 'is seeded with and to trim it. Runs once per session on a cold path with nobody waiting, so '
       + 'this is worth a strong model even though turns run on something faster — a bad note is '
-      + 'carried into every prompt of the next session. Blank falls back to the Brain model.',
+      + 'carried into every prompt of the next session. RAISE IT to google/gemini-2.5-pro if your '
+      + 'key has the quota: pro 429s on a free-tier key, and every failed attempt costs a wasted '
+      + 'call plus a retry before the note lands. Blank falls back to the Brain model.',
   }),
   entry({
     key: 'conductor', type: 'json',

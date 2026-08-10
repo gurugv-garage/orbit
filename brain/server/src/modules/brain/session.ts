@@ -1104,7 +1104,13 @@ export class BotBrainSession {
     const transcript = transcriptLines(messages)
       .filter((l) => !l.includes(SELF_THOUGHT_PREFIX))
       .join('\n');
-    if (transcript.length < 120) return; // not worth a model call
+    if (transcript.length < 120) {
+      // SAY SO. A silent early return here is indistinguishable from a crashed
+      // compaction, and it leaves the raw tail digest in place as the seed —
+      // which is the one thing that must never be carried forward.
+      this.#dropSeed(sessionId, `only ${transcript.length} chars after dropping self-thoughts — not worth a note`);
+      return;
+    }
     try {
       // Both passes run on a CHEAP model and go through geminiText, which meters
       // into the cost tab (cost-report.ts). They used to build a bare Agent on

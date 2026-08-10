@@ -30,6 +30,17 @@ for it to happen naturally. Companion to [observability.md](observability.md)
   conversation event (tap etc.) to drive the state machine directly.
 - adb (debug builds): `adb shell am broadcast -a dev.orbit.dock.debug.SAY -e
   text '…'` — a turn driven from the phone side (DebugTestReceiver).
+- `POST /api/perception/debug/speech {bot, text, [who], [addressed]}` — inject a
+  SPEECH SNAPSHOT into the perception ring, exactly as the STT processor emits
+  one. **This is a different seam from the two above**, and the distinction bites:
+  `debug/say` and `debug/hear` inject a turn straight into the BRAIN and never
+  touch the perception feed. So anything reading the feed — the rolling
+  summarizer, the durable memories it notices, grounding, the enricher — sees
+  nothing from them. Three "memory is broken" investigations were chased before
+  that was understood; the summarizer reporting "offered 0" was correct, it had
+  never been shown the sentence.
+  Simulates the STT OUTPUT only: VAD, endpointing, the engine and its confidences
+  are upstream and NOT exercised. Use the real-audio path below for those.
 - All injected paths are TAGGED in the UIs (💉 debug-api / phone-debug, via
   `utteranceId debug:<ts>` / `via phone:turn-request`) so they never read as a
   real human utterance later.

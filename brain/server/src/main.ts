@@ -271,6 +271,18 @@ async function main() {
 
   for (const m of modules) await m.init(bus);
 
+  // A PORT CLASH MUST SAY SO, not stack-trace. Two stations on one port is the
+  // recurring dev failure here (a leftover `tsx watch` restarts a child that
+  // races the live one), and the churn is not cosmetic: a station that restarts
+  // mid-utterance loses the "bot is speaking" state that holds the mic gate up,
+  // so its own TTS can come back in as user speech.
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EADDRINUSE') throw err;
+    console.error(`\n  ✗ port ${PORT} is already in use — another station is running.`);
+    console.error('    Use it, or take it over with:  STATION_FORCE_PORT=1 npm run dev');
+    console.error(`    Or run alongside it:           PORT=8100 npm run dev\n`);
+    process.exit(1);
+  });
   server.listen(PORT, HOST, () => {
     const scheme = secure ? 'https' : 'http';
     const wss = secure ? 'wss' : 'ws';

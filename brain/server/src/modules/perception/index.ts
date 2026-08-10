@@ -1768,6 +1768,38 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         return true;
       }
       // POST /gate {enabled} → toggle proactivity
+      // POST /debug/speech {bot, text, who?, addressed?} → inject a SPEECH snapshot
+      // exactly as the STT processor would emit one.
+      //
+      // Why this exists: `debug/hear` injects a turn straight into the brain and
+      // never touches the perception feed, so anything downstream of the speech
+      // SNAPSHOT — the rolling summarizer, and the durable memories it now
+      // notices — could not be exercised without a person talking to the mic.
+      // Three "failures" were chased before that was understood.
+      //
+      // It simulates the STT OUTPUT, not the audio path: VAD, endpointing, the
+      // engine and its confidences are all upstream of here and untested by it.
+      if (req.method === 'POST' && subPath === '/debug/speech') {
+        const body = await parseBody<{ bot?: string; text?: string; who?: string; addressed?: boolean }>(req);
+        const botId = String(body.bot ?? '').trim();
+        const text = String(body.text ?? '').trim();
+        if (!botId || !text) { json(res, 400, { error: 'bot and text are required' }); return true; }
+        const toMs = Date.now();
+        const to = new Date(toMs);
+        const from = new Date(toMs - Math.max(1_000, Math.min(text.length * 60, 15_000)));
+        const rec = makeSnapshot({
+          botId,
+          ...(body.who ? { who: { name: body.who, confidence: 0.9, via: ['voice' as const] } } : {}),
+          source: { id: `debug:${botId}`, kind: 'speech', device: 'debug', host: 'station' },
+          model: { name: 'debug-injected', endpoint: 'in-process' },
+          from, to,
+          payload: { text, confidence: 0.95, addressed: body.addressed !== false },
+        });
+        snapshots.add(rec);
+        markSpeechAddressed(botId, toMs, body.addressed !== false);
+        json(res, 200, { ok: true, at: isoIst(to), text });
+        return true;
+      }
       if (req.method === 'POST' && subPath === '/gate') {
         const b = await parseBody<{ enabled?: boolean }>(req);
         gateRef.current?.setEnabled(b.enabled === true);

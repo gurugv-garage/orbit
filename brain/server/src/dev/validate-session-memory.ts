@@ -53,10 +53,7 @@ function check(area: string, name: string, ok: boolean, detail = ''): void {
   results.push({ area, name, ok, detail });
   console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
-/** Not run here, and honest about why — a skip must never read as a pass. */
-function skip(name: string, why: string): void {
-  console.log(`  ⊘ ${name} — SKIPPED: ${why}`);
-}
+
 
 /** Any tool call that errored since `since` — an outcome can look right while the tool failed. */
 async function toolFailures(since: number): Promise<string[]> {
@@ -97,20 +94,41 @@ async function main(): Promise<void> {
 
   // ── 2. MEMORY ────────────────────────────────────────────────────────────
   //
-  // NOT TESTABLE FROM HERE, and worth knowing why. Durable facts are mined by the
-  // rolling perception summarizer, which reads the SPEECH SNAPSHOTS produced by
-  // the STT pipeline from real microphone audio. `debug/hear` injects a turn
-  // straight into the brain and never touches that feed, so a fact told this way
-  // is invisible to the summarizer — verified live: the utterance appears in the
-  // conversation and nowhere in the perception ring.
-  //
-  // Asserting it here produced a confident FALSE FAILURE for several runs. Until
-  // there is a way to inject a speech snapshot, this needs a person talking to
-  // the microphone; the summarizer's own log line ("summarizer offered N, stored
-  // M") is the thing to watch.
+  // Injected as a SPEECH SNAPSHOT, not via debug/hear. That distinction is the
+  // whole reason this check exists: debug/hear injects a turn straight into the
+  // brain and never touches the perception feed, so the summarizer — which is
+  // what notices durable facts — never sees it. Chasing that cost three
+  // "memory is broken" investigations; the summarizer was answering correctly.
   console.log('\nMEMORY');
-  skip('a told fact reaches memory',
-    'needs real mic speech — debug/hear does not reach the perception feed the summarizer reads');
+  await fetch(`${BASE}/api/perception/debug/speech`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      bot: BOT, who: 'guru',
+      // The fact must be NOVEL, not merely tagged. An earlier run left "the katz
+      // bicycle is kept in the back shed" in the store, and a tagged variant of the
+      // same claim is correctly SKIPPED as already-known — which reads as a
+      // failure here while the summarizer is behaving exactly as told.
+      text: `Something about me — my locker at the pool is number ${TAG}, and I always take the stairs.`,
+    }),
+  });
+  // the rolling summarizer runs about once a minute; give it two windows
+  // Match the FACT, not the tag. Matching the tag passed once on the belief
+  // "this is test run <tag>" — my own hello line stored as durable memory, which
+  // is junk the rules are supposed to skip. A check that green-lights junk is
+  // worse than no check.
+  const isTheFact = (c: string) => /locker/i.test(c) && (c.includes(TAG) || /pool/i.test(c));
+  let landed: { claim: string } | undefined;
+  for (let i = 0; i < 16 && !landed; i++) {
+    await sleep(10_000);
+    landed = (await beliefs()).find((b) => isTheFact(b.claim));
+  }
+  check('memory', 'a spoken fact reaches durable memory', !!landed,
+    landed ? `"${landed.claim.slice(0, 60)}"` : 'never arrived — check "[memory] … summarizer offered N"');
+  // and the throwaway chatter must NOT have become a durable belief
+  // THIS run's junk only — a leftover from a previous run is a stale artefact,
+  // not evidence about the code as it stands now.
+  const junk = (await beliefs()).find((b) => /this is test run/i.test(b.claim) && b.claim.includes(TAG));
+  check('memory', 'throwaway chatter is NOT stored', !junk, junk ? `stored junk: "${junk.claim.slice(0, 50)}"` : '');
 
   // ── 3. ERRANDS ───────────────────────────────────────────────────────────
   console.log('\nERRANDS');
@@ -137,11 +155,17 @@ async function main(): Promise<void> {
   const closeRes = await api<{ ok: boolean; closed?: boolean; reason?: string }>(
     `/api/brain/${BOT}/session/end`, { method: 'POST' });
   check('session', 'close reports the truth', closeRes.closed === true, JSON.stringify(closeRes));
-  // the note is written by two async model calls
-  let closed: SessionMeta | undefined;
-  for (let i = 0; i < 20 && !closed?.summary; i++) {
+  // WAIT FOR THE REAL NOTE, not the placeholder. Closing sets `summary`
+  // immediately to a tail digest (raw transcript) and the LLM note replaces it a
+  // few seconds later — so polling for "summary exists" returns instantly with
+  // the placeholder and reports a 1000-char dump while the station is about to
+  // write a perfect one-liner. Watch for it to CHANGE.
+  let closed = (await sessions()).find((s) => s.sessionId === live?.sessionId);
+  const placeholder = closed?.summary ?? '';
+  for (let i = 0; i < 25; i++) {
     await sleep(3_000);
     closed = (await sessions()).find((s) => s.sessionId === live?.sessionId);
+    if ((closed?.summary ?? '') !== placeholder) break;   // replaced (or cleared)
   }
   check('session', 'the closed session got a note', !!closed?.summary,
     closed?.summary ? `"${closed.summary.slice(0, 80)}"` : 'none written');
