@@ -23,6 +23,8 @@
  * recording and mid-turn deferral all apply exactly as they do elsewhere.
  */
 
+import { SELF_THOUGHT_PREFIX } from '../../brain/constants.js';
+
 /** How often to ask "is anything due?" — one indexed read per bot. */
 export const ERRAND_TICK_MS = 20_000;
 /** How long a conversation may sit on a due errand before the log says so. */
@@ -165,7 +167,7 @@ export function errandPrompt(e: { claim: string; window: string; times?: number;
       + `${new Date(e.lastAt).toLocaleString('en-US', { timeZone: 'Asia/Kolkata', weekday: 'long', hour: 'numeric' })}`
       + ' — so you may ask whether it actually got done rather than just saying the same thing again.'
     : '';
-  return 'This is a self-thought — not a user\'s spoken words. Earlier someone asked you to do this'
+  return `${SELF_THOUGHT_PREFIX} Earlier someone asked you to do this`
     + `${e.window ? ` ${e.window}` : ''}: "${e.claim}". That time has come.\n\n`
     + 'Work out what it actually needs and do it now. Often that is simply telling them. Sometimes '
     + 'the request is to go and find something out first — look it up, check what you can see, use a '

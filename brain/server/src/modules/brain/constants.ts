@@ -22,3 +22,18 @@ export const SESSION_IDLE_MIN = 30;
  *  vision models fixate on an always-present image and ignore movement
  *  commands, so gating it on intent keeps non-vision turns clean. */
 export const VISION_GATE = true;
+
+/**
+ * The opening of every SELF-THOUGHT prompt (idle bits, errand raises, confirm
+ * questions). It is a marker WE emit, so matching it is recognising our own
+ * machine text, not guessing at meaning — which is why the session compactor is
+ * allowed to strip these turns mechanically.
+ *
+ * Self-thoughts are the bot talking to itself. They are the bulk of a quiet
+ * session's transcript and almost never what a person needs remembered, so they
+ * are dropped before compaction rather than summarised and carried forward.
+ *
+ * Load-bearing: every producer builds its prompt from this constant so the two
+ * ends cannot drift apart.
+ */
+export const SELF_THOUGHT_PREFIX = 'This is a self-thought — not a user\'s spoken words.';

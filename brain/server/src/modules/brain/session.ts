@@ -58,13 +58,15 @@ import { mkdirSync, writeFileSync, readdirSync, statSync, unlinkSync, existsSync
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { recordConvEvent } from '../observability/conv-events.js';
-import { MAX_HISTORY_MESSAGES, SESSION_IDLE_MIN, VISION_GATE } from './constants.js';
+import { MAX_HISTORY_MESSAGES, SESSION_IDLE_MIN, VISION_GATE, SELF_THOUGHT_PREFIX } from './constants.js';
 import { RpcBroker } from './rpc.js';
 import { makeReplayStreamFn, wrapToolsForReplay, type ReplayScript } from './replay.js';
 import { SentenceStreamer } from './sentence.js';
 import { SessionStore, type SessionMeta } from './store.js';
 import { loadBotSkills, type BotSkills } from './skills.js';
 import { buildFileTools, FILE_TOOLS_PROMPT } from './filetools.js';
+import { reportGeminiCost } from '../perception/cost-report.js';
+import { NOTE_JUDGE_SYSTEM, noteJudgePrompt, parseJudgedNote } from './session-note.js';
 import { buildBotTools, buildGrantTools, buildSlackTools, buildWhatsAppTools, buildResearchTools, buildWebSearchTools, buildMemoryTools, buildFeedbackTools, buildObsTools, buildSessionTools, buildQuietTools, fireFace, type ToolTurnContext } from './tools.js';
 import { FACES, type MoveStep } from './schemas.js';
 import type { VideoRecorderApi } from '../perception/record/recorder.js';
@@ -265,6 +267,8 @@ export class BotBrainSession {
 
   // ── per-turn state (reset in #runTurn) ────────────────────────────────────
   #activeTurnId?: string;
+  /** errand id written by the `errand` TOOL during this turn, for the judge. */
+  #errandThisTurn?: string;
   #triggerText = '';
   #triggerKind = 'user';
   /** the sentences actually SPOKEN this turn (for the self-remark feedback loop). */
@@ -767,7 +771,7 @@ export class BotBrainSession {
     const said = this.#spokenSentences.join(' ').trim();
     const memory = this.#d.getMemory?.();
     if (!memory) return;
-    void memory.errandFromTurn(this.bot, req.trigger.text, said)
+    void memory.errandFromTurn(this.bot, req.trigger.text, said, this.#errandThisTurn)
       .then((made) => {
         if (made) this.#d.log?.(`[brain] ${this.bot}: errand ${made.updated ? 'updated' : 'recorded'} — "${made.claim}"`);
       })
@@ -1083,39 +1087,92 @@ export class BotBrainSession {
     void this.#compactSummary(sessionId, messages);
   }
 
-  /** Compact a closed session's transcript into a short memory note via one
-   *  background LLM call — the seed the NEXT session's prompt carries (the
-   *  bot remembers across engagements). Best-effort: any failure leaves the
-   *  tail digest in place. */
+  /** Compact a closed session's transcript into a short memory note — the seed
+   *  the NEXT session's prompt carries (the bot remembers across engagements),
+   *  then have a second pass strip anything about the robot's OWN condition
+   *  (session-note.ts: a broken tool must not become a permanent self-belief).
+   *  Best-effort: any failure leaves the tail digest in place. This is the cold
+   *  path — the session is already closed and nobody is waiting — so two model
+   *  calls are cheap next to being wrong for the whole next session. */
   async #compactSummary(sessionId: string, messages: AgentMessage[]): Promise<void> {
-    const transcript = transcriptLines(messages).join('\n');
+    // DROP SELF-THOUGHTS FIRST, mechanically. They open with a marker this code
+    // emits (constants.ts SELF_THOUGHT_PREFIX), so recognising them is reading
+    // our own machine text, not guessing at meaning — no model needed. They are
+    // the bulk of a quiet session and are the bot talking to itself; carrying
+    // them forward is how "orbit is confused about its reminder system" reached
+    // the next session's prompt in the first place.
+    const transcript = transcriptLines(messages)
+      .filter((l) => !l.includes(SELF_THOUGHT_PREFIX))
+      .join('\n');
     if (transcript.length < 120) return; // not worth a model call
     try {
-      const agent = new Agent({
-        initialState: {
-          systemPrompt: SUMMARIZER_PROMPT,
-          model: this.#resolveModel(),
-          thinkingLevel: 'off',
-          tools: [],
-          messages: [],
-        },
-        getApiKey: (provider: string) => apiKeyFor(provider),
-        streamFn: this.#d.streamFn ?? cappedStreamFn(),
-      } as never);
-      await agent.prompt([{
-        role: 'user',
-        content: [{ type: 'text', text: transcript.slice(-6_000) }],
-        timestamp: Date.now(),
-      } as AgentMessage]);
-      const note = assistantText(agent.state.messages.at(-1)).trim();
-      if (note && !agent.state.errorMessage) {
-        this.#d.store.setSummary(this.bot, sessionId, note.slice(0, 800));
-        this.#d.log?.(`[brain] ${this.bot}: session ${sessionId} compacted (${note.length} chars)`);
+      // Both passes run on a CHEAP model and go through geminiText, which meters
+      // into the cost tab (cost-report.ts). They used to build a bare Agent on
+      // the bot's main model: several times the price for a 60-word note, and
+      // invisible spend, because a bare Agent ships no StepEnd for the meter.
+      const note = (await this.#compactionCall(SUMMARIZER_PROMPT, transcript.slice(-6_000), 'session-note')).trim();
+      if (!note) return;
+      const clean = await this.#judgeNote(note);
+      if (clean === null) {
+        this.#d.log?.(`[brain] ${this.bot}: session ${sessionId} note was all noise — nothing carried forward`);
+        return;
       }
+      this.#d.store.setSummary(this.bot, sessionId, clean.slice(0, 800));
+      this.#d.log?.(`[brain] ${this.bot}: session ${sessionId} note — "${clean.slice(0, 90)}"`);
     } catch (err) {
-      this.#d.log?.(`[brain] ${this.bot}: summary compaction failed (digest kept): ${String(err)}`);
+      this.#d.log?.(`[brain] ${this.bot}: session note failed (ignored): ${String(err).slice(0, 120)}`);
     }
   }
+
+  /**
+   * Second pass over the note: cut it to what genuinely matters next time, and
+   * remove the robot's own condition. Returns the trimmed note, or null when
+   * nothing met the bar. An unreadable judgement keeps the ORIGINAL — losing a
+   * session's thread is worse than one stale sentence surviving.
+   */
+  async #judgeNote(note: string): Promise<string | null> {
+    try {
+      const raw = await this.#compactionCall(NOTE_JUDGE_SYSTEM, note, 'session-note-judge');
+      const judged = parseJudgedNote(raw);
+      if (judged === undefined) return note;      // unreadable → keep what we had
+      return judged;
+    } catch { return note; }
+  }
+
+  /**
+   * One cold-path model call for session compaction, on a CHEAP model, with its
+   * cost REPORTED.
+   *
+   * Both callers used to build a bare Agent on the bot's main model: several
+   * times the price for a 60-word note, and invisible spend — a bare Agent
+   * ships no StepEnd, which is what the cost tab counts. It still goes through
+   * Agent rather than a direct HTTP helper so the streamFn seam stays
+   * injectable (the compaction tests drive it) and no provider is baked in.
+   */
+  async #compactionCall(systemPrompt: string, body: string, label: string): Promise<string> {
+    const agent = new Agent({
+      initialState: {
+        systemPrompt, model: this.#resolveModel(), thinkingLevel: 'off', tools: [], messages: [],
+      },
+      getApiKey: (provider: string) => apiKeyFor(provider),
+      streamFn: this.#d.streamFn ?? cappedStreamFn(),
+    } as never);
+    await agent.prompt([{
+      role: 'user', content: [{ type: 'text', text: body }], timestamp: Date.now(),
+    } as AgentMessage]);
+    if (agent.state.errorMessage) throw new Error(agent.state.errorMessage);
+    const last = agent.state.messages.at(-1) as { usage?: { input?: number; output?: number; totalTokens?: number } } | undefined;
+    if (last?.usage?.input != null) {
+      reportGeminiCost(this.bot, this.#resolveModel().id, label, {
+        promptTokenCount: last.usage.input,
+        candidatesTokenCount: last.usage.output,
+        totalTokenCount: last.usage.totalTokens,
+      }, Date.now());
+    }
+    return assistantText(agent.state.messages.at(-1));
+  }
+
+
 
   // ── internals ──────────────────────────────────────────────────────────────
 
@@ -1164,6 +1221,7 @@ export class BotBrainSession {
 
     // reset per-turn state
     this.#activeTurnId = req.turnId;
+    this.#errandThisTurn = undefined;
     // per-turn replay latch: EVERY turn assigns it (undefined on normal turns),
     // so a stale replay transport can never survive into a real turn.
     this.#replayStreamFn = req.replay ? makeReplayStreamFn(req.replay) : undefined;
@@ -1220,8 +1278,8 @@ export class BotBrainSession {
       + ' said a body/camera/tool was offline or unable, that is OUTDATED; trust this line and try again.';
     // session seeding: the most recent CLOSED session's memory note rides the
     // system prompt, so a fresh engagement still knows this morning's context.
-    const memory = stripSelfCondition(this.#d.store.sessions(this.bot)
-      .find((m) => m.closedAt != null && m.summary && m.sessionId !== this.#meta?.sessionId)?.summary);
+    const memory = this.#d.store.sessions(this.bot)
+      .find((m) => m.closedAt != null && m.summary && m.sessionId !== this.#meta?.sessionId)?.summary;
     // per-bot skills, reloaded each turn from the bot's own folder (tenancy =
     // the path); a freshly-installed SKILL.md thus applies next-turn. Failure is
     // non-fatal — a bot with no/broken skills behaves exactly as before.
@@ -1343,7 +1401,23 @@ export class BotBrainSession {
       ...buildWebSearchTools(this.bot), // web_search — only when a Gemini key is set
       // memory tools (recall/inspect/remember/update/forget) — only when the bot's
       // memory facade is wired (docs/perception-to-brain.md Decision 4).
-      ...(this.#d.getMemory ? buildMemoryTools(this.bot, this.#d.getMemory, () => this.#triggerText) : []),
+      ...(this.#d.getMemory
+        ? buildMemoryTools(this.bot, () => {
+          // Wrap the facade so an errand written by the TOOL this turn is known
+          // to the post-turn judge, which then corrects that row instead of
+          // writing a second one worded slightly differently.
+          const m = this.#d.getMemory?.();
+          if (!m) return undefined;
+          return {
+            ...m,
+            setErrand: (r: Parameters<typeof m.setErrand>[0]) => {
+              const out = m.setErrand(r);
+              this.#errandThisTurn = out.id;
+              return out;
+            },
+          };
+        }, () => this.#triggerText)
+        : []),
       ...(this.#skills.tool ? [this.#skills.tool] : []),
       ...(fileAccess ? buildFileTools({ confirm: (s, d) => this.#confirmOnBot(s, d) }) : []),
       ...(this.#d.getTaskTools?.(this.bot, () => this.#meta?.sessionId) ?? []),
@@ -2400,32 +2474,6 @@ function summarize(messages: AgentMessage[]): string {
 }
 
 /**
- * Drop any sentence of a carried-forward memory note that is about the ROBOT'S
- * OWN CONDITION rather than about the world.
- *
- * A session in which a tool was briefly broken compacted to "Orbit's reminder
- * tool is not working", which then rode every prompt of the next session — so
- * long after the bug was fixed and the tool verified working, the bot kept
- * apologising mid-sentence ("my internal systems are telling me conflicting
- * things"). Asking the summarizer not to write it was tried first and did not
- * hold: the very next compaction produced "Orbit has a persistent issue with
- * its reminder system". So it is removed HERE, in code, where it cannot be
- * talked out of. What the bot could or couldn't do an hour ago is not a fact
- * about the world, and the live status line is the authority on it.
- */
-export function stripSelfCondition(note: string | undefined): string | undefined {
-  if (!note) return note;
-  // "orbit ... <trouble>" / "its <sense> ... <trouble>" — a claim about the bot
-  const TROUBLE = /\b(not working|isn'?t working|unable|couldn'?t|could not|cannot|can'?t|fail(?:ed|ing|s)?|broken|issue|issues|problem|problems|trouble|confus\w*|error|errors|offline|unavailable|glitch\w*|malfunction\w*)\b/i;
-  const SELF = /\b(orbit|its own|it'?s own|internal system|reminder system|reminder tool|vision system|visual system|camera|microphone|body|sensor|tool)\b/i;
-  const kept = note
-    .split(/(?<=[.!?])\s+/)
-    .filter((sentence) => !(SELF.test(sentence) && TROUBLE.test(sentence)));
-  const out = kept.join(' ').replace(/\s{2,}/g, ' ').trim();
-  return out.length > 0 ? out : undefined;
-}
-
-/**
  * One-shot compaction prompt — output is carried verbatim in the next session's
  * system prompt, so it must be short and third-person.
  *
@@ -2439,7 +2487,27 @@ export function stripSelfCondition(note: string | undefined): string | undefined
  * permanent. What the bot could or couldn't do an hour ago is not a fact about
  * the world, and the live status line is the authority on it.
  */
-const SUMMARIZER_PROMPT = `You compress a conversation between a user and "orbit" (a small desk robot) into ONE short memory note (max 80 words). Keep: people's names and anything learned about them, stated preferences, facts to remember, unfinished topics or promises. Drop: small talk, gestures, one-off commands, and ANYTHING about orbit's own condition — which tools, senses or hardware were working, failing, confusing or unavailable. Write the note only — no preamble, no headings.`;
+/**
+ * Compaction runs on the bot's OWN model.
+ *
+ * A cheaper one was tried — a 60-word note and a trim pass are not work for the
+ * main model — but `google/gemini-2.5-flash-lite` resolves through pi's registry
+ * and then 404s at the API, so the note silently stayed the raw tail digest.
+ * Correctness beat the saving. Both calls are cheap by shape anyway (thinking
+ * off, a short prompt, ~60 words out) and BOTH now report their cost, which they
+ * did not before: a bare Agent ships no StepEnd, so this spend was invisible.
+ * Revisit with a lite model id that actually serves.
+ */
+
+const SUMMARIZER_PROMPT = `You write ONE short note (max 60 words) at the end of a conversation between a user and "orbit" (a small desk robot). It is shown to orbit when it next speaks to them.
+
+DURABLE FACTS ARE NOT YOUR JOB. Names, preferences, relationships, birthdays, anything true next month — orbit already stores those as memories and recalls them when relevant. Repeating them here wastes the note and ages badly.
+
+Keep ONLY what a person would be annoyed to have to repeat, and only if it still matters next time: something left unfinished, a promise or plan not yet done, what was actually going on. If nothing meets that bar — which is common — answer with an empty note.
+
+NEVER write about orbit itself: which of its tools, senses or hardware were working, failing or confusing it. Those are momentary, they are fixed by next time, and orbit is told its live status separately.
+
+Write the note only — no preamble, no headings.`;
 
 function num(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;

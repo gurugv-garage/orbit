@@ -15,6 +15,8 @@
  * variety comes from real perception/memory or not at all.
  */
 
+import { SELF_THOUGHT_PREFIX } from '../../../modules/brain/constants.js';
+
 export type MoodName = 'bored' | 'curious' | 'attention' | 'sleepy' | 'flavor';
 
 /** One timed move step (mirrors the `move` capability's step shape). */
@@ -61,7 +63,7 @@ export function thoughtPrompt(bit: Bit, idleMinutes?: number): string {
   const idle = idleMinutes != null && Number.isFinite(idleMinutes)
     ? `about ${Math.max(1, Math.round(idleMinutes))} minutes`
     : 'a while';
-  return 'This is a self-thought — not a user\'s spoken words. Your internal machinery '
+  return `${SELF_THOUGHT_PREFIX} Your internal machinery `
     + `reported you've been idle for ${idle} and are ${bit.thought} Respond in a fresh, natural `
     + 'way, grounded in this conversation and what your senses show you right now. If '
     + 'nothing genuine comes to mind, reply empty.';
@@ -85,7 +87,7 @@ export function reminderPrompt(claim: string, window: string, history?: { times:
       + `${new Date(history.lastAt).toLocaleString('en-US', { timeZone: 'Asia/Kolkata', weekday: 'long', hour: 'numeric' })}`
       + ' — so you may ask whether it actually got done rather than just saying it again.'
     : '';
-  return 'This is a self-thought — not a user\'s spoken words. Earlier someone asked you to '
+  return `${SELF_THOUGHT_PREFIX} Earlier someone asked you to `
     + `bring this up ${window}: "${claim}". That time has come round, and the room is quiet, so `
     + `say it now — naturally, in your own words, the way a person would remember something out loud.${past}`
     + ' Do not read it back verbatim and do not explain that it was a reminder.';
@@ -95,7 +97,7 @@ export function reminderPrompt(claim: string, window: string, history?: { times:
  *  the reply can be acted on with the ordinary memory tools — a yes reinforces,
  *  a no forgets. That is the whole protocol. */
 export function confirmPrompt(claim: string, handle: string): string {
-  return 'This is a self-thought — not a user\'s spoken words. You worked this out yourself and '
+  return `${SELF_THOUGHT_PREFIX} You worked this out yourself and `
     + `you are not certain of it: "${claim}" (memory ${handle}). The room is quiet, so simply ask `
     + 'whether you got it right — one short, easy question, no preamble about your memory system. '
     + 'If they confirm it, keep it; if they correct you, update or forget it.';

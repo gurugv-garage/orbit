@@ -44,7 +44,7 @@ import { localEmbedder, localEmbedStatus } from './memory/local-embedder.js';
 import { rankBeliefs, passiveSlice, renderBeliefSlice, type RankHints, type Ranked } from './memory/ranker.js';
 import { admitTold, admitExtracted, parseExtraction, pruneBelowGate, IMPORTANCE_GATE, EXTRACT_SYSTEM } from './memory/admission.js';
 import {
-  scheduleErrand, errandOf, historyOf, clearErrand, makeDueNow,
+  scheduleErrand, errandOf, historyOf, clearErrand, makeDueNow, windowOpensAt, STALE_AFTER_MS,
   dueErrandsFor, completeErrand,
 } from './memory/errands.js';
 import { errandJudgePrompt, parseErrandJudgment } from './memory/errand-judge.js';
@@ -504,7 +504,7 @@ export interface MemoryApi {
    * lands whether or not the conversing model remembered to call the tool.
    * Runs AFTER the turn: null when there was no errand in it.
    */
-  errandFromTurn(botId: string, utterance: string, reply: string):
+  errandFromTurn(botId: string, utterance: string, reply: string, existingId?: string):
     Promise<{ id: string; dueAt: number; updated: boolean; claim: string } | null>;
   /** Errands whose time has come — one indexed read, called on a short timer by
    *  the errand runner (errand-runner.ts). */
@@ -1326,7 +1326,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           id: b.id, claim: b.claim, window: errandOf(b)!.window, ...historyOf(beliefs, botId, b.id),
         })),
         deliverErrand: (botId, id) => completeErrand(beliefs, botId, id),
-        errandFromTurn: async (botId, utterance, reply) => {
+        errandFromTurn: async (botId, utterance, reply, existingId) => {
           if (!utterance.trim()) return null;
           const nowLocal = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
           const raw = await geminiText(errandJudgePrompt(utterance, reply, nowLocal), botId, 'errand-judge',
@@ -1339,6 +1339,29 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           if (minutes == null && j.at) {
             const clock = parseClock(j.at);
             if (clock) minutes = Math.round(msUntilNext(clock, 'Asia/Kolkata') / 60_000);
+          }
+          // If the conversing model ALREADY wrote one this turn, correct THAT row
+          // rather than matching on wording. The two describe the same request in
+          // different words often enough that claim-similarity dedup misses, and
+          // the result is the same errand twice — seen live: "water the plants
+          // this evening" recorded once by the tool and again by the judge.
+          if (existingId) {
+            const prev = beliefs.get(botId, existingId);
+            const cur = prev && errandOf(prev);
+            if (cur) {
+              const dueAt = minutes != null ? Date.now() + minutes * 60_000
+                : windowOpensAt(j.when ?? 'soon', Date.now());
+              const label = minutes != null
+                ? `in ${minutes < 60 ? `${minutes} minutes` : `${(minutes / 60).toFixed(minutes % 60 ? 1 : 0)} hours`}`
+                : (j.when ?? 'soon');
+              beliefs.updateErrand(botId, existingId, {
+                claim: j.claim,
+                value: { ...cur, dueAt, window: label, repeat: j.repeat ?? cur.repeat ?? null },
+                validTo: (j.repeat ?? cur.repeat) ? null : dueAt + STALE_AFTER_MS,
+              });
+              console.log(`[errand] ${botId}: judge corrected the turn's errand — "${j.claim.slice(0, 60)}" (${label})`);
+              return { id: existingId, dueAt, updated: true, claim: j.claim };
+            }
           }
           const out = scheduleErrand(beliefs, {
             botId, claim: j.claim, subject: j.subject,
