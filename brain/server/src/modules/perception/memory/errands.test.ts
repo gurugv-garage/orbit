@@ -161,3 +161,22 @@ test('a reminder is never mistaken for something to confirm', () => {
   scheduleReminder(s, { botId: BOT, claim: 'call mum', window: 'soon' }, 'tool:remind', NOW);
   assert.equal(confirmCandidates(s, BOT, NOW + 24 * H).length, 0);
 });
+
+test('the confirm thresholds are tunable', () => {
+  const s = store();
+  const id = s.remember({
+    botId: BOT, type: 'preference', subject: 'guru', claim: 'guru prefers the window seat',
+    confidence: 0.6, importance: 0.6, derivation: 'derived', lineage: SPAN, validFrom: NOW,
+  }, 'extractor');
+
+  // too young for the default 20-minute settling period…
+  assert.equal(confirmCandidates(s, BOT, NOW + 60_000).length, 0);
+  // …but a household that wants quicker checking can say so
+  assert.equal(confirmCandidates(s, BOT, NOW + 60_000, { minAgeMs: 30_000 }).length, 1);
+
+  // and the confidence ceiling decides what counts as "unsure"
+  const settled = NOW + H;
+  assert.equal(confirmCandidates(s, BOT, settled, { maxConfidence: 0.5 }).length, 0, '0.6 is too sure now');
+  assert.equal(confirmCandidates(s, BOT, settled, { maxConfidence: 0.9 }).length, 1);
+  assert.equal(confirmCandidates(s, BOT, settled)[0]?.id, id, 'defaults unchanged');
+});

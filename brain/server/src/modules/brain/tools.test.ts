@@ -114,6 +114,8 @@ function mockMemory(over: Partial<MemoryApi> = {}): { api: MemoryApi; calls: any
     count: () => 1,
     mediaPath: (_botId, base) => `/tmp/nonexistent/${base}`,
     remind: (r) => { calls.remind = r; return { id: 'errand-0000-0000', dueAt: 1, updated: false }; },
+    dueErrands: () => [],
+    deliverErrand: () => 'gone' as const,
     remindFromUtterance: () => null,
     ...over,
   };

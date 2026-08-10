@@ -30,8 +30,9 @@ interface ConductedView {
   /** the body-lease priority its motion runs at (kind:'task' only) — brain turn (60) and
    *  console (70) always outrank; between conducted tasks, higher briefly wins the body. */
   priority: number | null;
-  /** the running instance's live status line (kind:'task', running only) — e.g.
-   *  faceFollow "tracking guru (locked)", moods "performing bored.sigh". */
+  /** the running instance's live status line (kind:'task', running only) — for
+   *  `idle` this names the SLICE spending the cycle: "errands · raising …",
+   *  "confirm · asking about …", "moods · bored.sigh". */
   status: string | null;
   /** per-thing activity time-log, newest first: lifecycle transitions + status changes. */
   history: Array<{ ts: number; text: string }>;
@@ -41,7 +42,7 @@ interface ConductedView {
  *  name — knob names are unique across the conducted things today. */
 const KNOB_HELP: Record<string, string> = {
   // shared / faceFollow
-  activateAfterMs: 'start only after the bot has been conversation-idle this long',
+  activateAfterMs: 'start only after the bot has been conversation-idle this long — for `idle` this also opens the window for memory consolidation',
   runForMs: 'faceFollow: how long a tracking window may run before it rests',
   idleNoFaceMs: 'faceFollow: nobody visible for this long → stop scanning and go still (a face reopens it instantly)',
   rescanCooldownMs: 'faceFollow: while the room stays empty, do a brief look-around this often',
@@ -49,12 +50,12 @@ const KNOB_HELP: Record<string, string> = {
   phrase: 'the wake phrase matched in speech (e.g. "hey orbit")',
   prompt: 'what the bot says when the wake phrase is heard',
   aliases: 'extra names it also wakes on, comma-separated',
-  // moods
+  // idle — the moods slice
   bitMinMs: 'shortest pause between idle bits (actual gap is random between min and max; 3× longer in quiet hours)',
   bitMaxMs: 'longest pause between idle bits',
   speakMinGapMs: 'at most one SPOKEN idle line per this interval',
   speakIdleMinMs: 'never speak until this long after the last conversation',
-  quietStartHour: 'quiet hours begin (local hour 0–23): only sleepy bits, never speaks',
+  quietStartHour: 'quiet hours begin (local hour 0–23): only sleepy bits, never speaks. A due errand still gets through if someone spoke in the last 45 min',
   quietEndHour: 'quiet hours end (local hour 0–23). start = end disables quiet hours',
   attentionAfterMs: 'someone must be continuously visible this long before attention bits play (one per visit)',
   wBored: 'relative chance of bored bits — fidgets, sighs, slow looks, seeking company (0 disables)',
@@ -62,7 +63,70 @@ const KNOB_HELP: Record<string, string> = {
   wAttention: 'relative chance of attention bits when someone is around — perk, double-take, a spoken offer (0 disables)',
   wSleepy: 'relative chance of sleepy bits during quiet hours — droop, nod-off, stir (0 disables)',
   wFlavor: 'relative chance of rare flavor bits — existential musing, puzzlement, loneliness (keep tiny; 0 disables)',
+  // idle — the errand + confirm slices
+  errandAwakeMs: 'NOT how often errands are checked (that is every ~20s, always). This is the quiet-hours exception: at night a due errand is still raised if someone spoke this recently. Silence closes it, so it can never wake a sleeping house',
+  confirmEnabled: 'ask about beliefs it is unsure of at all',
+  confirmMaxConfidence: 'only ask about its OWN guesses thinner than this (0–1). Higher = checks more of what it inferred',
+  confirmMinAgeMs: 'let a guess settle this long before asking — ordinary use often confirms it first',
 };
+
+/**
+ * Which SLICE of a conducted thing each knob steers, so `idle` reads as the
+ * three jobs it owns rather than as fourteen numbers in a row. Order here is the
+ * order the sections render, which is also the priority order the idle task
+ * spends its time in.
+ */
+const KNOB_SECTIONS: Array<{
+  id: string; title: string; blurb: string; keys: string[];
+  /** restrict to one conducted thing (a keyless explainer would otherwise show on every card) */
+  only?: string[];
+  /** render even with no matching knobs — for a slice whose policy is deliberately fixed */
+  keyless?: boolean;
+}> = [
+  {
+    id: 'window', title: 'when it runs',
+    blurb: 'how long the room must be quiet first. Any turn — or the bot listening — stops it immediately, so real work always wins.',
+    keys: ['activateAfterMs', 'runForMs', 'idleNoFaceMs', 'rescanCooldownMs'],
+  },
+  {
+    id: 'quiet', title: 'quiet hours',
+    blurb: 'the sleeping-house rule, applied to every slice below: moods go sleepy and never speak.',
+    keys: ['quietStartHour', 'quietEndHour'],
+  },
+  {
+    id: 'errands', title: 'errands (own clock)',
+    blurb: 'errands do NOT wait for the idle window — they are checked every ~20s and fire whenever the bot is not '
+      + 'mid-sentence. Quiet hours only GATE them: at night one is still raised if a voice was heard this recently.',
+    keys: ['errandAwakeMs'],
+  },
+  {
+    id: 'confirm', title: '1 · confirm',
+    blurb: 'asking about a belief it is unsure of. Rare by construction: each one is asked about at most once, ever.',
+    keys: ['confirmEnabled', 'confirmMaxConfidence', 'confirmMinAgeMs'],
+  },
+  {
+    id: 'moods-cadence', title: '2 · moods — cadence',
+    blurb: 'the fidgets and sighs. Last on purpose, so filler is what yields as real work appears.',
+    keys: ['bitMinMs', 'bitMaxMs', 'speakMinGapMs', 'speakIdleMinMs', 'attentionAfterMs', 'freshEventMaxMs'],
+  },
+  {
+    id: 'moods-mix', title: '2 · moods — the mix',
+    blurb: 'relative chance of each mood. Set one to 0 to switch that flavour off entirely.',
+    keys: ['wBored', 'wCurious', 'wAttention', 'wSleepy', 'wFlavor'],
+  },
+  {
+    id: 'consolidation', title: '3 · consolidation', only: ['idle'], keyless: true,
+    blurb: 'memory upkeep — embedding backfill, expiry, the curator — runs in the background whenever this rule says '
+      + 'running, so "when it runs" above is its only schedule. Its batch sizes and the once-a-day curator interval are '
+      + 'fixed engineering choices with measurements behind them, not household settings, so they are not knobs.',
+    keys: [],
+  },
+  {
+    id: 'wake', title: 'the wake phrase',
+    blurb: 'what it listens for, and what it says back.',
+    keys: ['phrase', 'prompt', 'aliases'],
+  },
+];
 
 export function Conductor() {
   const bots = useBots();
@@ -146,6 +210,55 @@ function KindTag({ c }: { c: ConductedView }) {
     style={{ background: bg, color: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 10, fontWeight: 700 }}>{label}</span>;
 }
 
+/**
+ * WHICH SLICE is running right now. The idle task reports its status as
+ * "<slice> · <detail>"; this splits that back apart so the console answers the
+ * two questions a person actually has — is it in idle mode, and what is it
+ * doing — instead of showing one dim line of mono text they have to decode.
+ */
+const SLICES: Record<string, { label: string; icon: string; bg: string; hint: string }> = {
+  confirm: { label: 'CONFIRM', icon: '❓', bg: '#1d4e89', hint: 'asking about a belief it is unsure of' },
+  moods: { label: 'MOODS', icon: '🎭', bg: '#5a3e85', hint: 'filler — the fidgets that make it look alive' },
+  idle: { label: 'WAITING', icon: '○', bg: '#444', hint: 'nothing eligible this cycle' },
+};
+
+function IdleNow({ c }: { c: ConductedView }) {
+  if (!c.running) {
+    return (
+      <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, background: '#1a1a1a', border: '1px solid #333' }}>
+        <div className="muted" style={{ fontSize: 12 }}>
+          <b>not in idle mode</b> — {c.desired === 'running' ? 'starting…'
+            : c.tunings.enabled === false || c.override === 'off' ? 'switched off'
+            : 'the bot is talking, listening, or has not been quiet long enough'}
+        </div>
+      </div>
+    );
+  }
+  const raw = (c.status ?? '').trim();
+  const cut = raw.indexOf(' · ');
+  const head = cut > 0 ? raw.slice(0, cut) : raw;
+  const slice = SLICES[head];
+  const detail = slice ? (cut > 0 ? raw.slice(cut + 3) : slice.hint) : raw;
+  return (
+    <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, background: '#12261a', border: '1px solid #2e7d32' }}>
+      <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span style={{ color: '#7fd77f', fontSize: 12, fontWeight: 700, letterSpacing: '.04em' }}>◉ IN IDLE MODE</span>
+        {slice && (
+          <span title={slice.hint} style={{ background: slice.bg, color: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 10, fontWeight: 700 }}>
+            {slice.icon} {slice.label}
+          </span>
+        )}
+      </div>
+      <div className="mono" style={{ fontSize: 11, marginTop: 4, color: '#cfe8cf', wordBreak: 'break-word' }}>
+        {detail || 'starting up…'}
+      </div>
+      {/* consolidation has no status line of its own — it runs station-side in the
+          same window, so say so rather than leaving it invisible. */}
+      <div className="muted" style={{ fontSize: 10, marginTop: 4 }}>memory consolidation is also allowed while this window is open</div>
+    </div>
+  );
+}
+
 function ConductedCard({ bot, c, onTune, onChanged }: {
   bot: string; c: ConductedView; onTune: (name: string, key: string, value: unknown) => void; onChanged: () => void;
 }) {
@@ -163,6 +276,19 @@ function ConductedCard({ bot, c, onTune, onChanged }: {
         </div>
         <StatePill c={c} />
       </div>
+      {/* What `idle` OWNS. It replaced three separate things (moods, consolidation,
+          and errands raised from inside the moods loop) that raced for the same
+          quiet moments; the order below is the order it spends them in, and the
+          point is that filler yields first as real work appears. */}
+      {c.name === 'idle' && (
+        <div className="muted" style={{ fontSize: 11, marginTop: 6, lineHeight: 1.5 }}>
+          what the bot does when left alone, in priority order: <b>confirm</b> (a belief it is
+          unsure of, asked as a question) → <b>moods</b> (filler, yields first).
+          {' '}Its window also gates memory consolidation.
+          {' '}<b>Errands are not run from here</b> — checking one is a cheap query, so they run on
+          their own ~20s clock and fire whether or not the bot is idle.
+        </div>
+      )}
       {/* where it lives in the code — a behaviour is hardcoded in-place; a task is a process. */}
       {c.kind === 'behaviour' && c.instrumentedAt && (
         <div className="muted mono" style={{ fontSize: 10, marginTop: 6, wordBreak: 'break-word' }}>
@@ -175,8 +301,9 @@ function ConductedCard({ bot, c, onTune, onChanged }: {
           task: {c.taskName}{c.priority != null && <> · body&nbsp;@{c.priority}</>}
         </div>
       )}
+      {c.name === 'idle' && <IdleNow c={c} />}
       {/* the live status line — what the thing is DOING right now (per-behaviour widget v1). */}
-      {c.running && c.status && (
+      {c.name !== 'idle' && c.running && c.status && (
         <div className="mono" style={{ fontSize: 11, marginTop: 6, color: '#7fd77f', wordBreak: 'break-word' }}>
           ◉ {c.status}
         </div>
@@ -205,11 +332,44 @@ function ConductedCard({ bot, c, onTune, onChanged }: {
         <input type="checkbox" checked={enabled} onChange={(e) => onTune(c.name, 'enabled', e.target.checked)} />
         <span>enabled</span>
       </label>
-      <div style={{ marginTop: 8 }}>
-        {Object.entries(c.tunings).filter(([k]) => k !== 'enabled').map(([k, v]) => (
-          <Knob key={k} name={c.name} k={k} v={v} onTune={onTune} />
-        ))}
-      </div>
+      <Knobs c={c} onTune={onTune} />
+    </div>
+  );
+}
+
+/**
+ * The tuning knobs, grouped by what they steer. A flat list was fine when a
+ * conducted thing did one job; `idle` does three, and an undifferentiated column
+ * of numbers gives no clue which of them changes what. Anything the sections
+ * don't claim still renders, under "other" — a new knob must never vanish
+ * because nobody added it here.
+ */
+function Knobs({ c, onTune }: { c: ConductedView; onTune: (name: string, k: string, value: unknown) => void }) {
+  const entries = Object.entries(c.tunings).filter(([k]) => k !== 'enabled');
+  const claimed = new Set(KNOB_SECTIONS.flatMap((s) => s.keys));
+  const sections = KNOB_SECTIONS
+    .filter((sec) => !sec.only || sec.only.includes(c.name))
+    .map((sec) => ({ ...sec, items: entries.filter(([k]) => sec.keys.includes(k)) }))
+    .filter((sec) => sec.items.length > 0 || sec.keyless);
+  const leftovers = entries.filter(([k]) => !claimed.has(k));
+
+  return (
+    <div style={{ marginTop: 8 }}>
+      {sections.map((sec) => (
+        <section key={sec.id} style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: '#9ab' }}>
+            {sec.title}
+          </div>
+          <div className="muted" style={{ fontSize: 11, lineHeight: 1.5, margin: '2px 0 6px' }}>{sec.blurb}</div>
+          {sec.items.map(([k, v]) => <Knob key={k} name={c.name} k={k} v={v} onTune={onTune} />)}
+        </section>
+      ))}
+      {leftovers.length > 0 && (
+        <section style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: '#9ab' }}>other</div>
+          {leftovers.map(([k, v]) => <Knob key={k} name={c.name} k={k} v={v} onTune={onTune} />)}
+        </section>
+      )}
     </div>
   );
 }
@@ -218,6 +378,7 @@ function Knob({ name, k, v, onTune }: { name: string; k: string; v: unknown; onT
   const [draft, setDraft] = useState(String(v ?? ''));
   useEffect(() => { setDraft(String(v ?? '')); }, [v]);
   const isNum = typeof v === 'number';
+  const isBool = typeof v === 'boolean';
   const commit = () => {
     const value: unknown = isNum ? Number(draft) : draft;
     if (isNum && Number.isNaN(value as number)) return;
@@ -225,6 +386,17 @@ function Knob({ name, k, v, onTune }: { name: string; k: string; v: unknown; onT
   };
   const isMs = isNum && k.endsWith('Ms');
   const help = KNOB_HELP[k];
+  // A boolean knob is a checkbox. Through the text input it would round-trip as
+  // the STRING "true", which is truthy either way it is set — a switch that
+  // cannot be switched off.
+  if (isBool) {
+    return (
+      <label className="row" style={{ gap: 8, alignItems: 'center', margin: '6px 0' }} title={help}>
+        <input type="checkbox" checked={v} onChange={(e) => onTune(name, k, e.target.checked)} />
+        <span className="muted mono" style={{ fontSize: 11 }}>{k}</span>
+      </label>
+    );
+  }
   return (
     <div style={{ margin: '6px 0' }}>
       <div className="row" style={{ gap: 8, alignItems: 'center' }}>

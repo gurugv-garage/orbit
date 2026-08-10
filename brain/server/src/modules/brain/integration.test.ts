@@ -145,6 +145,8 @@ test('E2E memory: told → recalled → corrected → forgotten, through the rea
     count: (botId) => beliefs.count(botId),
     mediaPath: (_botId, base) => base,
     remind: (r) => scheduleReminder(beliefs, r, r.actor),
+    dueErrands: () => [],
+    deliverErrand: () => 'gone' as const,
     remindFromUtterance: (botId, utterance, minutes) => {
       const req = readReminderRequest(utterance, minutes);
       return req ? { ...scheduleReminder(beliefs, { botId, ...req }, 'utterance'), claim: req.claim } : null;

@@ -5,12 +5,12 @@
  *
  * (faceFollow — a windowed body task — was retired; see
  * docs/decision-traces/thin-client-consolidation.md. The generic reconcile coverage below now
- * rides `idle-moods`, the remaining conducted body task; wakeUp covers the behaviour path.)
+ * rides `idle`, the remaining conducted body task; wakeUp covers the behaviour path.)
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  wakeUp, moods, consolidation, CONDUCTED, initConductedState,
+  wakeUp, idle, CONDUCTED, initConductedState,
   type World, type ConductedState, type Tunings,
 } from './conducted.js';
 import { reconcile, type Effects } from './reconcile.js';
@@ -22,47 +22,55 @@ const baseWorld = (over: Partial<World> = {}): World => ({
   bodyHolder: null, bodyOnline: true, phonePresent: true, tasks: [], ...over,
 });
 
-// ── consolidation — memory upkeep's idle window (memory-v2 §4.10) ─────────────────────────
+// ── idle — ONE decision for errands, confirms, moods AND consolidation ──────
 
-test('consolidation: never while a conversation is live', () => {
-  assert.equal(consolidation.decide({}, baseWorld({ turnActive: true }), initConductedState()).desired, 'off');
-  assert.equal(consolidation.decide({}, baseWorld({ listening: true }), initConductedState()).desired, 'off');
+test('idle: never while a conversation is live', () => {
+  assert.equal(idle.decide({}, baseWorld({ turnActive: true }), initConductedState()).desired, 'off');
+  assert.equal(idle.decide({}, baseWorld({ listening: true }), initConductedState()).desired, 'off');
 });
 
-test('consolidation: opens after the idle window (default 10 min), and on a silent bot', () => {
-  const cfg = { activateAfterMs: 600_000 };
-  assert.equal(consolidation.decide(cfg, baseWorld({ lastConversationMs: T0 - 60_000 }), initConductedState()).desired, 'off');
-  assert.equal(consolidation.decide(cfg, baseWorld({ lastConversationMs: T0 - 600_001 }), initConductedState()).desired, 'running');
-  assert.equal(consolidation.decide(cfg, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'running');
+test('idle: opens after the quiet window, and on a bot nobody has spoken to', () => {
+  const cfg = { activateAfterMs: 300_000 };
+  assert.equal(idle.decide(cfg, baseWorld({ lastConversationMs: T0 - 60_000 }), initConductedState()).desired, 'off');
+  assert.equal(idle.decide(cfg, baseWorld({ lastConversationMs: T0 - 300_001 }), initConductedState()).desired, 'running');
+  assert.equal(idle.decide(cfg, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'running');
 });
 
-test('consolidation: bgTask — an empty house is the BEST time to consolidate', () => {
-  // reconcile's phone-presence gate forces non-bgTask things off when the phone
-  // drops; memory upkeep must be exempt (nobody to perform for ≠ nothing to do).
-  assert.equal(consolidation.bgTask, true);
-  assert.equal(consolidation.kind, 'behaviour', 'in-process work, not a spawned task');
+test('idle: disabled → off even when the room is quiet', () => {
+  assert.equal(idle.decide({ enabled: false }, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'off');
 });
 
-test('consolidation: disabled → off even when idle', () => {
-  assert.equal(consolidation.decide({ enabled: false }, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'off');
+test('idle: the TASK is phone-gated, because everything it does needs a voice', () => {
+  // An errand nobody can hear is not delivered and moods performed to an empty
+  // room are servo noise, so this is NOT a bgTask. Consolidation, which needs no
+  // voice, is driven from the same rule but past the gate (conductor/index.ts).
+  assert.notEqual(idle.bgTask, true);
+  assert.equal(idle.taskName, 'idle');
+});
+
+test('idle REPLACED moods + consolidation — one thing owns the quiet time', () => {
+  const names = CONDUCTED.map((c) => c.name);
+  assert.deepEqual(names, ['wakeUp', 'idle']);
+  assert.ok(!names.includes('moods') && !names.includes('consolidation'),
+    'three things racing for the same moments is what this merge removed');
 });
 
 // ── moods — the idle-personality gate (WHEN only; WHICH mood is the task's picker) ────────
 
-test('moods: disabled → off', () => {
-  assert.equal(moods.decide({ enabled: false }, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'off');
+test('idle (moods slice): disabled → off', () => {
+  assert.equal(idle.decide({ enabled: false }, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'off');
 });
 
-test('moods: conversation live → off', () => {
-  assert.equal(moods.decide({}, baseWorld({ turnActive: true }), initConductedState()).desired, 'off');
-  assert.equal(moods.decide({}, baseWorld({ listening: true }), initConductedState()).desired, 'off');
+test('idle (moods slice): conversation live → off', () => {
+  assert.equal(idle.decide({}, baseWorld({ turnActive: true }), initConductedState()).desired, 'off');
+  assert.equal(idle.decide({}, baseWorld({ listening: true }), initConductedState()).desired, 'off');
 });
 
-test('moods: idle window — off before activateAfterMs, running after (and with no conversation ever)', () => {
+test('idle (moods slice): window — off before activateAfterMs, running after (and with no conversation ever)', () => {
   const cfg = { activateAfterMs: 300_000 };
-  assert.equal(moods.decide(cfg, baseWorld({ lastConversationMs: T0 - 60_000 }), initConductedState()).desired, 'off');
-  assert.equal(moods.decide(cfg, baseWorld({ lastConversationMs: T0 - 300_001 }), initConductedState()).desired, 'running');
-  assert.equal(moods.decide(cfg, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'running');
+  assert.equal(idle.decide(cfg, baseWorld({ lastConversationMs: T0 - 60_000 }), initConductedState()).desired, 'off');
+  assert.equal(idle.decide(cfg, baseWorld({ lastConversationMs: T0 - 300_001 }), initConductedState()).desired, 'running');
+  assert.equal(idle.decide(cfg, baseWorld({ lastConversationMs: 0 }), initConductedState()).desired, 'running');
 });
 
 // ── wakeUp — always-on ────────────────────────────────────────────────────────────────────
@@ -94,20 +102,20 @@ function fake(): Fake {
 }
 const cfgFor = (over: Record<string, Tunings> = {}) => (b: string): Tunings => over[b] ?? {};
 
-test('reconcile: starts idle-moods when idle, enables wakeUp', () => {
+test('reconcile: starts idle when idle, enables wakeUp', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
   // idle "forever" (no conversation) + wakeUp enabled
   reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states, cfgFor(), fx);
-  assert.ok(fx.started.includes('idle-moods'), 'idle-moods task started (idle window opened)');
+  assert.ok(fx.started.includes('idle'), 'idle task started (idle window opened)');
   assert.equal(fx.behaviourOn.get('wakeUp'), true, 'wakeUp behaviour enabled');
 });
 
-test('reconcile: starts idle-moods when idle, at priority 35, passing its tunings as params', () => {
+test('reconcile: starts idle when idle, at priority 35, passing its tunings as params', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
   reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states,
-    cfgFor({ moods: { bitMinMs: 5_000 } }), fx);
-  assert.ok(fx.started.includes('idle-moods'), 'idle-moods task started');
-  const call = fx.startedWith.find((s) => s.name === 'idle-moods')!;
+    cfgFor({ idle: { bitMinMs: 5_000 } }), fx);
+  assert.ok(fx.started.includes('idle'), 'idle task started');
+  const call = fx.startedWith.find((s) => s.name === 'idle')!;
   assert.equal(call.priority, 35, 'mood bits hold the body at the designed priority');
   assert.equal(call.tunings.bitMinMs, 5_000, 'live tunings ride to the task as params');
   // defaults are merged UNDER the config so the task sees ONE source of truth for every
@@ -116,21 +124,21 @@ test('reconcile: starts idle-moods when idle, at priority 35, passing its tuning
   assert.equal(call.tunings.wAttention, 0.5, 'the designed attention weight, not a manifest stale copy');
 });
 
-test('reconcile: stops idle-moods when a conversation starts', () => {
+test('reconcile: stops idle when a conversation starts', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
   reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states, cfgFor(), fx);
-  assert.ok(fx.running.has('idle-moods'));
+  assert.ok(fx.running.has('idle'));
   reconcile('d1', CONDUCTED, baseWorld({ listening: true, lastConversationMs: 0 }), states, cfgFor(), fx);
-  assert.ok(fx.stopped.includes('idle-moods'), 'idle-moods stopped when listening');
+  assert.ok(fx.stopped.includes('idle'), 'idle stopped when listening');
 });
 
-test('reconcile: stops idle-moods when a turn is active', () => {
+test('reconcile: stops idle when a turn is active', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
   reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states, cfgFor(), fx); // started
-  assert.ok(fx.running.has('idle-moods'));
+  assert.ok(fx.running.has('idle'));
   reconcile('d1', CONDUCTED, baseWorld({ turnActive: true, lastConversationMs: 0 }), states, cfgFor(), fx);
-  assert.ok(fx.stopped.includes('idle-moods'), 'idle-moods stopped when a turn is active');
-  assert.ok(!fx.running.has('idle-moods'));
+  assert.ok(fx.stopped.includes('idle'), 'idle stopped when a turn is active');
+  assert.ok(!fx.running.has('idle'));
 });
 
 test('reconcile: disabling wakeUp turns the behaviour hook off', () => {
@@ -144,29 +152,29 @@ test('reconcile: idempotent — no double-start when already running', () => {
   const w = baseWorld({ lastConversationMs: 0 });
   reconcile('d1', CONDUCTED, w, states, cfgFor(), fx);
   reconcile('d1', CONDUCTED, { ...w, now: T0 + 1000 }, states, cfgFor(), fx);
-  assert.equal(fx.started.filter((n) => n === 'idle-moods').length, 1, 'started exactly once');
+  assert.equal(fx.started.filter((n) => n === 'idle').length, 1, 'started exactly once');
 });
 
-test('reconcile: moods.enabled=false keeps it off even when idle', () => {
+test('reconcile: idle.enabled=false keeps it off even when the room is quiet', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
-  reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states, cfgFor({ moods: { enabled: false } }), fx);
-  assert.ok(!fx.started.includes('idle-moods'));
+  reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states, cfgFor({ idle: { enabled: false } }), fx);
+  assert.ok(!fx.started.includes('idle'));
 });
 
 // ── override ("Run now" / "Stop") ──────────────────────────────────────────────────────────
-test('override run: forces moods on even mid-conversation (overrides the rule)', () => {
+test('override run: forces idle on even mid-conversation (overrides the rule)', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
   // a conversation is live → the rule says off, but a 'run' override forces it on.
-  reconcile('d1', CONDUCTED, baseWorld({ turnActive: true }), states, cfgFor(), fx, (b) => b === 'moods' ? 'run' : undefined);
-  assert.ok(fx.started.includes('idle-moods'), 'run override starts idle-moods despite the rule');
+  reconcile('d1', CONDUCTED, baseWorld({ turnActive: true }), states, cfgFor(), fx, (b) => b === 'idle' ? 'run' : undefined);
+  assert.ok(fx.started.includes('idle'), 'run override starts idle despite the rule');
 });
 
-test('override off: forces moods off even when the rule wants it (Stop)', () => {
+test('override off: forces idle off even when the rule wants it (Stop)', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
   reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states, cfgFor(), fx); // rule → running
-  assert.ok(fx.running.has('idle-moods'));
-  reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states, cfgFor(), fx, (b) => b === 'moods' ? 'off' : undefined);
-  assert.ok(fx.stopped.includes('idle-moods'), 'off override stops it despite the rule wanting it on');
+  assert.ok(fx.running.has('idle'));
+  reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states, cfgFor(), fx, (b) => b === 'idle' ? 'off' : undefined);
+  assert.ok(fx.stopped.includes('idle'), 'off override stops it despite the rule wanting it on');
 });
 
 test('override run: forces wakeUp on even when disabled in config', () => {
@@ -180,16 +188,16 @@ test('reconcile: phone OFFLINE stops the running body task (nobody to perform fo
   const fx = fake(); const states = new Map<string, ConductedState>();
   // idle-forever with the phone present → the body task starts.
   reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0 }), states, cfgFor(), fx);
-  assert.ok(fx.running.has('idle-moods'));
+  assert.ok(fx.running.has('idle'));
   // phone drops → the gate forces every non-bgTask conducted thing off, so it's stopped.
   reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0, phonePresent: false }), states, cfgFor(), fx);
-  assert.ok(fx.stopped.includes('idle-moods'), 'idle-moods stopped on phone-offline');
+  assert.ok(fx.stopped.includes('idle'), 'idle stopped on phone-offline');
 });
 
 test('reconcile: phone OFFLINE keeps it from ever starting a body task', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
   reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0, phonePresent: false }), states, cfgFor(), fx);
-  assert.ok(!fx.started.includes('idle-moods'), 'no idle-moods with the phone gone');
+  assert.ok(!fx.started.includes('idle'), 'no idle with the phone gone');
 });
 
 test('reconcile: phone-offline gate does NOT disable the wakeUp behaviour (wake still armed)', () => {
@@ -204,6 +212,6 @@ test('reconcile: phone-offline gate does NOT disable the wakeUp behaviour (wake 
 test('override run: beats the phone-offline gate (explicit human "Run now")', () => {
   const fx = fake(); const states = new Map<string, ConductedState>();
   reconcile('d1', CONDUCTED, baseWorld({ lastConversationMs: 0, phonePresent: false }), states, cfgFor(),
-    fx, (b) => b === 'moods' ? 'run' : undefined);
-  assert.ok(fx.started.includes('idle-moods'), 'a run override forces idle-moods on despite the gate');
+    fx, (b) => b === 'idle' ? 'run' : undefined);
+  assert.ok(fx.started.includes('idle'), 'a run override forces idle on despite the gate');
 });

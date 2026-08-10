@@ -260,10 +260,17 @@ export function readReminderRequest(utterance: string | undefined, spokenMinutes
 // ─────────────────────────── the other kind of errand ───────────────────────
 
 /** Below this, a derived belief is worth a "did I get that right?" rather than
- *  being asserted as if it were known. */
+ *  being asserted as if it were known. The DEFAULT for the `confirmMaxConfidence`
+ *  knob: raise it and the bot checks more of what it inferred, lower it and it
+ *  only asks about its shakiest guesses. */
 export const CONFIRM_MAX_CONFIDENCE = 0.75;
-/** Give a belief a little while to be reinforced by ordinary use before asking. */
+/** Give a belief a little while to be reinforced by ordinary use before asking.
+ *  The DEFAULT for `confirmMinAgeMs`. */
 export const CONFIRM_MIN_AGE_MS = 20 * 60_000;
+
+/** The two thresholds that decide what is worth asking about. Both are idle-task
+ *  knobs; omitted fields fall back to the constants above. */
+export interface ConfirmPolicy { maxConfidence?: number; minAgeMs?: number }
 
 /** Has the bot already asked about this one? */
 export function askedAt(b: Belief): number | null {
@@ -277,11 +284,15 @@ export function askedAt(b: Belief): number | null {
  * already asked about. Most-important first — if only one thing gets checked
  * today it should be the one that matters.
  */
-export function confirmCandidates(store: BeliefStore, botId: string, now = Date.now()): Belief[] {
+export function confirmCandidates(
+  store: BeliefStore, botId: string, now = Date.now(), policy: ConfirmPolicy = {},
+): Belief[] {
+  const maxConf = typeof policy.maxConfidence === 'number' ? policy.maxConfidence : CONFIRM_MAX_CONFIDENCE;
+  const minAge = typeof policy.minAgeMs === 'number' ? policy.minAgeMs : CONFIRM_MIN_AGE_MS;
   return store.list({ botId, limit: 500 })
     .filter((b) => b.derivation === 'derived'
-      && b.confidence <= CONFIRM_MAX_CONFIDENCE
-      && now - b.validFrom >= CONFIRM_MIN_AGE_MS
+      && b.confidence <= maxConf
+      && now - b.validFrom >= minAge
       && !reminderOf(b)
       && askedAt(b) == null)
     .sort((a, b) => b.importance - a.importance);

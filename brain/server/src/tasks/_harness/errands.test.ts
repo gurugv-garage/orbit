@@ -1,5 +1,5 @@
 /**
- * The TASK-side view of errands — what idle-moods actually calls each cycle.
+ * The TASK-side view of errands — what idle actually calls each cycle.
  * Real BeliefStore, no station, no wire: BotMemory reads the DB directly, which
  * is the whole reason a task can do this without a capability round-trip.
  */

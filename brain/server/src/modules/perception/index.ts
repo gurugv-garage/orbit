@@ -43,7 +43,11 @@ import {
 import { localEmbedder, localEmbedStatus } from './memory/local-embedder.js';
 import { rankBeliefs, passiveSlice, renderBeliefSlice, type RankHints, type Ranked } from './memory/ranker.js';
 import { admitTold, admitExtracted, parseExtraction, pruneBelowGate, IMPORTANCE_GATE, EXTRACT_SYSTEM } from './memory/admission.js';
-import { scheduleReminder, reminderOf, historyOf, clearReminder, readReminderRequest, makeDueNow } from './memory/errands.js';
+import {
+  scheduleReminder, reminderOf, historyOf, clearReminder, readReminderRequest, makeDueNow,
+  dueReminders, completeReminder,
+} from './memory/errands.js';
+import type { DueErrand } from './memory/errand-runner.js';
 import { MemoryMaintenance } from './memory/maintenance.js';
 import { apply as applyCuratorPlan, type CuratorPlan } from './memory/curator.js';
 import { startGateWatcher, type RaisedThought } from './attention/gate-watcher.js';
@@ -496,6 +500,11 @@ export interface MemoryApi {
    *  call anything. null when the utterance wasn't a reminder request. */
   remindFromUtterance(botId: string, utterance: string, minutes?: number | null):
     { id: string; dueAt: number; updated: boolean; claim: string } | null;
+  /** Errands whose time has come — one indexed read, called on a short timer by
+   *  the errand runner (errand-runner.ts). */
+  dueErrands(botId: string, now?: number): DueErrand[];
+  /** A one-shot retires, a repeating one advances to its next window. */
+  deliverErrand(botId: string, id: string): 'advanced' | 'retired' | 'gone';
 }
 
 const memoryRef: { current?: MemoryApi } = {};
@@ -1307,6 +1316,10 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         // The deterministic backstop (errands.ts readReminderRequest): the words
         // asked for a reminder, so one exists whether or not the model calls the
         // tool. Idempotent — if it does call, dedup merges them.
+        dueErrands: (botId, now = Date.now()) => dueReminders(beliefs, botId, now).map((b) => ({
+          id: b.id, claim: b.claim, window: reminderOf(b)!.window, ...historyOf(beliefs, botId, b.id),
+        })),
+        deliverErrand: (botId, id) => completeReminder(beliefs, botId, id),
         remindFromUtterance: (botId, utterance, minutes) => {
           const req = readReminderRequest(utterance, minutes);
           if (!req) return null;

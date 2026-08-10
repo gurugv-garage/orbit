@@ -1,27 +1,34 @@
 /**
- * # idle-moods
- * The bot's idle personality — short episodic "bits" (bored fidgets, curious looks,
- * attention bids, sleepy droops, rare flavor lines) performed while nothing else is
- * going on. Conducted by the per-bot conductor (`moods` in conducted.ts): the conductor
- * decides WHEN this task runs (conversation-idle window); THIS task decides WHICH mood
- * fits (picker.ts, pure) and performs it.
+ * The IDLE task — everything the bot does when it is left alone, in one loop.
  *
- * Body etiquette: unlike face-follow (a continuous holder at 30), a bit ACQUIRES the
- * body at priority 35 for just the seconds it performs, then RELEASES — so between bits
- * face-follow tracks normally, and during a bit it yields (its own proven yield/resume).
- * A brain turn (60) / console (70) preempts a bit mid-step; we notice via bodyHeld and
- * abandon the bit gracefully. Spoken bits go through the `think` capability — the brain
- * authors + speaks the line with its own context (rate-capped here AND floored station-side).
+ * The conductor makes ONE decision ("is this bot idle enough for background
+ * work?", conducted.ts `idle`) and this spends that time by PRIORITY:
+ *
+ *   1. CONFIRM — a belief the bot is unsure of, raised as a question. Rare by
+ *      construction: each belief is asked about at most once, ever.
+ *   2. MOODS — the fidgets, sighs and slow looks that make it look alive.
+ *      Deliberately LAST, so filler is what yields as real work appears.
+ *
+ * ERRANDS used to be the first slice here and are NOT any more: a thing someone
+ * asked for is not idle filler, and living in this loop meant it could only be
+ * raised once the bot had been quiet for five minutes and then survived to the
+ * next 3–8 minute cycle. They run on their own short timer now
+ * (perception/memory/errand-runner.ts); this loop kept only work that is
+ * genuinely worth nothing except when there is nothing else to do.
+ *
+ * Named `idle`, not `idle-moods`: moods are one slice of the job now, and the
+ * console shows this name to a person.
  */
 import { Task, runTask, type TaskManifest } from '../../_harness/index.js';
-import { BITS, thoughtPrompt, reminderPrompt, confirmPrompt, type Bit } from './bits.js';
-import { inQuietHours, mayRaiseErrand, pickBit, type MoodCfg } from './picker.js';
+import { BITS, thoughtPrompt, confirmPrompt, type Bit } from './bits.js';
+import { inQuietHours, pickBit, type MoodCfg } from './picker.js';
 
 export const manifest = {
-  name: 'idle-moods',
-  description: 'Idle personality bits — bored/curious/attention/sleepy/flavor micro-performances '
-    + 'while the bot is otherwise idle. Normally started by the conductor (which passes its '
-    + 'tunings); safe to run manually. Loops until stopped.',
+  name: 'idle',
+  description: 'What the bot does when left alone, by priority: raise a due ERRAND someone asked '
+    + 'for, CONFIRM a belief it is unsure of, else perform a MOOD bit (bored/curious/attention/'
+    + 'sleepy/flavor). Memory consolidation shares the same window. Normally started by the '
+    + 'conductor (which passes its tunings); safe to run manually. Loops until stopped.',
   params: [
     // cadence: real creatures are mostly STILL — a metronomic twitch every minute reads as
     // a scanner, not a mood (2026-07-05 lived-with critique). Quiet hours stretch this 3×.
@@ -34,6 +41,12 @@ export const manifest = {
     { name: 'attentionAfterMs', type: 'number', required: false, default: 180_000 },
     { name: 'freshEventMaxMs', type: 'number', required: false, default: 180_000 }, // reactive bits need a happening this recent
     { name: 'activateAfterMs', type: 'number', required: false, default: 300_000 }, // the conductor's idle gate (for the conversation-distance floor)
+    // CONFIRM: policy for the one memory slice that is genuinely idle work.
+    // (Errand policy moved with the errands themselves — the runner reads
+    // quietStartHour/quietEndHour/errandAwakeMs from the same conductor config.)
+    { name: 'confirmEnabled', type: 'boolean', required: false, default: true },      // ask about unsure beliefs at all
+    { name: 'confirmMaxConfidence', type: 'number', required: false, default: 0.75 }, // only guesses thinner than this
+    { name: 'confirmMinAgeMs', type: 'number', required: false, default: 1_200_000 }, // let it settle first (20 min)
     { name: 'wBored', type: 'number', required: false, default: 1 },
     { name: 'wCurious', type: 'number', required: false, default: 1 },
     { name: 'wAttention', type: 'number', required: false, default: 0.5 },
@@ -49,7 +62,7 @@ const PRESENCE_GRACE_MS = 12_000;   // face flicker tolerance for the continuous
 // concrete ANGLE seed forces line-to-line divergence (identical prompts converge on the
 // model's three modal quips by the 50th occurrence).
 
-class IdleMoodsTask extends Task {
+class IdleTask extends Task {
   async run(): Promise<void> {
     const n = (k: string, d: number) => (typeof this.params[k] === 'number' ? (this.params[k] as number) : d);
     const cfg: MoodCfg = {
@@ -105,30 +118,17 @@ class IdleMoodsTask extends Task {
       // quiet. Approximate by design; a lower bound only ever under-states the lull.
       const msSinceConversation = activateAfterMs + (now - startedAt);
 
-      // ── ERRANDS FIRST (errands.ts) ─────────────────────────────────────────
-      // QUIET HOURS vs A THING SOMEONE ASKED FOR. Suppressing chatter at night is
-      // right; suppressing an errand is not — the first one this ever ate was
-      // "remind me to go to sleep", set at 22:01 and due at 22:16, which is
-      // precisely a night-time request. It sat unraised for eight hours.
-      //
-      // So during quiet hours an errand is raised only when someone is plainly
-      // still up: conversation within the last ERRAND_AWAKE_MS. That cannot wake
-      // a sleeping house — there has to have been a voice recently — and it
-      // delivers the 10pm reminder while the person who asked is still there.
-      // Memory can have something for the bot to raise: a reminder whose window
-      // has opened, or a belief it is unsure of and could just ask about. These
-      // are the reason someone asked for a light-weight alternative to tasks, so
-      // they take precedence over a random mood — and they SKIP the chatter
-      // speak-gate, which exists to stop musing too often and would otherwise
-      // sit on a reminder for an hour. Quiet hours still apply: nothing here is
-      // worth waking the house for.
-      if (mayRaiseErrand(new Date().getHours(), msSinceConversation, cfg)) {
-        const errand = await this.raiseErrand().catch((e) => {
-          console.log(`[mood] errand check failed (ignored): ${String(e).slice(0, 90)}`);
-          return false;
-        });
-        if (errand) { lastSpokeAt = Date.now(); this.state.lastSpokeAt = lastSpokeAt; this.checkpoint(); continue; }
-      }
+      // ERRANDS are NOT handled here any more. Checking them is one sqlite read,
+      // and inside this loop it inherited the idle window — five minutes of quiet
+      // to start, killed the instant anyone speaks, 3–8 minutes between cycles —
+      // so a due errand could sit unraised indefinitely. They now run on their own
+      // short timer station-side (memory/errand-runner.ts). What is left here is
+      // genuinely idle-only work: a question the bot could ask, then filler.
+      const asked = await this.raiseConfirm().catch((e) => {
+        console.log(`[idle] confirm check failed (ignored): ${String(e).slice(0, 90)}`);
+        return false;
+      });
+      if (asked) continue;
 
       const pick = pickBit({
         hourLocal: new Date().getHours(),
@@ -140,7 +140,7 @@ class IdleMoodsTask extends Task {
         lastBitId, attentionSpent,
         rand: Math.random,
       }, cfg, BITS);
-      if (!pick) { this.status('nothing eligible this cycle'); continue; }
+      if (!pick) { this.status('idle · nothing to do this cycle'); continue; }
 
       // Only a MOTION bit needs the body — a thought-only bit must keep speaking even when
       // the servo is offline/busy (with the body down, acquire failures were silencing ALL
@@ -162,8 +162,8 @@ class IdleMoodsTask extends Task {
       const salientStr = w.salientMs == null ? 'cold' : `${Math.round(w.salientMs / 1000)}s`;
       const reactiveStr = w.reactive ? ` reactive(salient=${salientStr}<=${Math.round(w.freshEventMaxMs / 1000)}s)` : '';
       const gateStr = pick.speak ? '' : ` gate[quiet=${!w.gate.notQuiet} spokeGap=${w.gate.spokeGapOk} convGap=${w.gate.convGapOk}]`;
-      console.log(`[mood] ts=${now} bit=${pick.bit.id} speak=${pick.speak} present=${present} salient=${salientStr}${reactiveStr}${gateStr}`);
-      this.status(`performing ${pick.bit.id}${pick.speak ? ' + speaking' : ''}`);
+      console.log(`[idle] slice=moods ts=${now} bit=${pick.bit.id} speak=${pick.speak} present=${present} salient=${salientStr}${reactiveStr}${gateStr}`);
+      this.status(`moods · ${pick.bit.id}${pick.speak ? ' + speaking' : ''}`);
       try {
         if (needsBody) await this.perform(pick.bit);
         // SEEK payoff: the sweep was a search for people — re-check the camera. Found
@@ -173,7 +173,7 @@ class IdleMoodsTask extends Task {
         if (pick.bit.seek) {
           foundCompany = await this.facePresent();
           if (foundCompany) {
-            console.log('[mood] seek found company — delighted');
+            console.log('[idle] seek found company — delighted');
             const r = await this.request<{ ok: boolean; durationMs?: number }>('gesture', { expression: 'surprised', reason: `mood:${pick.bit.id}:seek-found` })
               .catch(() => null);
             if (r?.ok) await this.holdBodyThrough(r.durationMs ?? 3000);
@@ -194,7 +194,7 @@ class IdleMoodsTask extends Task {
       }
       lastBitId = pick.bit.id;
       if (pick.bit.mood === 'attention') attentionSpent = true;
-      this.status(`last bit: ${pick.bit.id}${pick.speak ? ' (spoke)' : ''}`);
+      this.status(`moods · last: ${pick.bit.id}${pick.speak ? ' (spoke)' : ''}`);
     }
   }
 
@@ -223,45 +223,29 @@ class IdleMoodsTask extends Task {
   }
 
   /**
-   * Raise ONE errand if memory has one, else do nothing. Returns whether it
-   * spoke, so the caller can skip the mood bit for this cycle.
+   * Ask about ONE belief the bot is unsure of, if there is one. Returns whether
+   * it spoke, so the caller can skip the mood bit for this cycle.
    *
-   * Reminders win over confirmations: someone explicitly asked for the first,
-   * and the second is the bot's own housekeeping.
+   * Rare by construction: each belief is asked about at most once, ever.
    */
-  private async raiseErrand(): Promise<boolean> {
-    const due = await this.memory.due();
-    if (due.length > 0) {
-      const e = due[0]!;
-      this.status(`errand due: ${e.claim.slice(0, 40)}`);
-      const ok = await this.request<{ ok: boolean }>('think', {
-        text: reminderPrompt(e.claim, e.window, { times: e.times, lastAt: e.lastAt }),
-        // promised: they asked for this one — the anti-chatter floor must not eat it
-        promised: true, coalesceKey: 'errand', via: `errand:${e.id.slice(0, 8)}`,
-      }).then((r) => !!r?.ok).catch(() => false);
-      // Only mark it delivered if the brain actually took the thought — a
-      // deferred or rate-floored one must come round again, not vanish.
-      if (ok) {
-        const outcome = await this.memory.delivered(e.id);
-        console.log(`[mood] errand raised (${e.claim.slice(0, 40)}) → ${outcome}`);
-      }
-      return ok;
-    }
-
-    // Nothing due — is there something the bot is unsure of and could ask about?
-    // Rare by construction: each belief is asked about at most once, ever.
-    const unsure = await this.memory.toConfirm();
+  private async raiseConfirm(): Promise<boolean> {
+    const num = (k: string, d: number) => (typeof this.params[k] === 'number' ? (this.params[k] as number) : d);
+    if (this.params.confirmEnabled === false) return false;
+    const unsure = await this.memory.toConfirm({
+      maxConfidence: num('confirmMaxConfidence', 0.75), minAgeMs: num('confirmMinAgeMs', 1_200_000),
+    });
     if (!unsure) return false;
-    this.status(`confirming: ${unsure.claim.slice(0, 40)}`);
-    const ok = await this.request<{ ok: boolean }>('think', {
+    this.status(`confirm · asking about "${unsure.claim.slice(0, 32)}"`);
+    const r = await this.request<{ ok: boolean; reason?: string }>('think', {
       text: confirmPrompt(unsure.claim, unsure.id.slice(0, 8)), coalesceKey: 'errand',
       via: `confirm:${unsure.id.slice(0, 8)}`,
-    }).then((r) => !!r?.ok).catch(() => false);
-    console.log(`[mood] confirm asked (${unsure.claim.slice(0, 40)}) → ${ok}`);
-    return ok;
+    }).then((x) => ({ ok: !!x?.ok, why: x?.reason ?? 'refused' }))
+      .catch((err) => ({ ok: false, why: `request failed: ${String(err).slice(0, 60)}` }));
+    console.log(`[idle] slice=confirm asked "${unsure.claim.slice(0, 40)}" → ${r.ok ? 'ok' : r.why}`);
+    return r.ok;
   }
 
-  getStatus(): string { return 'idle-moods'; }
+  getStatus(): string { return 'idle'; }
 }
 
-runTask(IdleMoodsTask);
+runTask(IdleTask);

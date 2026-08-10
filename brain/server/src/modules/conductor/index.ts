@@ -13,7 +13,7 @@
  */
 import { json } from '../../core/http.js';
 import type { RouteContext, StationModule } from '../../core/module.js';
-import { CONDUCTED, type ConductedState, type World, type Tunings } from './conducted.js';
+import { CONDUCTED, idle, initConductedState, type ConductedState, type World, type Tunings } from './conducted.js';
 import { reconcile, type Effects } from './reconcile.js';
 import { setConsolidationAllowed } from '../perception/index.js';
 
@@ -147,6 +147,12 @@ export function conductorModule(w: ConductorWiring): StationModule {
 
   const tunFor = (bot: string) => (name: string): Tunings => {
     const cfg = w.config() ?? {};
+    // `idle` absorbed what used to be `moods` and `consolidation` (conducted.ts).
+    // Tunings saved under the old names still apply — a rename must not silently
+    // drop the settings someone chose in the console.
+    if (name === 'idle') {
+      return { ...(cfg[bot]?.moods ?? {}), ...(cfg[bot]?.consolidation ?? {}), ...(cfg[bot]?.idle ?? {}) };
+    }
     return cfg[bot]?.[name] ?? {};
   };
 
@@ -160,14 +166,6 @@ export function conductorModule(w: ConductorWiring): StationModule {
       for (const t of taskList) if (t.name === taskName && t.state === 'running') w.stopTask(bot, t.instanceId);
     },
     setBehaviour: (_d, name, on, tunings) => {
-      if (name === 'consolidation') {
-        // Memory upkeep's HEAVY half (embed batches + the curator's LLM pass over
-        // the whole store) runs only inside this window — the same idle notion
-        // that governs moods, rather than a second one invented in the memory
-        // module (memory-v2 §4.10).
-        setConsolidationAllowed(bot, on);
-        return;
-      }
       if (name === 'wakeUp') {
         // tunings arrive PREPARED by the descriptor's prepareTunings (wakeTunings shape).
         const t = tunings as { phrase?: string; prompt?: string; aliases?: string[] };
@@ -238,6 +236,15 @@ export function conductorModule(w: ConductorWiring): StationModule {
         const world = assembleWorld(bot, st, now, taskList);
         reconcile(bot, CONDUCTED, world, st.conducted, tunFor(bot),
           fx(bot, taskList), (name) => st.override.get(name));
+        // ONE idle rule, TWO consumers. The task is started by reconcile above,
+        // phone-gated like any performance. Consolidation reads the SAME rule but
+        // not the same gate: it needs no voice, so an empty house is a fine time
+        // to re-embed a memory store (memory-v2 §4.10). Hence decide() again on a
+        // throwaway state rather than reading the gated verdict. Every tick, not
+        // on the edge, so a restart or a missed transition self-corrects.
+        const idleRule = idle.decide(
+          { ...idle.defaults, ...tunFor(bot)('idle') }, world, initConductedState());
+        setConsolidationAllowed(bot, idleRule.desired === 'running');
         // EVENT: a departure (present→absent after SUSTAINED presence) is a strong event →
         // introspect early (bypasses the hourly idle gap; still floor-limited + not mid-
         // conversation). Track a continuous-presence clock so a flicker doesn't count.

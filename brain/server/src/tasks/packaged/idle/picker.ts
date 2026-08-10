@@ -1,5 +1,5 @@
 /**
- * The idle-moods PICKER — the whole mood policy as one PURE function (unit-tested truth
+ * The idle PICKER — the whole mood policy as one PURE function (unit-tested truth
  * tables, injected randomness — the same discipline as face-follow's control.ts and the
  * conductor's decide()). Given the cheap world reads a bit needs (local hour, presence,
  * time since conversation / last spoken line), pick WHICH bit to perform and whether its
@@ -74,27 +74,9 @@ export interface PickWhy {
   reactive?: boolean;
 }
 
-/** During quiet hours, how recently someone must have spoken for an ERRAND to
- *  still be raised. Long enough to cover "remind me in fifteen minutes to go to
- *  bed", short enough that a quiet house stays quiet. */
-export const ERRAND_AWAKE_MS = 45 * 60_000;
-
-/**
- * May the idle loop raise an errand right now?
- *
- * Quiet hours silence CHATTER, which is their job. They must not silence a thing
- * someone asked for: the first errand this ever gated was "remind me to go to
- * sleep", asked at 22:01 and due at 22:16, and it went unraised for eight hours.
- * So inside quiet hours an errand still goes ahead when there has been a voice
- * recently — which cannot wake a sleeping house, because silence closes it.
- */
-export function mayRaiseErrand(
-  hourLocal: number, msSinceConversation: number,
-  cfg: { quietStartHour: number; quietEndHour: number },
-): boolean {
-  if (!inQuietHours(hourLocal, cfg.quietStartHour, cfg.quietEndHour)) return true;
-  return msSinceConversation <= ERRAND_AWAKE_MS;
-}
+// The errand quiet-hours rule USED to live here, when errands were raised from
+// this loop. It moved with them to perception/memory/errand-runner.ts (mayRaise)
+// — one copy, one set of tests.
 
 /** Pick a bit + whether it may speak, or null when nothing is eligible this cycle. */
 export function pickBit(inp: PickInput, cfg: MoodCfg, bits: Bit[]): { bit: Bit; speak: boolean; why: PickWhy } | null {

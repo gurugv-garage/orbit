@@ -10,7 +10,7 @@
  * because quiet hours silenced it, and nothing caught that but a person looking
  * at the console.
  *
- * Waiting for the natural cycle is a terrible test loop: idle-moods only runs
+ * Waiting for the natural cycle is a terrible test loop: idle only runs
  * once the conductor sees five minutes of quiet, then picks every 3–8 minutes.
  * So this drives the SAME task the conductor drives, through the ordinary task
  * REST, with its intervals turned down — no special debug path, nothing that can
@@ -29,7 +29,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const api = async <T>(path: string, init?: RequestInit): Promise<T> =>
   (await fetch(`${BASE}${path}`, init)).json() as Promise<T>;
 
-interface Errand { id: string; claim: string; window: string; due: boolean; times: number }
+interface Errand { id: string; claim: string; window: string; dueAt: number; due: boolean; times: number }
 const errands = () => api<{ errands: Errand[] }>(`/api/perception/memory/errands?bot=${BOT}`).then((r) => r.errands);
 
 async function say(text: string) {
@@ -66,6 +66,24 @@ async function main() {
   if (!errand) { console.error('✗ the errand was never set — the setting path is broken, not delivery'); process.exit(1); }
   console.log(`  set: "${errand.claim}" (${errand.window})`);
 
+  // LET THE TURN FINISH FIRST. An errand is written TWICE for one utterance: the
+  // deterministic backstop records it as the turn starts, and the model's own
+  // `remind` call dedups into it seconds later. The poll above sees the backstop's
+  // row almost immediately, so backdating here raced the model — the tool call
+  // landed after, rescheduled the window to +30 min, and the task then reported
+  // "none due" forever. That read as a delivery bug for two runs; it was this.
+  //
+  // So wait for the schedule to STOP MOVING before touching it.
+  let stable = 0, lastDueAt = errand.dueAt;
+  for (let i = 0; i < 40 && stable < 3; i++) {
+    await sleep(2_000);
+    const cur = (await errands()).find((e) => e.id === errand!.id);
+    if (!cur) { console.error('✗ the errand vanished while settling'); process.exit(1); }
+    stable = cur.dueAt === lastDueAt ? stable + 1 : 0;
+    lastDueAt = cur.dueAt;
+  }
+  console.log(`  schedule settled (dueAt stable at ${new Date(lastDueAt).toLocaleTimeString()})`);
+
   await api(`/api/perception/memory/errands/${errand.id}/due-now?bot=${BOT}`, { method: 'POST' });
   const due = (await errands()).find((e) => e.id === errand!.id);
   if (!due?.due) { console.error('✗ could not bring the window forward'); process.exit(1); }
@@ -74,7 +92,7 @@ async function main() {
   // 2. Let the CONDUCTOR run it, impatiently.
   //
   //    Starting the task by hand does not work and the reason matters: the
-  //    conductor owns idle-moods, and the moment a turn is active its rule says
+  //    conductor owns idle, and the moment a turn is active its rule says
   //    'off', so it kills any instance it finds — including one a test started
   //    ten seconds earlier ([exit] code=null). So the test tunes the conductor
   //    instead of fighting it. That is also the more faithful path: the task
@@ -85,7 +103,7 @@ async function main() {
     ...(prior as Record<string, unknown>),
     [BOT]: {
       ...(((prior as Record<string, unknown>)[BOT] as Record<string, unknown>) ?? {}),
-      moods: {
+      idle: {
         enabled: true, activateAfterMs: 0,       // no five-minute wait for the idle window
         bitMinMs: 3_000, bitMaxMs: 5_000,        // cycle in seconds, not minutes
         quietStartHour: 0, quietEndHour: 0,      // quiet hours are tested in picker.ts
@@ -102,9 +120,9 @@ async function main() {
     method: 'PATCH', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ conductor: tuned }),
   });
-  console.log('  conductor tuned — it will start idle-moods as soon as the turn settles');
+  console.log('  conductor tuned — it will start idle as soon as the turn settles');
 
-  // WAIT FOR QUIET before starting the clock. The conductor stops idle-moods
+  // WAIT FOR QUIET before starting the clock. The conductor stops idle
   // whenever a turn is active, so a run begun while the bot is still speaking
   // (the previous run's reminder, say) watches its task get killed on spawn and
   // reports a failure that is entirely the harness's own doing.

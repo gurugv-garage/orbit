@@ -32,6 +32,7 @@ import type { RouteContext, StationModule } from '../../core/module.js';
 import type { Directory } from '../bots/directory.js';
 import type { MotionExecutor } from '../bodylink/motion.js';
 import { gesturesFromConfig } from '../bodylink/motion.js';
+import { startErrandRunner, errandPrompt } from '../perception/memory/errand-runner.js';
 import { getFaceTools, getPerceptionGrounding, getMemoryApi, getGateApi, getTranscriptApi, getPerceiveStore, getBgAddressedApi, markSpeechAddressed, markEnrichWoke, noteSelfRemark, lastSalientAt } from '../perception/index.js';
 import { getSelf } from '../ego/index.js';
 import { isRecording } from '../capture/index.js';
@@ -475,6 +476,38 @@ export function brainModule(w: BrainWiring): StationModule {
     getGestures: () => gesturesFromConfig(w.config('faceGestures')),
     // task `think` → the same self-thought lane as the attention gate (recording-guarded).
     enqueueThought: (bot, text, coalesceKey, via) => raiseSelfThought(bot, text, { key: coalesceKey, via }),
+  });
+
+  // ── THE ERRAND CLOCK (errand-runner.ts) ────────────────────────────────────
+  // Checking whether an errand is due is one indexed sqlite read, so it runs on
+  // its own short timer rather than inside the idle task, where it used to be:
+  // there it inherited the idle window (five minutes of quiet to start, killed
+  // the moment anyone speaks, 3–8 minutes between cycles) and a due errand could
+  // sit unraised indefinitely. Quietness still GATES delivery — it just no
+  // longer schedules it.
+  startErrandRunner({
+    bots: () => [...sessions.keys()],
+    due: (bot, now) => getMemoryApi()?.dueErrands(bot, now) ?? [],
+    policy: (bot) => {
+      const cfg = (w.config('conductor') ?? {}) as Record<string, { idle?: Record<string, unknown> }>;
+      const t = cfg[bot]?.idle ?? {};
+      const n = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+      return {
+        quietStartHour: n(t.quietStartHour, 22), quietEndHour: n(t.quietEndHour, 7),
+        errandAwakeMs: n(t.errandAwakeMs, 45 * 60_000),
+      };
+    },
+    // mid-conversation is not the moment — and it dates "someone is awake",
+    // which is what lets a night-time errand through during quiet hours.
+    conversing: (bot) => sessions.get(bot)?.state() !== 'idle',
+    raise: (bot, e) => {
+      const agent = conversableAgentFor(bot);
+      if (!agent) return false;              // no mouth: it stays due
+      raiseSelfThought(bot, errandPrompt(e), { key: 'errand', via: `errand:${e.id.slice(0, 8)}`, idPrefix: 'errand' });
+      return true;
+    },
+    delivered: (bot, id) => { getMemoryApi()?.deliverErrand(bot, id); },
+    log: (m) => console.log(m),
   });
   const capBroker = new CapabilityBroker(capabilities, sendToTask);
 

@@ -1,5 +1,5 @@
 /**
- * The idle-moods BIT TABLE — pure data. A bit is one short performance (a few seconds):
+ * The idle BIT TABLE — pure data. A bit is one short performance (a few seconds):
  * a named faceGestures choreography OR an explicit step script, optionally carrying a
  * `thought` prompt (a spoken line, subject to the picker's speak gate). Adding a mood
  * flavor = adding rows here, not code. Picked by picker.ts (pure, tested).

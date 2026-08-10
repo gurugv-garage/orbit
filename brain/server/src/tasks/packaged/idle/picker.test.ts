@@ -1,5 +1,5 @@
 /**
- * idle-moods picker — the mood policy proven as truth tables (pure fn, seeded rand):
+ * idle picker — the mood policy proven as truth tables (pure fn, seeded rand):
  * quiet hours (incl. the midnight wrap + boundaries), the attention presence rule +
  * once-per-presence, needsFace/needsNoFace, the anti-repeat, the three-condition speak
  * gate, per-mood weight disables, and the thought-only-bit exclusion while the gate is

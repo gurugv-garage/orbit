@@ -73,7 +73,7 @@ root of most of what broke.
   - [5.3 Pull — the tools](#53-pull--the-tools)
   - [5.4 REST / console](#54-rest--console)
   - [5.5 The memory console (UI v2)](#55-the-memory-console-ui-v2)
-- [5.6 Errands — reminders as beliefs](#56-errands--reminders-as-beliefs)
+- [5.6 Errands — things to do later, as beliefs](#56-errands--things-to-do-later-as-beliefs)
 - [6. Migration (done, code removed)](#6-migration-done-code-removed)
 - [7. Verification plan](#7-verification-plan)
 - [8. Open questions (deliberately deferred)](#8-open-questions-deliberately-deferred)
@@ -537,12 +537,20 @@ information architecture. Everything below reads existing state (§3.4 op log,
   why), backfill queue depth, embed coverage by model, integrity counters,
   Run-now (`force=1`).
 
-## 5.6 Errands — reminders as beliefs
+## 5.6 Errands — things to do later, as beliefs
 
 The light-weight half of "do something later", built on what the store already
 had: `type:'event'`, the schedule in `value_json`, and `valid_to` finally doing
-what its name says. No new table, no process, no scheduler
-(`memory/errands.ts`).
+what its name says. No new table, no process (`memory/errands.ts` for the data,
+`memory/errand-runner.ts` for the clock).
+
+An **errand** is anything a person asked to be done later, in their own words —
+"remind me to call mum", "check the stock market in ten minutes and tell me",
+"every morning ask what I'm working on". A reminder is the simplest kind, not
+the category. The store holds WHAT was asked and WHEN; it decides nothing about
+how to carry it out. At trigger time the description is handed to the model,
+which works out what it actually needs — say it, look something up first and
+report back, call a tool — with everything it knows at that moment.
 
 **Why not a task.** Tasks spawn an OS process that connects back over the WS —
 right for something that must run on time. Most of what a person asks a desk
@@ -551,6 +559,26 @@ deserve a process. Errands cost a row, and are raised at the first quiet moment
 after their window opens, so they wait out a conversation rather than
 interrupting one. Anything that must fire at an exact minute still belongs in a
 task, and the tool description says so.
+
+**The clock, and where it is NOT.** Errands were first raised from inside the
+`idle` task, on the theory that "when the bot has nothing to do" is when a
+reminder should surface. That was wrong, and measurably so. Checking whether an
+errand is due is one indexed sqlite read — no model call, no network — but
+living in that loop it inherited the loop's cost model: the conductor starts
+`idle` only after five minutes of quiet, kills it the instant anyone speaks, and
+the loop then sleeps 3–8 minutes between cycles. Live, the task was started and
+killed within seconds, over and over, and a due errand could sit unraised
+indefinitely. It did.
+
+So the check moved to its own station-side timer (`errand-runner.ts`, ~20 s),
+independent of the idle window. Quietness now only **gates** delivery — it never
+schedules it. Delivery still goes through the ordinary self-thought lane, so
+quiet mode, recording and mid-turn deferral apply unchanged; a raise nothing
+could take is never marked delivered, so it comes round again. Quiet hours keep
+one exception: at night an errand is still raised if a voice was heard within
+`errandAwakeMs` (45 min default), which cannot wake a sleeping house because
+silence closes it — the rule exists because "remind me to go to sleep", asked at
+22:01 and due at 22:16, was swallowed for eight hours.
 
 - **Coarse windows** ("tomorrow morning"), rolled forward if the same-day one
   has passed — asking at 11pm for "this evening" means tomorrow. A spoken
@@ -565,7 +593,8 @@ task, and the tool description says so.
   claim versioning, because the occurrence history hangs off the id.
 - **The second kind of errand has no clock**: a belief the bot is unsure of
   (its own guess, thin, settled, never asked about) that it can simply raise
-  while idle. The answer needs no protocol — the person replies, and the model
+  while idle. This one genuinely IS idle work, so it stayed in the `idle` task
+  when the timed errands left. The answer needs no protocol — the person replies, and the model
   reinforces or forgets with the ordinary tools.
 
 **Two writes, deliberately.** The model calls the `remind` tool, AND the words
@@ -578,6 +607,13 @@ merges the two into one errand and keeps the model's better wording. Validated
 by `npm run validate:errands` against a live Brain: 30/30 cases across five
 consecutive runs, covering minute delays, hour delays, worded delays, coarse
 windows, recurrence, and update-in-place.
+
+Delivery is validated separately by `npm run validate:errand-raise` — 5 of 6
+live runs raised and spoke the errand ("It's time to rotate the wya9 tyres!");
+the one failure was a run started back-to-back with the previous one, with no
+gap for the bot to leave `followup`. The harness waits for the errand's schedule
+to STOP MOVING before backdating it: two writes per utterance means backdating
+between them is silently undone by the second, which cost two wrong diagnoses.
 
 ## 6. Migration (done, code removed)
 

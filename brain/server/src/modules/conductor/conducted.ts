@@ -113,22 +113,46 @@ export function wakeTunings(t: Tunings): { enabled: boolean; phrase: string; pro
   return { enabled: bool(t.enabled, true), phrase: str(t.phrase, 'hey orbit'), prompt: str(t.prompt, 'did you call me?'), aliases };
 }
 
-// ── moods — a TASK: the bot's idle personality (bored/curious/attention/sleepy/flavor bits) ─
-// The conductor only decides WHEN it may run: conversation idle ≥ activateAfterMs, never
-// during a conversation. WHICH mood plays (presence, quiet hours, speak gate, weights) is the
-// idle-moods task's own pure picker — capability work stays in the task (vision doc §4). The
-// tunings below ride to the task as its params (snapshot at start). Body contention with any
-// other body task is the LEASE's job: a bit briefly holds at 35 over the generic task-30.
-export const moods: Conducted = {
-  name: 'moods', kind: 'task', taskName: 'idle-moods', priority: 35,
+// ── idle — ONE conducted thing for everything the bot does when left alone ───
+//
+// Was three: `moods` (a task), `consolidation` (a behaviour I added for memory
+// upkeep), and errands raised from inside the moods loop. Three things racing
+// for the same quiet moments, each with its own idea of when it may run — which
+// is how a promised reminder ended up queued behind the anti-chatter floor while
+// the bot mused about the weather.
+//
+// Now the conductor makes ONE decision — "is the bot idle enough for background
+// work?" — and the idle task spends that time by PRIORITY:
+//
+//   1. errands       something a person asked to be told (errands.ts)
+//   2. confirm       a belief the bot is unsure of, raised as a question
+//   3. moods         filler: the fidgets and sighs that make it look alive
+//
+// The order is the whole point. Filler must be the thing that yields, so as real
+// work appears the moods thin out on their own rather than competing. Anything
+// that is NOT idle-time work (wakeUp) stays its own conducted thing.
+//
+// A `running` decision here ALSO opens the window for memory consolidation —
+// but NOT through this entry, and the difference is the phone. Everything the
+// TASK does needs a voice to come out of: an errand nobody can hear is not
+// delivered, and moods performed to an empty room are servo noise. So the task
+// stays phone-gated like any other performance. Consolidation is station-side
+// work that needs no voice at all, so conductor/index.ts drives it from this
+// rule's verdict directly, ignoring the phone gate — an empty house really is
+// the best time to re-embed a memory store.
+export const idle: Conducted = {
+  name: 'idle', kind: 'task', taskName: 'idle', priority: 35,
   defaults: {
     enabled: true, activateAfterMs: 300_000,
-    // creatures are mostly still — a bit every 3–8 min (3× sparser in quiet hours), speech
-    // at most hourly (2026-07-05 lived-with critique: 45–120 s read as a scanner).
+    // creatures are mostly still — a bit every 3–8 min (3× sparser in quiet hours),
+    // speech at most hourly (2026-07-05 lived-with critique: 45–120 s read as a scanner).
     bitMinMs: 180_000, bitMaxMs: 480_000,
     speakMinGapMs: 3_600_000, speakIdleMinMs: 600_000,
     quietStartHour: 22, quietEndHour: 7, attentionAfterMs: 180_000, freshEventMaxMs: 180_000,
     wBored: 1, wCurious: 1, wAttention: 0.5, wSleepy: 1, wFlavor: 0.08,
+    // the errand + confirm slices (idle-moods/task.ts runs them BEFORE moods)
+    errandAwakeMs: 2_700_000,
+    confirmEnabled: true, confirmMaxConfidence: 0.75, confirmMinAgeMs: 1_200_000,
   },
   decide(t, world, self) {
     const enabled = bool(t.enabled, true);
@@ -141,29 +165,5 @@ export const moods: Conducted = {
   },
 };
 
-// ── consolidation — a BEHAVIOUR: memory upkeep runs in the quiet moments ──────
-// The heavy half of the memory maintenance tick (embed backfill + the curator's
-// LLM pass over the whole store — docs/inprogress/memory-v2.md §4.10) must not
-// land mid-conversation. Rather than invent a second notion of "idle", memory
-// asks the conductor the way moods does: same World, same arithmetic. The enact
-// flips a flag the maintenance tick reads; the CHEAP steps (purge, integrity)
-// ignore it and run every tick regardless.
-//
-// bgTask: consolidating with nobody home is ideal — reconcile's phone-presence
-// gate would otherwise force this off exactly when the house is empty.
-export const consolidation: Conducted = {
-  name: 'consolidation', kind: 'behaviour', bgTask: true,
-  instrumentedAt: 'perception/memory/maintenance.ts: MemoryMaintenance.tick (heavyAllowed gate)',
-  defaults: { enabled: true, activateAfterMs: 600_000 },
-  decide(t, world, self) {
-    if (!bool(t.enabled, true) || world.turnActive || world.listening) {
-      return { desired: 'off', self: { ...self, desired: 'off' } };
-    }
-    const idleFor = world.lastConversationMs === 0 ? Infinity : world.now - world.lastConversationMs;
-    const desired: Desired = idleFor >= num(t.activateAfterMs, 600_000) ? 'running' : 'off';
-    return { desired, self: { ...self, desired } };
-  },
-};
-
 /** The v1 conducted set (fixed; pluggable loading is a later generalization). */
-export const CONDUCTED: Conducted[] = [wakeUp, moods, consolidation];
+export const CONDUCTED: Conducted[] = [wakeUp, idle];

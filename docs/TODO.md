@@ -250,7 +250,19 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` not started · `[?]` open quest
 - [x] Idle moods (2026-07-05): `moods` conducted thing + `idle-moods` task — bored/curious/
   attention/sleepy/flavor bits; pure picker (quiet hours, speak gate, weights); `gesture` +
   `think` task capabilities; per-bit body lease @35; live status per conducted thing in the
-  Conductor tab ([idle-moods-live-test.md](operations/idle-moods-live-test.md))
+  Conductor tab ([idle-live-test.md](operations/idle-live-test.md))
+- [x] **`idle` — one behaviour for the whole quiet window** (2026-08-10): `moods` +
+  `consolidation` merged into a single conducted thing named `idle` (task renamed
+  `idle-moods` → `idle`), which spends its time by priority: confirm → moods, and gates
+  memory consolidation. Real knobs for the confirm slice (there were none); the console
+  card groups knobs by slice and shows an IN IDLE MODE banner with the active slice.
+  **Timed errands moved OUT** onto their own ~20 s station-side clock
+  (`memory/errand-runner.ts`) — inside the idle loop they inherited a 5-minute start gate,
+  a kill-on-any-speech rule and a 3–8 minute cycle, and a due errand could sit unraised
+  indefinitely (it did). The trigger now hands the model the request and lets it decide how
+  to carry it out, rather than telling it to read a reminder aloud. Delivery verified live
+  5/6 runs ([idle-live-test.md](operations/idle-live-test.md) flow F,
+  [memory-v2.md §5.6](inprogress/memory-v2.md))
 - [x] **Addressed vs overheard speech tagging** (built 2026-07-10): the brain now stamps its
   authoritative addressed decision onto the speech snapshot — `markSpeechAddressed(dock, endedAt,
   addressed)` called from every `onAddressedFinal` branch (ran-a-turn/wake → `true`; not-addressed

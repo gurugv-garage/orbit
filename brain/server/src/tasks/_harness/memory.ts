@@ -112,6 +112,20 @@ export class BotMemory {
     });
   }
 
+  /**
+   * EVERY live reminder, due or not — what the idle loop reports when it raises
+   * nothing. "none due" on its own is unfalsifiable: it reads the same whether
+   * there are no errands, or there is one the task cannot see. This makes the
+   * quiet case say which.
+   */
+  async pending(): Promise<Array<{ id: string; claim: string; dueAt: number }>> {
+    const s = await this.#s();
+    const { activeReminders, reminderOf } = await import('../../modules/perception/memory/errands.js');
+    return activeReminders(s, this.bot)
+      .map((b) => ({ id: b.id, claim: b.claim, dueAt: reminderOf(b)!.dueAt }))
+      .sort((a, b) => a.dueAt - b.dueAt);
+  }
+
   /** Mark an errand delivered: a repeating one advances to its next window, a
    *  one-shot is done. */
   async delivered(id: string): Promise<'advanced' | 'retired' | 'gone'> {
@@ -125,10 +139,12 @@ export class BotMemory {
    * thin, settled, never asked before. Returns the most important one, or null.
    * Asking marks it, so the same belief is never raised twice.
    */
-  async toConfirm(): Promise<{ id: string; claim: string; confidence: number } | null> {
+  async toConfirm(
+    policy: { maxConfidence?: number; minAgeMs?: number } = {},
+  ): Promise<{ id: string; claim: string; confidence: number } | null> {
     const s = await this.#s();
     const { confirmCandidates, markAsked } = await import('../../modules/perception/memory/errands.js');
-    const top = confirmCandidates(s, this.bot)[0];
+    const top = confirmCandidates(s, this.bot, Date.now(), policy)[0];
     if (!top) return null;
     markAsked(s, this.bot, top.id);
     return { id: top.id, claim: top.claim, confidence: top.confidence };

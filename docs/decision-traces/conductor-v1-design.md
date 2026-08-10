@@ -149,6 +149,14 @@ thin, and the door to collapsing the two into one concept later, are in
 
 ## 4. The two v1 conducted things (the proving pair)
 
+> **Superseded in the live set.** v1's pair proved the construct and this section
+> is kept as that record. What is conducted TODAY is `wakeUp` (unchanged, §4b) and
+> **`idle`** — one thing that owns everything the bot does when left alone
+> (confirm → moods, plus the window that gates memory consolidation). `faceFollow`
+> is no longer in `CONDUCTED`. See
+> [idle-live-test.md](../operations/idle-live-test.md) for the as-built behaviour,
+> including why timed **errands** are deliberately NOT run from the idle window.
+
 Chosen as a **deliberate contrast**: one is a **task** that drives the BODY (lease-arbitrated),
 one is a **behaviour** that drives the CONVERSATION (no body, hardcoded in the brain) — so v1
 proves the conductor governs *both* a spawned task and an in-place behaviour.
