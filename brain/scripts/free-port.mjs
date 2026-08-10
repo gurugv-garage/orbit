@@ -11,18 +11,25 @@
  * that restarts mid-utterance loses the "the bot is speaking" state that holds
  * the mic gate up, so the bot's own voice can come back in as user speech.
  *
- * Default: if the port is serving, print who has it and EXIT NON-ZERO.
- * Takeover: `STATION_FORCE_PORT=1 npm run dev` kills the holder AND its parent
- * watcher, so no orphan is left behind. (It must be the ENV var, not a flag —
- * `npm run dev -- --force` passes args to `dev`, never to `predev`, so a flag
- * silently never arrives here.)
+ * DEFAULT IS TAKEOVER: stop the running station AND its parent watcher, then
+ * start fresh. That is safe now precisely because the parent goes too — the old
+ * kill left the watcher alive, which is what bred the orphans. Refusing instead
+ * was tried and is just friction: `npm run dev` is an unambiguous statement that
+ * you want a dev server on this port, and re-typing an env var every iteration
+ * to say it twice helps nobody. It says loudly what it stopped.
+ *
+ * STATION_NO_TAKEOVER=1 refuses instead, naming the holder — for when you would
+ * rather be told than have something killed under you.
+ *
+ * (Only `predev` runs this, so `npm run start` — production — never takes over.)
  *
  * Usage: node scripts/free-port.mjs [port] [--force]
  */
 import { execSync } from 'node:child_process';
 
 const argv = process.argv.slice(2);
-const force = argv.includes('--force') || process.env.STATION_FORCE_PORT === '1';
+// takeover is the default; opt OUT to be refused instead
+const force = process.env.STATION_NO_TAKEOVER !== '1';
 const port = Number(argv.find((a) => /^\d+$/.test(a)) || process.env.PORT || 8099);
 
 const sh = (cmd) => {
@@ -51,7 +58,7 @@ const wat = watchers();
 if (wat.length > 1) {
   console.log(`[port] NOTE: ${wat.length} dev watchers are running for this checkout `
     + `(pids ${wat.map((w) => w.pid).join(', ')}). More than one means every file edit `
-    + 'restarts several stations at once. Use --force to clear them.');
+    + 'restarts several stations at once. They are cleared on the next `npm run dev`.');
 }
 
 if (holders.length === 0) {
@@ -68,9 +75,9 @@ if (!force) {
   console.error(`  ✗ port ${port} is already serving — refusing to start a second station.`);
   console.error(`    held by: ${who.join(', ')}`);
   console.error('');
-  console.error('    That is almost always a station you already have running. Use it, or:');
-  console.error(`      STATION_FORCE_PORT=1 npm run dev   # stop the running one (+ its watcher) and take over`);
-  console.error('      PORT=8100 npm run dev              # run alongside it on another port');
+  console.error('    STATION_NO_TAKEOVER=1 is set, so it was left alone. Either:');
+  console.error('      npm run dev              # (without STATION_NO_TAKEOVER) stop it and take over');
+  console.error('      PORT=8100 npm run dev    # run alongside it on another port');
   console.error('');
   process.exit(1);
 }

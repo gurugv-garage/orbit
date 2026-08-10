@@ -692,6 +692,32 @@ export function buildMemoryTools(
     // the sessions that carry those calls.
     tool('errand', S.ERRAND_DESC, S.errandSchema, setErrandTool),
 
+    tool('list_errands', S.LIST_ERRANDS_DESC, { type: 'object', properties: {} }, async () => {
+      const rows = mem().listErrands(bot);
+      return textResult(rows.length
+        ? `You have been asked to:\n${rows.map((e) => `- ${e.claim} (${e.window}`
+          + `${e.repeat ? `, ${e.repeat}` : ''}) [${e.id.slice(0, 8)}]`).join('\n')}`
+        : 'Nothing is pending — no errands set.');
+    }),
+
+    // "stop reminding me about that" had NO way through before this: the store
+    // could clear an errand and the console could, but nothing model-facing
+    // could, so the bot simply could not honour it (found live).
+    tool('cancel_errand', S.CANCEL_ERRAND_DESC, S.cancelErrandSchema, async (_id, args: { id: string }) => {
+      const rows = mem().listErrands(bot);
+      const handle = String(args.id ?? '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+      const hit = rows.find((e) => e.id.toLowerCase().startsWith(handle) || e.id.toLowerCase() === handle);
+      if (!hit) {
+        throw new Error(rows.length
+          ? `no errand with handle "${args.id}" — call list_errands and use one of: `
+            + rows.map((e) => e.id.slice(0, 8)).join(', ')
+          : 'there are no errands to cancel');
+      }
+      const ok = mem().cancelErrand(bot, hit.id);
+      return textResult(ok ? `Dropped it — I won't bring up "${hit.claim}" again.`
+        : `I couldn't drop "${hit.claim}".`);
+    }),
+
     tool('forget_memory', S.FORGET_MEMORY_DESC, S.forgetMemorySchema, async (_id, args: { id: string }) => {
       const ok = mem().forget(bot, resolve(args.id), 'tool:forget_memory');
       return textResult(ok ? 'Done — I\'ve let that go.' : 'I couldn\'t find that memory to forget.');

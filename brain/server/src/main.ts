@@ -279,7 +279,8 @@ async function main() {
   server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code !== 'EADDRINUSE') throw err;
     console.error(`\n  ✗ port ${PORT} is already in use — another station is running.`);
-    console.error('    Use it, or take it over with:  STATION_FORCE_PORT=1 npm run dev');
+    console.error('    `npm run dev` takes the port over automatically; this means something');
+    console.error('    else grabbed it in the last moment, or STATION_NO_TAKEOVER=1 is set.');
     console.error(`    Or run alongside it:           PORT=8100 npm run dev\n`);
     process.exit(1);
   });

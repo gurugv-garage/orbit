@@ -116,6 +116,8 @@ function mockMemory(over: Partial<MemoryApi> = {}): { api: MemoryApi; calls: any
     setErrand: (r) => { calls.errand = r; return { id: 'errand-0000-0000', dueAt: 1, updated: false }; },
     dueErrands: () => [],
     deliverErrand: () => 'gone' as const,
+    listErrands: () => [],
+    cancelErrand: () => true,
     errandFromTurn: async () => null,
     ...over,
   };
@@ -312,4 +314,41 @@ test('move: no speech facade (bare harness) keeps the old immediate behavior', a
   const r = await t.get('move')!.execute('c1', { steps: [{ part: 'foot', degrees: 30 }] } as never);
   assert.deepEqual(log, ['dispatch', 'done']);
   assert.match(text(r), /moved:/);
+});
+
+test('errands can be listed and cancelled — "stop reminding me about that"', async () => {
+  // Found live: the bot could SET an errand and had no way whatsoever to drop
+  // one. "Actually stop reminding me about the orchids" left it in place, and
+  // there was no tool to call — the store could clear it, the console could,
+  // nothing model-facing could.
+  const rows = [
+    { id: 'aaaaaaaa-1111-2222-3333-444444444444', claim: 'water the orchids', window: 'this evening', repeat: 'daily' },
+    { id: 'bbbbbbbb-1111-2222-3333-444444444444', claim: 'call mum', window: 'tomorrow', repeat: null },
+  ];
+  const cancelled: string[] = [];
+  const { api } = mockMemory({
+    listErrands: () => rows,
+    cancelErrand: (_b, id) => { cancelled.push(id); return true; },
+  });
+  const tools = memTools(api);
+
+  const listed = await tools.get('list_errands')!.execute('c', {} as never);
+  const text = (listed.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('');
+  assert.match(text, /water the orchids/);
+  assert.match(text, /aaaaaaaa/, 'the handle is offered so it can be cancelled');
+
+  await tools.get('cancel_errand')!.execute('c', { id: 'aaaaaaaa' } as never);
+  assert.deepEqual(cancelled, [rows[0]!.id], 'the 8-char handle resolves to the full id');
+
+  // a wrong handle must NOT guess — it says which ones exist
+  await assert.rejects(
+    () => tools.get('cancel_errand')!.execute('c', { id: 'zzzzzzzz' } as never),
+    /no errand with handle/);
+});
+
+test('cancelling when nothing is pending says so plainly', async () => {
+  const { api } = mockMemory({ listErrands: () => [] });
+  await assert.rejects(
+    () => memTools(api).get('cancel_errand')!.execute('c', { id: 'abc' } as never),
+    /no errands to cancel/);
 });

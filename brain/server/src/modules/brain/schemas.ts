@@ -675,6 +675,23 @@ export const ERRAND_DESC =
   + 'ONLY way to schedule something; there is no reminder task, and a background task is for work '
   + 'that runs, not for telling someone something later.';
 
+export const LIST_ERRANDS_DESC =
+  'What you have been asked to do later — every errand still pending, with its handle. Call this '
+  + 'when someone asks what you are meant to do / what reminders are set, and BEFORE cancelling one '
+  + 'so you cancel the right thing.';
+
+export const CANCEL_ERRAND_DESC =
+  'Drop an errand you were asked to do — "stop reminding me about that", "forget the plant one", '
+  + '"cancel that". Pass the handle from list_errands. It is removed completely, history included, '
+  + 'because someone who says stop should not hear it again. If you are not sure WHICH one they '
+  + 'mean, call list_errands first and ask them rather than guessing.';
+
+export const cancelErrandSchema = {
+  type: 'object',
+  properties: { id: { type: 'string', description: 'the errand handle, from list_errands' } },
+  required: ['id'],
+} as const;
+
 export const errandSchema = {
   type: 'object',
   properties: {

@@ -147,6 +147,8 @@ test('E2E memory: told → recalled → corrected → forgotten, through the rea
     setErrand: (r) => scheduleErrand(beliefs, r, r.actor),
     dueErrands: () => [],
     deliverErrand: () => 'gone' as const,
+    listErrands: () => [],
+    cancelErrand: () => true,
     errandFromTurn: async () => null,
   };
   const tools = new Map(buildMemoryTools(BOT, () => api).map((t) => [t.name, t]));

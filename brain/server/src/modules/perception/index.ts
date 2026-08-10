@@ -45,6 +45,7 @@ import { rankBeliefs, passiveSlice, renderBeliefSlice, type RankHints, type Rank
 import { admitTold, admitExtracted, parseExtraction, pruneBelowGate, IMPORTANCE_GATE, EXTRACT_SYSTEM } from './memory/admission.js';
 import {
   scheduleErrand, errandOf, historyOf, clearErrand, makeDueNow, windowOpensAt, STALE_AFTER_MS,
+  activeErrands,
   dueErrandsFor, completeErrand,
 } from './memory/errands.js';
 import { errandJudgePrompt, parseErrandJudgment } from './memory/errand-judge.js';
@@ -473,6 +474,12 @@ export interface MemoryApi {
   dueErrands(botId: string, now?: number): DueErrand[];
   /** A one-shot retires, a repeating one advances to its next window. */
   deliverErrand(botId: string, id: string): 'advanced' | 'retired' | 'gone';
+  /** Everything still pending, so the bot can answer "what am I meant to do?"
+   *  and find the one it is being asked to drop. */
+  listErrands(botId: string): Array<{ id: string; claim: string; window: string; repeat: string | null }>;
+  /** "Stop reminding me about that" — a HARD delete (row, occurrences, lineage,
+   *  op history), because a cancelled errand must leave nothing that resurfaces. */
+  cancelErrand(botId: string, id: string): boolean;
 }
 
 const memoryRef: { current?: MemoryApi } = {};
@@ -1321,6 +1328,10 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           id: b.id, claim: b.claim, window: errandOf(b)!.window, ...historyOf(beliefs, botId, b.id),
         })),
         deliverErrand: (botId, id) => completeErrand(beliefs, botId, id),
+        listErrands: (botId) => activeErrands(beliefs, botId).map((b) => ({
+          id: b.id, claim: b.claim, window: errandOf(b)!.window, repeat: errandOf(b)!.repeat ?? null,
+        })),
+        cancelErrand: (botId, id) => clearErrand(beliefs, botId, id),
         errandFromTurn: async (botId, utterance, reply, existingId) => {
           if (!utterance.trim()) return null;
           const nowLocal = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });

@@ -86,7 +86,12 @@ async function main(): Promise<void> {
   console.log('SESSION START');
   await fetch(`${BASE}/api/brain/${BOT}/session/end`, { method: 'POST' }).catch(() => {});
   await sleep(2_000);
-  await say(`Hello orbit, this is test run ${TAG}.`);
+  // A QUESTION, not a statement. This used to say "this is test run <tag>", and
+  // the bot correctly remembered it — a flat assertion of fact is exactly what
+  // `remember` is for. The harness was manufacturing the junk belief it then
+  // complained about, and the blame landed on the summarizer, which had not
+  // stored any of it.
+  await say('Hello orbit, are you there?');
   await settle();
   const afterOpen = await sessions();
   const live = afterOpen.find((s) => !s.closedAt);
@@ -149,6 +154,17 @@ async function main(): Promise<void> {
     mine.some((e) => /plant/i.test(e.claim)), 'the phrasing the old regex dropped');
   check('errands', 'a recurring one repeats', mine.some((e) => e.repeat === 'daily'));
   check('errands', 'a question creates no errand', mine.length === 3, `${mine.length} errand(s) for this run`);
+
+  // "STOP REMINDING ME ABOUT THAT" — the bot could set an errand and had no way
+  // at all to drop one: the store could clear it and the console could, but there
+  // was no model-facing tool, so the request simply went nowhere (found live).
+  await say(`Hey orbit, actually stop reminding me about the ${TAG} plants.`);
+  await settle();
+  await sleep(4_000);
+  const left = (await errands()).filter((e) => e.claim.toLowerCase().includes(TAG));
+  check('errands', 'asking it to stop drops that errand',
+    left.length === mine.length - 1 && !left.some((e) => /plant/i.test(e.claim)),
+    `${mine.length} → ${left.length}: ${left.map((e) => e.claim.slice(0, 22)).join(' | ') || 'none'}`);
 
   // ── 4. SESSION END + THE NOTE ────────────────────────────────────────────
   console.log('\nSESSION END');
