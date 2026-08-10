@@ -1111,7 +1111,7 @@ export class BotBrainSession {
       // the bot's main model: several times the price for a 60-word note, and
       // invisible spend, because a bare Agent ships no StepEnd for the meter.
       const note = (await this.#compactionCall(SUMMARIZER_PROMPT, transcript.slice(-6_000), 'session-note')).trim();
-      if (!note) return;
+      if (!note) { this.#dropSeed(sessionId, 'the model returned nothing'); return; }
       const clean = await this.#judgeNote(note);
       if (clean === null) {
         this.#d.log?.(`[brain] ${this.bot}: session ${sessionId} note was all noise — nothing carried forward`);
@@ -1120,8 +1120,20 @@ export class BotBrainSession {
       this.#d.store.setSummary(this.bot, sessionId, clean.slice(0, 800));
       this.#d.log?.(`[brain] ${this.bot}: session ${sessionId} note — "${clean.slice(0, 90)}"`);
     } catch (err) {
-      this.#d.log?.(`[brain] ${this.bot}: session note failed (ignored): ${String(err).slice(0, 120)}`);
+      // A FAILED COMPACTION MUST NOT LEAVE THE RAW DIGEST BEHIND. The instant
+      // close writes a tail digest as a placeholder, and that digest is raw
+      // transcript — including the turn-context block, perception lines and the
+      // belief list. Seeding the next session with that is worse than seeding it
+      // with nothing: a thousand characters of stale machine text at the top of
+      // every prompt. Seen live when the compaction model hit its quota (429).
+      this.#dropSeed(sessionId, String(err).slice(0, 120));
     }
+  }
+
+  /** Clear a session's placeholder digest so it is never carried forward. */
+  #dropSeed(sessionId: string, why: string): void {
+    try { this.#d.store.setSummary(this.bot, sessionId, ''); } catch { /* best effort */ }
+    this.#d.log?.(`[brain] ${this.bot}: session ${sessionId} note dropped — ${why}`);
   }
 
   /**
@@ -1150,9 +1162,24 @@ export class BotBrainSession {
    * injectable (the compaction tests drive it) and no provider is baked in.
    */
   async #compactionCall(systemPrompt: string, body: string, label: string): Promise<string> {
+    // Try the configured (strong) model, then fall back to the bot's own. The
+    // strong one is worth reaching for — this note rides every prompt of the
+    // next session — but it is also the one most likely to be rate-limited, and
+    // a 429 must degrade to a worse note, never to no note.
+    try { return await this.#compactionOnce(systemPrompt, body, label, this.#compactionModel()); }
+    catch (err) {
+      const fallback = this.#resolveModel();
+      if (fallback.id === this.#compactionModel().id) throw err;
+      this.#d.log?.(`[brain] ${this.bot}: compaction on ${this.#compactionModel().id} failed `
+        + `(${String(err).slice(0, 60)}) — retrying on ${fallback.id}`);
+      return this.#compactionOnce(systemPrompt, body, label, fallback);
+    }
+  }
+
+  async #compactionOnce(systemPrompt: string, body: string, label: string, model: Model<any>): Promise<string> {
     const agent = new Agent({
       initialState: {
-        systemPrompt, model: this.#resolveModel(), thinkingLevel: 'off', tools: [], messages: [],
+        systemPrompt, model, thinkingLevel: 'off', tools: [], messages: [],
       },
       getApiKey: (provider: string) => apiKeyFor(provider),
       streamFn: this.#d.streamFn ?? cappedStreamFn(),
@@ -1163,7 +1190,7 @@ export class BotBrainSession {
     if (agent.state.errorMessage) throw new Error(agent.state.errorMessage);
     const last = agent.state.messages.at(-1) as { usage?: { input?: number; output?: number; totalTokens?: number } } | undefined;
     if (last?.usage?.input != null) {
-      reportGeminiCost(this.bot, this.#resolveModel().id, label, {
+      reportGeminiCost(this.bot, model.id, label, {
         promptTokenCount: last.usage.input,
         candidatesTokenCount: last.usage.output,
         totalTokenCount: last.usage.totalTokens,
@@ -2188,6 +2215,14 @@ export class BotBrainSession {
     this.#shipObs(kind, data);
   }
 
+  /** The session-compaction model — config, falling back to the Brain model when
+   *  unset or unresolvable (a bad value must not silently kill the note). */
+  #compactionModel(): Model<any> {
+    const spec = str(this.#d.config('brainCompactionModel'));
+    if (!spec) return this.#resolveModel();
+    try { return resolveModel(spec); } catch { return this.#resolveModel(); }
+  }
+
   #resolveModel(): Model<any> {
     const spec = str(this.#d.config('brainModel')) ?? 'google/gemini-2.5-flash';
     return resolveModel(spec);
@@ -2488,15 +2523,19 @@ function summarize(messages: AgentMessage[]): string {
  * the world, and the live status line is the authority on it.
  */
 /**
- * Compaction runs on the bot's OWN model.
+ * Session compaction runs on the model named by `brainCompactionModel`
+ * (default google/gemini-2.5-pro), NOT the bot's conversational model.
  *
- * A cheaper one was tried — a 60-word note and a trim pass are not work for the
- * main model — but `google/gemini-2.5-flash-lite` resolves through pi's registry
- * and then 404s at the API, so the note silently stayed the raw tail digest.
- * Correctness beat the saving. Both calls are cheap by shape anyway (thinking
- * off, a short prompt, ~60 words out) and BOTH now report their cost, which they
- * did not before: a bare Agent ships no StepEnd, so this spend was invisible.
- * Revisit with a lite model id that actually serves.
+ * It happens once per session, on a cold path with nobody waiting, and its
+ * output is carried into every prompt of the NEXT session — so a bad note is
+ * expensive for hours while a good one costs pennies once. That trade points at
+ * the strongest model available, not the cheapest.
+ *
+ * (An earlier pass went the other way and tried flash-lite. The 404 that caused
+ * came from passing a bare model NAME where a resolved Model is required, not
+ * from the model — every gemini id probed here serves fine. Both calls also
+ * report their cost now, which a bare Agent never did: it ships no StepEnd, so
+ * the spend was invisible.)
  */
 
 const SUMMARIZER_PROMPT = `You write ONE short note (max 60 words) at the end of a conversation between a user and "orbit" (a small desk robot). It is shown to orbit when it next speaks to them.
