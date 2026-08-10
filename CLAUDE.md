@@ -143,6 +143,16 @@ demand by a Gemini summarizer; the **Perception Studio** console
 
 ## Conventions
 
+- **NEVER match phrases to infer intent — that needs an explicit sign-off.**
+  This is an LLM system: deciding *what someone meant* ("did they ask me to do
+  something later?", "is this belief about the robot's own health?") is
+  JUDGMENT, and judgment belongs to a model. Code owns MECHANICS — scheduling,
+  dedup, gates, clocks, storage. A regex over natural language doing a model's
+  job is brittle by construction: it misses the phrasing nobody enumerated, and
+  it fails silently. If you think you need one anyway, **ask first and get an
+  explicit yes**, then record it in [docs/stupid-hacks.md](docs/stupid-hacks.md)
+  with what it costs. Matching a LITERAL, specified string is not this — a wake
+  word ("hey orbit") *is* the spec, not an inference about meaning.
 - **This is a PUBLIC repo.** Never commit anything sensitive — no secrets, API
   keys, or tokens (those live in `.env` / `local.properties`, gitignored), and
   no personal identifiers either: real phone numbers, personal emails, live

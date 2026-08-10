@@ -10,7 +10,7 @@ import Database from 'better-sqlite3';
 import { BeliefStore } from './belief.js';
 import {
   scheduleErrand, dueErrandsFor, completeErrand, windowOpensAt, errandOf,
-  confirmCandidates, markAsked, askedAt, STALE_AFTER_MS, CONFIRM_MIN_AGE_MS, readErrandRequest,
+  confirmCandidates, markAsked, askedAt, STALE_AFTER_MS, CONFIRM_MIN_AGE_MS,
 } from './errands.js';
 import { admitTold, admit } from './admission.js';
 
@@ -120,85 +120,19 @@ test('confirm candidates are the bot OWN guesses, thin and settled', () => {
   assert.equal(confirmCandidates(s, BOT, later + H).length, 0, 'asked once, never nagged again');
 });
 
-// ── the deterministic backstop: what the WORDS asked for ───────────────────
+// ── two writers, one row ───────────────────────────────────────────────────
 
-test('readErrandRequest pulls the errand out of a plain request', () => {
-  assert.deepEqual(readErrandRequest('Hey orbit, remind me in 7 minutes to take the bread out.', 7),
-    { claim: 'take the bread out', minutes: 7 });
-  assert.deepEqual(readErrandRequest('remind me tomorrow morning to call mum'),
-    { claim: 'call mum', window: 'tomorrow morning' });
-  // no time said at all → the soonest sensible window, not an invented one
-  assert.deepEqual(readErrandRequest('remind me to water the plants'),
-    { claim: 'water the plants', window: 'soon' });
-  // "instead" is how a correction is phrased; it isn't part of the errand
-  assert.deepEqual(readErrandRequest('actually remind me in 5 minutes to test the alarm instead', 5),
-    { claim: 'test the alarm', minutes: 5 });
-});
-
-test('readErrandRequest stays out of the way of everything else', () => {
-  assert.equal(readErrandRequest('what do you see right now'), null);
-  assert.equal(readErrandRequest('do you remember my birthday?'), null);
-  assert.equal(readErrandRequest('that reminds me of a story'), null, 'not a request');
-  assert.equal(readErrandRequest('remind me'), null, 'nothing to be reminded OF');
-  assert.equal(readErrandRequest(undefined), null);
-});
-
-test('readErrandRequest catches a JOB with a clock on it, not just "remind me"', () => {
-  // the shape the rename is for: an errand that is not a reminder at all
-  assert.deepEqual(readErrandRequest('check the stock market in ten minutes and tell me', 10),
-    { claim: 'check the stock market and tell me', minutes: 10 },
-    'the finding-out part is KEPT — it is the job');
-  assert.deepEqual(readErrandRequest('Hey orbit, in 5 minutes let me know if the washing is done', 5),
-    { claim: 'let me know if the washing is done', minutes: 5 });
-  // recurring, with no minutes spoken
-  const every = readErrandRequest('every morning ask me what I am working on');
-  assert.equal(every?.repeat, 'daily');
-  assert.match(every!.claim, /ask me what i am working on/i, 'the time phrase is stripped, the job is not');
-  // a named coarse window works the same way
-  assert.deepEqual(readErrandRequest('tomorrow morning tell me the weather'),
-    { claim: 'tell me the weather', window: 'tomorrow morning' });
-});
-
-test('recurrence is read in CODE, in both shapes', () => {
-  // shape 1 — "every night remind me to X". Leaving `repeat` to the model made
-  // this a coin flip; the words are unambiguous, so the code reads them.
-  const nightly = readErrandRequest('every night remind me to wind the clock');
-  assert.equal(nightly?.repeat, 'daily');
-  assert.equal(nightly?.claim, 'wind the clock');
-  // weekly is a different word, and must not be flattened to daily
-  assert.equal(readErrandRequest('every monday remind me to put the bins out')?.repeat, 'weekly');
-  assert.equal(readErrandRequest('every week remind me to check the oil')?.repeat, 'weekly');
-  // shape 2
-  assert.equal(readErrandRequest('every evening ask me how the day went')?.repeat, 'daily');
-  // and a one-off stays a one-off
-  assert.equal(readErrandRequest('remind me to call mum')?.repeat, undefined);
-});
-
-test('the broadened shape does NOT fire on ordinary talk', () => {
-  // a clock but nothing aimed at the bot
-  assert.equal(readErrandRequest('the train leaves in ten minutes', 10), null);
-  assert.equal(readErrandRequest('I am making tea in five minutes', 5), null);
-  // aimed at the bot but no clock
-  assert.equal(readErrandRequest('tell me a joke'), null);
-  assert.equal(readErrandRequest('let me know what you think'), null);
-  // someone narrating their OWN plan, both signals present
-  assert.equal(readErrandRequest("I'll check the news in ten minutes and tell you", 10), null,
-    'first person is not a request');
-  assert.equal(readErrandRequest('we can look at it tomorrow morning and let me know'), null);
-  // a QUESTION is never a request to schedule something
-  assert.equal(readErrandRequest('did you tell me to check the news in ten minutes?', 10), null);
-  assert.equal(readErrandRequest('can you tell me what happened tomorrow morning?'), null);
-});
-
-test('the backstop and the model produce ONE errand, not two', () => {
+test('the judge and the tool produce ONE errand, not two', () => {
+  // An errand has two possible writers: the conversing model's `errand` tool,
+  // and the post-turn judge that records it whether or not the model called
+  // anything (errand-judge.ts). Both firing must MERGE, or every reminder the
+  // model does remember to set would land twice.
   const s = store();
-  // the words land first, in code
-  const req = readErrandRequest('remind me in 7 minutes to take the bread out', 7)!;
-  const a = scheduleErrand(s, { botId: BOT, ...req }, 'utterance', NOW);
+  const a = scheduleErrand(s, { botId: BOT, claim: 'take the bread out', minutes: 7 }, 'tool:errand', NOW);
   assert.equal(a.updated, false);
-  // …then the model calls the tool with its own wording of the same thing
-  const b = scheduleErrand(s, { botId: BOT, claim: 'to take the bread out', minutes: 7 }, 'tool:remind', NOW);
-  assert.equal(b.updated, true, 'merged into the one the words created');
+  // …then the judge records its own wording of the same thing
+  const b = scheduleErrand(s, { botId: BOT, claim: 'to take the bread out', minutes: 7 }, 'judge', NOW);
+  assert.equal(b.updated, true, 'merged into the existing row');
   assert.equal(b.id, a.id);
   assert.equal(s.list({ botId: BOT }).filter((x) => /bread/.test(x.claim)).length, 1);
 });

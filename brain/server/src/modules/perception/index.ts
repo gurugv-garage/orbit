@@ -44,9 +44,11 @@ import { localEmbedder, localEmbedStatus } from './memory/local-embedder.js';
 import { rankBeliefs, passiveSlice, renderBeliefSlice, type RankHints, type Ranked } from './memory/ranker.js';
 import { admitTold, admitExtracted, parseExtraction, pruneBelowGate, IMPORTANCE_GATE, EXTRACT_SYSTEM } from './memory/admission.js';
 import {
-  scheduleErrand, errandOf, historyOf, clearErrand, readErrandRequest, makeDueNow,
+  scheduleErrand, errandOf, historyOf, clearErrand, makeDueNow,
   dueErrandsFor, completeErrand,
 } from './memory/errands.js';
+import { errandJudgePrompt, parseErrandJudgment } from './memory/errand-judge.js';
+import { parseClock, msUntilNext } from '../../tasks/_harness/clock.js';
 import type { DueErrand } from './memory/errand-runner.js';
 import { MemoryMaintenance } from './memory/maintenance.js';
 import { apply as applyCuratorPlan, type CuratorPlan } from './memory/curator.js';
@@ -496,10 +498,14 @@ export interface MemoryApi {
    *  once its (coarse) window opens. errands.ts explains why this is not a task. */
   setErrand(r: { botId: string; claim: string; subject?: string; window?: string; minutes?: number; repeat?: 'daily' | 'weekly' | null; actor: string }):
     { id: string; dueAt: number; updated: boolean };
-  /** Create the errand the WORDS asked for, without waiting for the model to
-   *  call anything. null when the utterance wasn't a reminder request. */
-  errandFromUtterance(botId: string, utterance: string, minutes?: number | null):
-    { id: string; dueAt: number; updated: boolean; claim: string } | null;
+  /**
+   * Did this exchange contain a request to do something later? A cheap model
+   * decides (memory/errand-judge.ts) and code records the result — so an errand
+   * lands whether or not the conversing model remembered to call the tool.
+   * Runs AFTER the turn: null when there was no errand in it.
+   */
+  errandFromTurn(botId: string, utterance: string, reply: string):
+    Promise<{ id: string; dueAt: number; updated: boolean; claim: string } | null>;
   /** Errands whose time has come — one indexed read, called on a short timer by
    *  the errand runner (errand-runner.ts). */
   dueErrands(botId: string, now?: number): DueErrand[];
@@ -1320,12 +1326,29 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           id: b.id, claim: b.claim, window: errandOf(b)!.window, ...historyOf(beliefs, botId, b.id),
         })),
         deliverErrand: (botId, id) => completeErrand(beliefs, botId, id),
-        errandFromUtterance: (botId, utterance, minutes) => {
-          const req = readErrandRequest(utterance, minutes);
-          if (!req) return null;
-          const out = scheduleErrand(beliefs, { botId, ...req }, 'utterance');
+        errandFromTurn: async (botId, utterance, reply) => {
+          if (!utterance.trim()) return null;
+          const nowLocal = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
+          const raw = await geminiText(errandJudgePrompt(utterance, reply, nowLocal), botId, 'errand-judge',
+            'gemini-2.5-flash-lite').catch(() => '');
+          const j = parseErrandJudgment(raw);
+          if (!j) return null;
+          // MECHANICS from here: a clock time becomes a delay, and scheduling,
+          // dedup and expiry are the store's job — the model only judged.
+          let minutes = j.minutes;
+          if (minutes == null && j.at) {
+            const clock = parseClock(j.at);
+            if (clock) minutes = Math.round(msUntilNext(clock, 'Asia/Kolkata') / 60_000);
+          }
+          const out = scheduleErrand(beliefs, {
+            botId, claim: j.claim, subject: j.subject,
+            window: minutes != null ? undefined : j.when, minutes,
+            repeat: j.repeat ?? null,
+          }, 'judge');
           embedSoon(botId, out.id);
-          return { ...out, claim: req.claim };
+          console.log(`[errand] ${botId}: judged an errand from the turn — "${j.claim.slice(0, 60)}"`
+            + ` (${out.updated ? 'updated' : 'new'})`);
+          return { ...out, claim: j.claim };
         },
       };
       // The CONDUCTOR's `consolidation` behaviour flips this (memory-v2 §4.10):

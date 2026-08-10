@@ -262,91 +262,12 @@ export function completeErrand(store: BeliefStore, botId: string, id: string, no
  * score" — one requires finding something out).
  */
 
-/** Aimed at the listener — the signal that separates an instruction to the bot
- *  from someone narrating their own plans. */
-const DIRECTED = /\b(tell|ask|ping|text|message|wake|show|remind)\s+(me|us)\b|\blet\s+(me|us)\s+know\b/i;
-/** "I'll check the news in ten minutes and tell you" is not a request. */
-const FIRST_PERSON = /^(i|we)\b|^i'(ll|m|ve)\b/i;
-/** A recurrence a person actually says out loud. Read in CODE, not left to the
- *  model: "every night remind me to wind the clock" is unambiguous, and relying
- *  on the tool call to carry `repeat` made recurrence a coin-flip (caught by
- *  validate-errands the run after the tool was renamed). */
-const RECURRING = /\bevery\s+(morning|evening|night|day|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
-/** daily vs weekly, from the same phrase. */
-function repeatOf(t: string): 'daily' | 'weekly' | null {
-  const m = RECURRING.exec(t);
-  if (!m) return null;
-  return /^(week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i.test(m[1] ?? '')
-    ? 'weekly' : 'daily';
-}
-/** time phrases stripped from a shape-2 claim — the schedule is a column, not prose */
-const TIME_PHRASE = new RegExp(
-  '\\b(in\\s+(a|an|another|\\d+|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|half)'
-  + '\\s*(an\\s+)?(hour|hours|minute|minutes|min|mins|sec|secs|second|seconds)?)\\b'
-  + `|\\b(${WINDOWS.join('|')})\\b`
-  + '|\\bevery\\s+\\w+\\b', 'gi');
-
-/** "at 7:20", "at 7:20pm", "at 19:20" → minutes from now, or null. Read in code
- *  for the same reason the delay is: the model rounds a spoken time to a vague
- *  bucket, and the person cared about the number. */
-export function spokenClockMinutes(utterance: string | undefined, now = Date.now()): number | null {
-  if (!utterance) return null;
-  const m = /\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/i.exec(utterance);
-  if (!m) return null;
-  const clock = parseClock(m[1]!);
-  if (!clock) return null;
-  // bare "at 7" with no am/pm and no minutes is far more often a typo'd word
-  // than a time — require either minutes or a meridiem.
-  if (!/[:apm]/i.test(m[1]!)) return null;
-  return Math.round(msUntilNext(clock, ERRAND_TZ, new Date(now)) / 60_000);
-}
-
-export function readErrandRequest(utterance: string | undefined, spokenMinutes?: number | null):
-{ claim: string; minutes?: number; window?: string; repeat?: 'daily' | 'weekly' | null } | null {
-  if (!utterance) return null;
-  const t = utterance.trim().replace(/^(hey|ok|okay|hi)[ ,]+\w+[ ,]*/i, '');
-  // A QUESTION is never a request to schedule something ("did you remind me to
-  // call mum?"), and it is the cheapest false positive to rule out.
-  if (/\?\s*$/.test(t)) return null;
-
-  const window = WINDOWS.find((w) => t.toLowerCase().includes(w));
-
-  // ── shape 1: "remind me … to X" ───────────────────────────────────────────
-  if (/\bremind (me|us|him|her|them)\b/i.test(t)) {
-    // everything after the LAST "to " is the thing to do — "remind me in 5 minutes
-    // to take the bread out" and "remind me to call mum tomorrow" both land right.
-    const m = t.match(/\bto\s+(.+)$/i);
-    let claim = (m?.[1] ?? '').trim().replace(/[.!?]+$/, '').replace(/\s+instead$/i, '').trim();
-    if (claim.length < 3) return null;
-    claim = claim.charAt(0).toLowerCase() + claim.slice(1);
-    const repeat = repeatOf(t);
-    const mins = spokenMinutes ?? spokenClockMinutes(t);
-    // a coarse window only if one was actually named — otherwise leave it to the
-    // caller's default rather than inventing a time nobody said
-    if (mins) return { claim, minutes: mins, ...(repeat ? { repeat } : {}) };
-    return { claim, window: window ?? 'soon', ...(repeat ? { repeat } : {}) };
-  }
-
-  // ── shape 2: a job with a clock on it, aimed at the bot ───────────────────
-  const recurring = repeatOf(t);
-  const clockMins = spokenMinutes ?? spokenClockMinutes(t);
-  if (clockMins == null && !window && !recurring) return null;
-  if (!DIRECTED.test(t)) return null;
-  if (FIRST_PERSON.test(t)) return null;
-
-  const claim = t.replace(TIME_PHRASE, ' ')
-    .replace(/\s*,\s*/g, ', ').replace(/\s{2,}/g, ' ')
-    .replace(/^[,\s]+|[,\s]+$/g, '').replace(/[.!]+$/, '')
-    .replace(/\band\s*$/i, '').trim();
-  if (claim.length < 6) return null;   // nothing left worth storing
-  const out: { claim: string; minutes?: number; window?: string; repeat?: 'daily' | 'weekly' | null } = {
-    claim: claim.charAt(0).toLowerCase() + claim.slice(1),
-  };
-  if (recurring) out.repeat = recurring;
-  if (clockMins) out.minutes = clockMins;
-  else out.window = window ?? 'soon';
-  return out;
-}
+// The "did they ask for an errand?" question used to be answered HERE, by a pile
+// of regexes over the raw words (readErrandRequest, DIRECTED, FIRST_PERSON,
+// TIME_PHRASE, spokenClockMinutes…). It is a JUDGEMENT, not a mechanic, so it
+// moved to a model — errand-judge.ts, and docs/stupid-hacks.md §1 for what the
+// regexes cost. What is left in this file is all mechanics: scheduling maths,
+// dedup, expiry, occurrence history.
 
 // ─────────────────────────── the other kind of errand ───────────────────────
 

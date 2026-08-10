@@ -621,33 +621,28 @@ sessions carrying those calls (`POST /api/brain/:bot/session/end`). If a session
 ever survives that cannot be retired, an alias is the honest fix; it should not
 be the reflex.
 
-**Two writes, deliberately.** The model calls the `errand` tool, AND the words
-are read in code (`readErrandRequest`) as the turn starts. Measured live, the
-model sets the reminder most of the time and the rest of the time says "You got
-it!" — or even "it's already updated for 5 minutes" — and calls nothing, which
-is a promise that silently never happens. Same failure `remember_face` exists to
-prevent, same answer: code performs the write, the model only phrases it. Dedup
-merges the two into one errand and keeps the model's better wording. Validated
-by `npm run validate:errands` against a live Brain: 30/30 cases across five
-consecutive runs, covering minute delays, hour delays, worded delays, coarse
-windows, recurrence, and update-in-place.
+**Two writers, deliberately.** The conversing model can call the `errand` tool,
+and a JUDGE runs after every user turn regardless
+(`memory/errand-judge.ts`). Measured live, the conversing model sets it most of
+the time and the rest of the time says "You got it!" and calls nothing — a
+promise that silently never happens. So the write does not depend on it: a cheap
+model is shown the exchange and decides whether an errand was asked for, what
+the job is and when it is due; code owns the scheduling maths, dedup, `valid_to`
+and the clock. Both writers firing produces ONE row, because asking again
+updates in place.
 
-The backstop reads TWO shapes, both deliberately narrow because a false errand
-nobody asked for is worse than a missed one they can repeat:
+The judge runs AFTER the turn (so it costs the reply no latency — an errand is
+for later by definition) and sees the bot's own reply as well as the person's
+words, so "I'll remind you to water the plants this evening" is evidence it
+weighs.
 
-1. `remind me/us/him/her/them … to X` — stereotyped and unambiguous.
-2. A job with a clock on it, aimed at the listener: a time ("in ten minutes",
-   "tomorrow morning", "every morning") **and** a clause addressed to the bot
-   ("… and tell me", "let me know", "ask me"). This is "check the stock market
-   in ten minutes and tell me", which shape 1 cannot see at all. The whole
-   sentence is kept as the job, minus the time phrase — paraphrasing it here
-   would throw away the part the model needs later.
-
-   Guarded against the obvious false positives: a question is never a request
-   ("did you tell me to check the news in ten minutes?"), first person is
-   someone narrating their own plan ("I'll check the news and tell you"), and
-   both signals must be present — "the train leaves in ten minutes" and "tell
-   me a joke" each have only one.
+This replaced a set of regexes that tried to answer the same question by
+matching phrasings, which missed anything nobody had enumerated and failed
+silently — "the plants need watering this evening, set that up" recorded
+nothing while the bot said "Got it!". See
+[stupid-hacks.md](../stupid-hacks.md) for why that shape of fix is banned
+without a sign-off. Verified live: that sentence, a spoken "in 7 minutes", a
+"every morning" recurrence, and a plain question (correctly declined).
 
 **Stored `kind`.** New rows write `kind:'errand'`; rows written before the
 rename say `'reminder'` and are still read (`errandOf`, and the due-errand SQL

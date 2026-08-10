@@ -51,7 +51,6 @@ import type { FaceToolsApi, PerceptionGroundingApi, MemoryApi } from '../percept
 import { gesturesFromConfig } from '../bodylink/motion.js';
 import { buildSystemPrompt, buildTurnContext, stripTurnContext, MOOD_TAG_RE, MOVE_TAG_RE, stripMoodTag } from './prompt.js';
 import { wantsVision } from './vision-intent.js';
-import { spokenDelayMinutes } from './tools.js';
 import { SpeechGate } from './speech-gate.js';
 import { decideThought, type SessionState } from './thought-router.js';
 import { ConversationState, type AdmitTrace, type ConvTransition } from './conversation-state.js';
@@ -743,6 +742,7 @@ export class BotBrainSession {
       }
       if (this.#latestReq !== req) return; // superseded while still queued
       await this.#runTurn(req);
+      this.#judgeErrand(req);            // after the reply — costs it no latency
     })();
     this.#running = run;
     try {
@@ -750,6 +750,28 @@ export class BotBrainSession {
     } finally {
       if (this.#running === run) this.#running = undefined;
     }
+  }
+
+  /**
+   * Did this exchange contain a request to do something later? A cheap model
+   * decides and code records it (memory/errand-judge.ts), so a promise lands
+   * whether or not the conversing model remembered to call `errand` — measured
+   * live, it often says "You got it!" and calls nothing.
+   *
+   * Deliberately AFTER the turn and not awaited: an errand is for later by
+   * definition, so it must not cost the reply a millisecond. The judge is shown
+   * the bot's own reply too, so "I'll remind you to…" counts as evidence.
+   */
+  #judgeErrand(req: TurnRequest): void {
+    if ((req.trigger.kind ?? 'user') !== 'user') return;   // self-thoughts aren't requests
+    const said = this.#spokenSentences.join(' ').trim();
+    const memory = this.#d.getMemory?.();
+    if (!memory) return;
+    void memory.errandFromTurn(this.bot, req.trigger.text, said)
+      .then((made) => {
+        if (made) this.#d.log?.(`[brain] ${this.bot}: errand ${made.updated ? 'updated' : 'recorded'} — "${made.claim}"`);
+      })
+      .catch((err) => this.#d.log?.(`[brain] ${this.bot}: errand judge failed (ignored): ${String(err).slice(0, 120)}`));
   }
 
   /** Inject a station-originated (task) turn into this bot's lane. The turn only
@@ -1146,18 +1168,6 @@ export class BotBrainSession {
     // so a stale replay transport can never survive into a real turn.
     this.#replayStreamFn = req.replay ? makeReplayStreamFn(req.replay) : undefined;
     this.#triggerText = req.trigger.text;
-    // ERRAND BACKSTOP (errands.ts): if the words plainly asked to be reminded,
-    // record it NOW in code. The model sets it most of the time and the rest of
-    // the time announces it without calling anything — and a promise that
-    // silently never happens is the worst outcome available. If it does call the
-    // tool, dedup merges the two and keeps its better wording.
-    if ((req.trigger.kind ?? 'user') === 'user') {
-      try {
-        const made = this.#d.getMemory?.()?.errandFromUtterance(
-          this.bot, req.trigger.text, spokenDelayMinutes(req.trigger.text));
-        if (made) this.#d.log?.(`[brain] ${this.bot}: errand ${made.updated ? 'updated' : 'recorded'} from the utterance — "${made.claim}"`);
-      } catch (err) { this.#d.log?.(`[brain] ${this.bot}: errand backstop failed (ignored): ${String(err)}`); }
-    }
     this.#triggerKind = req.trigger.kind || 'user';
     this.#triggerVia = req.trigger.via;
     this.#triggerWindow = req.trigger.window;

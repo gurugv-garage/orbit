@@ -543,32 +543,6 @@ function fmtBelief(b: Belief): string {
  * conditionally (empty when the memory facade isn't wired), mirroring the Slack/
  * WhatsApp tool sets. Every tool maps to a natural agent intent.
  */
-/**
- * Read an explicit delay out of what the person SAID — "in 10 minutes", "in 2
- * mins", "in an hour", "in a couple of hours".
- *
- * This exists because the model will not stop rounding. Told to use `minutes`
- * for a spoken number, it twice chose the vaguer `when: 'soon'` instead and
- * threw the number away; two rewrites of the tool description did not move it.
- * The number is right there in the utterance, and a regex reads it perfectly —
- * so code owns the clock and the model is left owning the only judgment that
- * actually needs it: what to bring up. Returns null when no delay was spoken,
- * which is the common case.
- */
-export function spokenDelayMinutes(utterance: string | undefined): number | null {
-  if (!utterance) return null;
-  const t = utterance.toLowerCase();
-  const words: Record<string, number> = {
-    a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15,
-    twenty: 20, thirty: 30, half: 0.5, couple: 2, few: 3,
-  };
-  const m = t.match(/\bin\s+(?:a\s+)?(\d+|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|half|couple|few)\s*(?:of\s+)?(min|mins|minute|minutes|hour|hours|hr|hrs)\b/);
-  if (!m) return null;
-  const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : words[m[1]!];
-  if (!n || !Number.isFinite(n)) return null;
-  const mins = /^h/.test(m[2]!) ? n * 60 : n;
-  return mins > 0 && mins <= 24 * 60 ? Math.round(mins) : null;
-}
 
 export function buildMemoryTools(
   bot: string, getMemory: () => MemoryApi | undefined, getUtterance: () => string | undefined = () => undefined,
@@ -595,24 +569,22 @@ export function buildMemoryTools(
     args: { claim: string; when?: string; at?: string; minutes?: number; repeat?: string; subject?: string },
   ) => {
     if (!args.claim?.trim()) throw new Error('nothing to do — the job was empty');
-    // `when` is free text, so READ IT rather than requiring an exact label. The
-    // model says "in 30 minutes" far more often than "soon", and a strict enum
-    // turned that into a hard validation failure the user heard as "I couldn't
-    // set that reminder".
+    // `when` is free text, so a value that is not one of the windows is ACCEPTED
+    // rather than refused — it was an enum, and the model's "in 30 minutes" (what
+    // people actually say) failed validation, which the user heard as "I couldn't
+    // set that reminder". An imprecise window is fine here: the post-turn judge
+    // (errand-judge.ts) reads the real timing out of the exchange and updates this
+    // same row in place moments later.
     const whenRaw = args.when?.trim();
     const whenWindow = whenRaw && (S.ERRAND_WINDOWS as readonly string[]).includes(whenRaw.toLowerCase())
       ? whenRaw.toLowerCase() : undefined;
-    const whenDelay = !whenWindow ? spokenDelayMinutes(whenRaw) : null;
-    // What was SAID wins over what the model passed: it rounds "in 7 minutes"
-    // to "soon" and loses the number the person cared about.
-    const spoken = spokenDelayMinutes(getUtterance());
     // A CLOCK TIME ("at 7:20pm") becomes a delay in minutes — the same field the
     // rest of the path already understands. This used to require a whole
     // background task (`remind-at`), which competed with this tool for the same
     // sentences and won about half the time.
     const atClock = args.at ? parseClock(args.at) : null;
     const atMinutes = atClock ? Math.round(msUntilNext(atClock, ERRAND_TZ) / 60_000) : null;
-    const minutes = spoken ?? atMinutes ?? whenDelay ?? args.minutes;
+    const minutes = atMinutes ?? args.minutes;
     // A window nobody can parse is still better than a refusal: an errand with a
     // vague time beats a promise that was never recorded.
     const window = minutes != null ? undefined : whenWindow ?? (whenRaw ? 'soon' : undefined);
@@ -626,7 +598,7 @@ export function buildMemoryTools(
     // Say the WINDOW back, not a timestamp: the honesty of this mechanism is
     // that it's approximate, and a precise-sounding confirmation would promise
     // something it doesn't do.
-    const whenSaid = atMinutes != null && spoken == null && whenDelay == null ? `at ${args.at}`
+    const whenSaid = atMinutes != null ? `at ${args.at}`
       : minutes != null ? `in about ${Math.round(minutes)} minutes` : window;
     return textResult(out.updated
       ? `Moved that one — I'll do it ${whenSaid}${args.repeat ? `, ${args.repeat}` : ''} instead. [${out.id.slice(0, 8)}]`

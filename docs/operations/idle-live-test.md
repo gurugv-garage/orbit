@@ -104,9 +104,10 @@ npm run validate:errand-raise          # sets one by voice, brings its window
 ```
 Expect `✓ the errand was raised and retired` + `✓ the bot actually said it: "…"`,
 and `[errand] <bot>: raised …` in the station log. Note the harness waits for the
-errand's schedule to STOP MOVING before backdating it — an utterance writes the
-errand twice (a deterministic backstop at turn start, then the model's own tool call
-a few seconds later), and backdating between the two silently reschedules it.
+errand's schedule to STOP MOVING before backdating it — an utterance can write the
+errand twice (the model's `errand` tool during the turn, then the post-turn judge
+correcting the timing in place), and backdating between the two silently
+reschedules it.
 `npm run validate:errands` covers the setting half (windows, "in 7 minutes",
 recurring, update-in-place).
 
