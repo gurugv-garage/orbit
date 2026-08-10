@@ -13,18 +13,20 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { wantsVision, VISION_SEMANTIC_THRESHOLD } from './vision-intent.js';
-import { isVisionIntent } from './prompt.js';
 
 const haveModel = existsSync(fileURLToPath(new URL('../../../models/embed/minilm-l6-v2.onnx', import.meta.url)));
 
-test('the regex tier still decides on its own phrasings', () => {
-  assert.ok(isVisionIntent('what do you see'));
-  assert.ok(isVisionIntent('describe this'));
-  assert.ok(isVisionIntent('what am I holding'));
-  assert.ok(!isVisionIntent('move your head left'));
-  assert.ok(!isVisionIntent('remind me to call mum'));
+test('the exemplars cover what the retired regex used to catch alone', { skip: !haveModel }, async () => {
+  // The regex tier was removed on 2026-08-10 after measuring that semantic
+  // alone caught 19/19 with no false positives — but only once exemplars were
+  // added for the "describe / photo / recognise" cluster, which had been
+  // scoring 0.33-0.39. These are those cases: if an exemplar edit drops them
+  // back under the bar, the gate silently stops attaching frames for them.
+  for (const t of ['describe this', 'take a picture', 'recognise this', 'what do you see']) {
+    const r = await wantsVision(t);
+    assert.ok(r.wants, `"${t}" should attach a frame (scored ${r.score.toFixed(3)})`);
+  }
 });
-
 test('semantic tier catches LOOKs the regex has no keyword for', { skip: !haveModel }, async () => {
   for (const t of ['is anyone else in the room', 'did I leave my keys on the desk', 'how many are there']) {
     const r = await wantsVision(t);
@@ -42,10 +44,10 @@ test('movement commands and ordinary chat still get no frame', { skip: !haveMode
   }
 });
 
-test('the tiers are OR, and the score is always reported', { skip: !haveModel }, async () => {
+test('one tier now, and the score rides every decision', { skip: !haveModel }, async () => {
   const r = await wantsVision('what do you see');
   assert.ok(r.wants);
-  assert.equal(r.via, 'regex', 'the cheap tier wins when both would fire');
-  assert.ok(r.score > 0, 'but the semantic score is still reported, so it can be tuned from traces');
+  assert.equal(r.via, 'semantic', 'the regex tier is gone');
+  assert.ok(r.score > 0, 'the score is reported so the threshold can be tuned from traces');
   assert.deepEqual(await wantsVision('  '), { wants: false, via: 'none', score: 0 });
 });

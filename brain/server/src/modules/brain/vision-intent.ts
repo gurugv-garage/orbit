@@ -4,18 +4,22 @@
  * always-present image and start ignoring movement commands, so the frame is
  * withheld unless it's wanted).
  *
- * TWO TIERS, the same shape the belief ranker uses:
+ * SEMANTIC ONLY: cosine against a small set of exemplar phrases, using the
+ * in-process embedder (~5ms, local, free).
  *
- *   1. the REGEX (prompt.ts `isVisionIntent`) — a hand-tuned keyword
- *      disjunction ported from the Android app. High precision, kept as-is.
- *   2. SEMANTIC — cosine against a small set of exemplar phrases, using the
- *      in-process embedder (~5ms). This exists because the regex only knows the
- *      phrasings someone thought of: "is anyone else in the room", "does this
- *      look right to you", "did I leave my keys on the desk" and "how many are
- *      there" all mean LOOK, and all miss it.
+ * There WAS a regex tier in front of this — a keyword disjunction ported from
+ * the Android app — and it was removed on 2026-08-10 with the numbers to back
+ * it. Measured over 19 look-requests and 14 negatives
+ * (src/dev/probe-vision-intent.ts): regex alone caught 13/19, semantic alone
+ * caught 16/19, and the three the regex uniquely saved ("describe this" 0.389,
+ * "take a picture" 0.330, "recognise this" 0.336) were a cluster the exemplars
+ * simply did not name. Adding three exemplars for them took semantic alone to
+ * 19/19 with zero false positives — so the regex was covering a gap in the
+ * exemplar list, not a gap in the method.
  *
- * OR, never AND: the semantic tier only ever ADDS frames the regex missed, so a
- * cold or broken embedder degrades exactly to today's behaviour.
+ * That matters beyond this file: an exemplar GENERALISES ("snap a photo of
+ * this" rides "take a picture of this"), where the keyword list only ever knew
+ * the phrasings someone thought to type. See docs/stupid-hacks.md.
  *
  * A false positive costs an image the model may fixate on — the very thing the
  * gate prevents — so the threshold is deliberately conservative and the score
@@ -25,14 +29,13 @@
 
 import { localEmbedder } from '../perception/memory/local-embedder.js';
 import { cosine } from '../perception/memory/belief.js';
-import { isVisionIntent } from './prompt.js';
 
 /**
  * What "look at this" sounds like, in the phrasings the regex does NOT cover.
  * Kept short and concrete: exemplars are the model here, so a vague one ("tell
  * me about it") drags the whole boundary toward everyday chat.
  */
-const EXEMPLARS = [
+export const EXEMPLARS = [
   'what do you see right now',
   'describe what is in front of you',
   'what am I holding in my hand',
@@ -47,6 +50,13 @@ const EXEMPLARS = [
   'what is on the table over there',
   'does this look right to you',
   'is the light on in the room',
+  // the three clusters the retired regex used to cover alone (measured: without
+  // these, "describe this" 0.389, "take a picture" 0.330 and "recognise this"
+  // 0.336 all fall under the bar). Exemplars GENERALISE where the regex's
+  // keyword list did not — "snap a photo of this" rides the same seed.
+  'describe this thing for me',
+  'take a picture of this',
+  'do you recognise this',
 ];
 
 /**
@@ -88,25 +98,28 @@ export async function warmVisionIntent(): Promise<void> {
   return warming;
 }
 
-export interface VisionIntent { wants: boolean; via: 'regex' | 'semantic' | 'none'; score: number }
+export interface VisionIntent { wants: boolean; via: 'semantic' | 'none'; score: number }
 
 /**
- * Decide, and say WHY. `score` is reported even when the regex already matched,
- * so the traces carry the data needed to move the threshold later.
+ * Decide, and say WHY. The score rides every decision so the threshold can be
+ * moved from real turns rather than from taste.
+ *
+ * A failed embed means NO FRAME. That is the safe direction: an unwanted frame
+ * is the exact harm this gate exists to prevent (vision models fixate on an
+ * always-present image and start ignoring movement commands), and the person can
+ * simply ask again.
  */
 export async function wantsVision(text: string): Promise<VisionIntent> {
   const t = (text ?? '').trim();
   if (!t) return { wants: false, via: 'none', score: 0 };
-  const byRegex = isVisionIntent(t);
 
   let score = 0;
   try {
     if (!vectors) await warmVisionIntent();
     const v = vectors ? await localEmbedder().embed(t) : null;
     if (v && vectors) score = Math.max(...vectors.map((e) => cosine(v, e)));
-  } catch { /* embedder cold or broken → the regex alone decides, as before */ }
+  } catch { /* embedder cold or broken → no frame this turn */ }
 
-  if (byRegex) return { wants: true, via: 'regex', score };
   if (score >= VISION_SEMANTIC_THRESHOLD) return { wants: true, via: 'semantic', score };
   return { wants: false, via: 'none', score };
 }

@@ -228,21 +228,3 @@ export function buildSystemPrompt(opts: { persona?: string; self?: string; conte
   return p;
 }
 
-/**
- * True when the utterance is about what the bot can SEE — the gate for
- * attaching the camera frame (vision models fixate on an always-present
- * image and ignore movement commands). Ported from BotAgent.VISION_INTENT;
- * applied brain-side now (the phone attaches the frame to turn-request, the
- * brain decides whether the model sees it).
- */
-const VISION_INTENT = new RegExp(
-  String.raw`\b(see|seeing|seen|watch|view|camera|picture|image|photo|` +
-  String.raw`describe|recogni[sz]e|look at|looking at|what colou?r|how do i look|` +
-  String.raw`what('?s| is| are| do you| are you| am i)\s.*\b(this|that|in front|holding|` +
-  String.raw`wearing|here|around|me)|who('?s| is)\s)`,
-  'i',
-);
-
-export function isVisionIntent(text: string): boolean {
-  return VISION_INTENT.test(text);
-}

@@ -13,6 +13,26 @@
  * Pure + unit-tested against a fixture table (stop-intent.test.ts); the
  * caller (brain index.ts, the busy branch) applies it BEFORE queueing and
  * turns a match into the tap-interrupt path (abort + open listening).
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * MATCHING PHRASES TO INFER INTENT IS BANNED IN THIS CODEBASE (CLAUDE.md
+ * Conventions, docs/stupid-hacks.md). This file is an EXPLICITLY SIGNED-OFF
+ * exception — signed off by the repo owner, 2026-08-10 — for one reason:
+ *
+ *   It is a REFLEX. The person says "stop" while the bot is mid-reply, and the
+ *   decision has to land inside the gap before the next sentence plays. A model
+ *   call to ask "was that a stop?" costs an API round-trip on EVERY utterance —
+ *   almost none of which are stops — and is too slow at the one moment it
+ *   matters. It is known best-effort, and tuned for precision over recall: a
+ *   missed stop costs one more sentence, a false stop eats a real reply.
+ *
+ * DO NOT USE THIS AS A PRECEDENT. It is signed off because of that latency
+ * constraint, not because phrase-matching is acceptable when convenient.
+ * Anything that can afford a model call — anything off the speak-interrupt path
+ * — must use one. Read docs/stupid-hacks.md before copying this shape; the
+ * usual result of this reasoning is the `isVisionIntent` entry, which is listed
+ * there as wrong and slated for removal.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 
 /** Multi-word stop phrases folded to single tokens before the token scan.
