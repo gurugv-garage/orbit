@@ -175,6 +175,21 @@ export function historyOf(store: BeliefStore, botId: string, id: string): { time
   return { times: total, lastAt: recent[0]?.at ?? null };
 }
 
+/**
+ * Bring an errand's window forward so it is due NOW.
+ *
+ * Exists for testing delivery without waiting out a window — the alternative is
+ * a test that takes half an hour, which means a test nobody runs. It is a REAL
+ * reschedule through the ordinary payload, not a bypass: everything downstream
+ * behaves exactly as it does for an errand whose time has genuinely come.
+ */
+export function makeDueNow(store: BeliefStore, botId: string, id: string, now = Date.now()): boolean {
+  const b = store.get(botId, id);
+  const r = b ? reminderOf(b) : null;
+  if (!b || !r) return false;
+  return store.updateErrand(botId, id, { value: { ...r, dueAt: now - 1_000 } });
+}
+
 /** CANCEL an errand outright — the row and every trace of it. "Stop reminding
  *  me" should leave nothing that can resurface (store.clear). */
 export function clearReminder(store: BeliefStore, botId: string, id: string): boolean {

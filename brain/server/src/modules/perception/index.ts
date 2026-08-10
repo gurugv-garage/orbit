@@ -43,7 +43,7 @@ import {
 import { localEmbedder, localEmbedStatus } from './memory/local-embedder.js';
 import { rankBeliefs, passiveSlice, renderBeliefSlice, type RankHints, type Ranked } from './memory/ranker.js';
 import { admitTold, admitExtracted, parseExtraction, pruneBelowGate, IMPORTANCE_GATE, EXTRACT_SYSTEM } from './memory/admission.js';
-import { scheduleReminder, reminderOf, historyOf, clearReminder, readReminderRequest } from './memory/errands.js';
+import { scheduleReminder, reminderOf, historyOf, clearReminder, readReminderRequest, makeDueNow } from './memory/errands.js';
 import { MemoryMaintenance } from './memory/maintenance.js';
 import { apply as applyCuratorPlan, type CuratorPlan } from './memory/curator.js';
 import { startGateWatcher, type RaisedThought } from './attention/gate-watcher.js';
@@ -1792,6 +1792,16 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
           }))
           .sort((a, b) => a.dueAt - b.dueAt);
         json(res, 200, { errands: rows, now });
+        return true;
+      }
+      // POST /memory/errands/:id/due-now?bot=X → bring the window forward, so
+      // delivery can be tested without waiting one out (src/dev/validate-errand-raise.ts).
+      const dueNowM = subPath.match(/^\/memory\/errands\/([^/]+)\/due-now$/);
+      if (dueNowM && req.method === 'POST') {
+        const bot = new URL(req.url ?? '', 'http://x').searchParams.get('bot') ?? '';
+        const id = beliefs.resolveId(bot, decodeURIComponent(dueNowM[1]!));
+        const ok = !!(id && makeDueNow(beliefs, bot, id));
+        json(res, ok ? 200 : 404, { ok });
         return true;
       }
       // DELETE /memory/errands/:id?bot=X → cancel outright. Hard delete, not the

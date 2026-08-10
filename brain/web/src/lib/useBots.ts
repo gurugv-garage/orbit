@@ -37,11 +37,15 @@ export function useNow(intervalMs = 1000): number {
 }
 
 export function relTime(ts: number, now: number): string {
-  const s = Math.max(0, Math.round((now - ts) / 1000));
+  // FUTURE times read forwards. The clamp used to floor everything ahead of now
+  // to zero, so an errand expiring in 40 hours rendered as "just now" — the
+  // reading is not merely imprecise, it is the opposite of the truth.
+  const ahead = ts > now;
+  const s = Math.round(Math.abs(now - ts) / 1000);
   if (s < 2) return 'just now';
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  return `${Math.floor(s / 3600)}h ago`;
+  const say = s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m`
+    : s < 86_400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86_400)}d`;
+  return ahead ? `in ${say}` : `${say} ago`;
 }
 
 /** Humanize a millisecond duration knob/value: 300000 → "5m", 3600000 → "1h". The one

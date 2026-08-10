@@ -22,7 +22,8 @@
     "whatsapp:check": "tsx src/dev/whatsapp-check.ts",
     "e2e:console-tasks": "node src/dev/e2e-console-tasks.mjs",
     "bench:cli": "tsx src/modules/bench/cli.ts",
-    "validate:errands": "tsx src/dev/validate-errands.ts"
+    "validate:errands": "tsx src/dev/validate-errands.ts",
+    "validate:errand-raise": "tsx src/dev/validate-errand-raise.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "^0.79.1",

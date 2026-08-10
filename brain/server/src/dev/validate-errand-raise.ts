@@ -1,0 +1,143 @@
+/**
+ * LIVE VALIDATION of the half that actually delivers: does the idle loop RAISE a
+ * due errand, speak it, and retire it?
+ *
+ *     npx tsx src/dev/validate-errand-raise.ts [bot]
+ *
+ * The setting path (does the tool fire, does the store hold the right thing) is
+ * covered by validate-errands.ts. This is the other half, and it was the last
+ * thing still unproven — the first live reminder went unraised for eight hours
+ * because quiet hours silenced it, and nothing caught that but a person looking
+ * at the console.
+ *
+ * Waiting for the natural cycle is a terrible test loop: idle-moods only runs
+ * once the conductor sees five minutes of quiet, then picks every 3–8 minutes.
+ * So this drives the SAME task the conductor drives, through the ordinary task
+ * REST, with its intervals turned down — no special debug path, nothing that can
+ * pass here and fail in production.
+ */
+
+import { loadDotEnv } from '../core/env.js';
+
+loadDotEnv(new URL('../../../.env', import.meta.url).pathname, false);
+
+const BOT = process.argv[2] ?? 'dock-redmi';
+const BASE = 'http://localhost:8099';
+const TAG = Math.random().toString(36).slice(2, 6);
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const api = async <T>(path: string, init?: RequestInit): Promise<T> =>
+  (await fetch(`${BASE}${path}`, init)).json() as Promise<T>;
+
+interface Errand { id: string; claim: string; window: string; due: boolean; times: number }
+const errands = () => api<{ errands: Errand[] }>(`/api/perception/memory/errands?bot=${BOT}`).then((r) => r.errands);
+
+async function say(text: string) {
+  await fetch(`${BASE}/api/brain/${BOT}/debug/hear`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
+  });
+}
+
+/** Did the bot actually SAY it? The errand turn is tagged `via: errand:<id>`. */
+async function spokenFor(id: string): Promise<string | null> {
+  const sessions = await api<Array<{ sessionId: string; source: string }>>('/api/observability/sessions');
+  const sid = sessions.find((s) => s.source === BOT)?.sessionId;
+  if (!sid) return null;
+  const s = await api<{ turns: Array<{ trigger: { via?: string }; steps?: Array<{ text?: string }> }> }>(
+    `/api/observability/sessions/${sid}`);
+  const turn = s.turns.reverse().find((t) => (t.trigger.via ?? '').includes(`errand:${id.slice(0, 8)}`));
+  return turn ? (turn.steps ?? []).map((x) => x.text ?? '').join(' ').trim() : null;
+}
+
+async function main() {
+  if (!(await fetch(`${BASE}/api/bots`).then((r) => r.ok).catch(() => false))) {
+    console.error(`no station at ${BASE}`); process.exit(1);
+  }
+  console.log(`\nvalidating errand DELIVERY on ${BOT} · run tag "${TAG}"\n`);
+
+  // 1. set one the ordinary way, then bring its window forward so it is due now.
+  //    (Backdating is the only shortcut here — the alternative is waiting.)
+  await say(`Hey orbit, remind me in 30 minutes to rotate the ${TAG} tyres.`);
+  let errand: Errand | undefined;
+  for (let i = 0; i < 30 && !errand; i++) {
+    errand = (await errands()).find((e) => e.claim.toLowerCase().includes(TAG));
+    if (!errand) await sleep(2_000);
+  }
+  if (!errand) { console.error('✗ the errand was never set — the setting path is broken, not delivery'); process.exit(1); }
+  console.log(`  set: "${errand.claim}" (${errand.window})`);
+
+  await api(`/api/perception/memory/errands/${errand.id}/due-now?bot=${BOT}`, { method: 'POST' });
+  const due = (await errands()).find((e) => e.id === errand!.id);
+  if (!due?.due) { console.error('✗ could not bring the window forward'); process.exit(1); }
+  console.log('  window brought forward — it is due now');
+
+  // 2. Let the CONDUCTOR run it, impatiently.
+  //
+  //    Starting the task by hand does not work and the reason matters: the
+  //    conductor owns idle-moods, and the moment a turn is active its rule says
+  //    'off', so it kills any instance it finds — including one a test started
+  //    ten seconds earlier ([exit] code=null). So the test tunes the conductor
+  //    instead of fighting it. That is also the more faithful path: the task
+  //    ends up started the same way it is in real life.
+  const before = await api<{ entries: Array<{ key: string; value: unknown }> }>('/api/config');
+  const prior = before.entries.find((e) => e.key === 'conductor')?.value ?? {};
+  const tuned = {
+    ...(prior as Record<string, unknown>),
+    [BOT]: {
+      ...(((prior as Record<string, unknown>)[BOT] as Record<string, unknown>) ?? {}),
+      moods: {
+        enabled: true, activateAfterMs: 0,       // no five-minute wait for the idle window
+        bitMinMs: 3_000, bitMaxMs: 5_000,        // cycle in seconds, not minutes
+        quietStartHour: 0, quietEndHour: 0,      // quiet hours are tested in picker.ts
+      },
+    },
+  };
+  const restore = async () => {
+    await fetch(`${BASE}/api/config`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ conductor: prior }),
+    }).catch(() => {});
+  };
+  await fetch(`${BASE}/api/config`, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ conductor: tuned }),
+  });
+  console.log('  conductor tuned — it will start idle-moods as soon as the turn settles');
+
+  // WAIT FOR QUIET before starting the clock. The conductor stops idle-moods
+  // whenever a turn is active, so a run begun while the bot is still speaking
+  // (the previous run's reminder, say) watches its task get killed on spawn and
+  // reports a failure that is entirely the harness's own doing.
+  for (let i = 0; i < 40; i++) {
+    const p = await api<{ state?: string }>(`/api/brain/${BOT}/profile`).catch(() => ({ state: undefined }));
+    if (p.state === 'idle') break;
+    await sleep(3_000);
+  }
+
+  // 3. it should raise it, speak it, and retire it (a one-shot is done once told)
+  let raised = false;
+  for (let i = 0; i < 70 && !raised; i++) {
+    await sleep(3_000);
+    raised = !(await errands()).some((e) => e.id === errand!.id);
+  }
+  // The turn is enqueued when the errand is marked raised, but the LLM takes a
+  // few seconds more — checking immediately reports a failure that isn't one.
+  let said: string | null = null;
+  for (let i = 0; i < 15 && !said; i++) { said = await spokenFor(errand.id); if (!said) await sleep(3_000); }
+
+  console.log('');
+  console.log(`  ${raised ? '✓' : '✗'} the errand was raised and retired`);
+  console.log(`  ${said ? '✓' : '✗'} the bot actually said it${said ? `: "${said.slice(0, 90)}"` : ''}`);
+
+  // 4. clean up: put the conductor back exactly as it was, clear our errand
+  await restore();
+  for (const e of await errands()) {
+    if (e.claim.toLowerCase().includes(TAG)) {
+      await fetch(`${BASE}/api/perception/memory/errands/${e.id}?bot=${BOT}`, { method: 'DELETE' }).catch(() => {});
+    }
+  }
+  console.log('  cleaned up\n');
+  process.exit(raised && said ? 0 : 1);
+}
+
+void main();

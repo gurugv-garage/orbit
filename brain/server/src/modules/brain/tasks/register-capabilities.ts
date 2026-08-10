@@ -159,11 +159,19 @@ export function buildCapabilityRegistry(d: CapabilityDeps): CapabilityRegistry {
     op: 'think', requires: 'voice',
     describe: 'await this.request("think", {text, coalesceKey?}) → { ok } — enqueue a self-thought '
       + 'the brain will speak in its own words (deferred while a user is talking; '
-      + 'rate-floored station-side to one per 5 min per bot)',
+      + 'rate-floored station-side to one per 5 min per bot, unless {promised:true} — '
+      + 'for something the person actually asked to be told, which the floor must not eat)',
     when: 'a RARE spoken bit — say something unprompted, grounded in what the bot currently knows',
     handler: (ctx, args) => {
+      // A PROMISE IS NOT CHATTER. The floor exists so the bot doesn't muse every
+      // few minutes; an errand someone explicitly asked for is the opposite of
+      // spontaneous, and floor-ing it means a reminder is silently never spoken
+      // (found by validate-errand-raise.ts — the raise returned ok:false and the
+      // errand simply stayed pending). Self-limiting: a due errand is delivered
+      // once and then retires or advances.
+      const promised = args.promised === true;
       const at = lastThinkAt.get(ctx.bot) ?? 0;
-      if (Date.now() - at < THINK_FLOOR_MS) return { ok: false, reason: 'rate-floored' };
+      if (!promised && Date.now() - at < THINK_FLOOR_MS) return { ok: false, reason: 'rate-floored' };
       const text = String(args.text ?? '').trim();
       if (!text) return { ok: false, reason: 'empty text' };
       lastThinkAt.set(ctx.bot, Date.now());

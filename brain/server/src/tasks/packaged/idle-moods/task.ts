@@ -15,7 +15,7 @@
  */
 import { Task, runTask, type TaskManifest } from '../../_harness/index.js';
 import { BITS, thoughtPrompt, reminderPrompt, confirmPrompt, type Bit } from './bits.js';
-import { inQuietHours, pickBit, type MoodCfg } from './picker.js';
+import { inQuietHours, mayRaiseErrand, pickBit, type MoodCfg } from './picker.js';
 
 export const manifest = {
   name: 'idle-moods',
@@ -106,6 +106,15 @@ class IdleMoodsTask extends Task {
       const msSinceConversation = activateAfterMs + (now - startedAt);
 
       // ── ERRANDS FIRST (errands.ts) ─────────────────────────────────────────
+      // QUIET HOURS vs A THING SOMEONE ASKED FOR. Suppressing chatter at night is
+      // right; suppressing an errand is not — the first one this ever ate was
+      // "remind me to go to sleep", set at 22:01 and due at 22:16, which is
+      // precisely a night-time request. It sat unraised for eight hours.
+      //
+      // So during quiet hours an errand is raised only when someone is plainly
+      // still up: conversation within the last ERRAND_AWAKE_MS. That cannot wake
+      // a sleeping house — there has to have been a voice recently — and it
+      // delivers the 10pm reminder while the person who asked is still there.
       // Memory can have something for the bot to raise: a reminder whose window
       // has opened, or a belief it is unsure of and could just ask about. These
       // are the reason someone asked for a light-weight alternative to tasks, so
@@ -113,7 +122,7 @@ class IdleMoodsTask extends Task {
       // speak-gate, which exists to stop musing too often and would otherwise
       // sit on a reminder for an hour. Quiet hours still apply: nothing here is
       // worth waking the house for.
-      if (!inQuietHours(new Date().getHours(), cfg.quietStartHour, cfg.quietEndHour)) {
+      if (mayRaiseErrand(new Date().getHours(), msSinceConversation, cfg)) {
         const errand = await this.raiseErrand().catch((e) => {
           console.log(`[mood] errand check failed (ignored): ${String(e).slice(0, 90)}`);
           return false;
@@ -227,7 +236,8 @@ class IdleMoodsTask extends Task {
       this.status(`errand due: ${e.claim.slice(0, 40)}`);
       const ok = await this.request<{ ok: boolean }>('think', {
         text: reminderPrompt(e.claim, e.window, { times: e.times, lastAt: e.lastAt }),
-        coalesceKey: 'errand', via: `errand:${e.id.slice(0, 8)}`,
+        // promised: they asked for this one — the anti-chatter floor must not eat it
+        promised: true, coalesceKey: 'errand', via: `errand:${e.id.slice(0, 8)}`,
       }).then((r) => !!r?.ok).catch(() => false);
       // Only mark it delivered if the brain actually took the thought — a
       // deferred or rate-floored one must come round again, not vanish.
