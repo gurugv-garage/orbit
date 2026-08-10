@@ -426,44 +426,6 @@ async function trimSpanDigest(records: SnapshotRecord[]): Promise<string> {
   } catch { return ''; }
 }
 
-/**
- * Extract durable BELIEFS from an aged-out span and admit them (memory-v2 §4.2).
- * The summarizer's second output — same trim pass as the digest, one checkpoint.
- *
- * v2 changes two things about what leaves this function: the model scores an
- * IMPORTANCE alongside confidence (so "asked me what time it is" can be certain
- * AND worthless, and gets dropped at the gate instead of becoming a permanent
- * belief), and every candidate carries the span's LINEAGE, so `inspect_memory`
- * can name the perception a claim came from instead of calling it something the
- * user said. The prompt, the gate, and the direction rules all live in
- * memory/admission.ts — testable without a station.
- *
- * Best-effort and non-throwing: a failure must never block trim/compression.
- */
-async function extractBeliefsFromSpan(records: SnapshotRecord[], store: BeliefStore): Promise<number> {
-  try {
-    const raw = records.filter((r) => r.source?.kind !== 'summary');
-    if (raw.length < 3) return 0; // too thin to yield a durable belief
-    const botId = raw[0]!.botId;
-    const transcript = stitch(raw);
-    const out = await geminiText(
-      `${EXTRACT_SYSTEM}\n\n=== PERCEPTION TIMELINE (span) ===\n${transcript}\n\n=== JSON ===`,
-      botId, 'belief-extract',
-    );
-    // LINEAGE: the span's own records (capped) — coarse but honest. Asking the
-    // model for per-claim evidence would bloat the prompt for a precision we
-    // don't need; what matters is that the trail exists at all.
-    const lineage: LineageEdge[] = raw.slice(-8).map((r) => ({
-      sourceKind: 'snapshot', sourceId: `${r.source.kind}@${r.interval.from}`,
-    }));
-    const tally = admitExtracted(store, botId, parseExtraction(out), lineage);
-    if (tally.rejected) {
-      console.log(`[memory] ${botId}: extraction admitted ${tally.stored} new / ${tally.reinforced} reinforced`
-        + ` / ${tally.revised} revised, dropped ${tally.rejected} below the bar`);
-    }
-    return tally.stored + tally.revised;
-  } catch { return 0; }
-}
 
 /** The live PerceptionGroundingApi (set when the perception module inits). */
 export function getPerceptionGrounding(): PerceptionGroundingApi | undefined {
@@ -1162,11 +1124,44 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         const keyframes = wantKf
           ? snapshots.keyframesInWindow(fromIso, toIso, Number(process.env.PERCEPTION_SUMMARY_MAX_KEYFRAMES ?? 4))
           : undefined;
-        const result = await summarize(recs, { windowFromIso: fromIso, keyframes });
+        // WHAT IT ALREADY BELIEVES rides along, so the summarizer can say nothing
+        // rather than say it again. Cheap: subject + claim only, newest first.
+        const known = beliefs.list({ botId, limit: 80 })
+          .map((b) => (b.subject ? `${b.subject}: ${b.claim}` : b.claim));
+        const result = await summarize(recs, { windowFromIso: fromIso, keyframes, known });
         // Only update the BACKGROUND grounding (lastSummary) when this is a background-
         // scope summary. A tight "right now" read (force_get_current, ~6s window) must
         // NOT overwrite the 60s background sense — it's a momentary answer, not the
         // ongoing context — so it passes cache:false.
+        // MEMORIES the summarizer noticed while writing the brief — no extra call,
+        // it rides the one that was happening anyway. Only on the BACKGROUND pass
+        // (cache !== false): a tight "right now" read is a momentary answer, not a
+        // stretch worth mining. Best effort by design — admission still applies the
+        // ordinary gates, and a miss costs nothing because the next window comes
+        // round in a minute.
+        if (!result.error && opts?.cache !== false) {
+          const lineage: LineageEdge[] = recs.slice(-8).map((r) => ({
+            sourceKind: 'snapshot', sourceId: `${r.source.kind}@${r.interval.from}`,
+          }));
+          let stored = 0;
+          for (const m of result.memories ?? []) {
+            try {
+              const out = admitTold(beliefs, {
+                botId, claim: m.claim, subject: m.subject,
+                type: (BELIEF_TYPES as readonly string[]).includes(m.type ?? '') ? m.type as BeliefType : undefined,
+                lineage,
+              }, 'summarizer');
+              if ('id' in out && out.id) { stored++; embedSoon(botId, out.id); }
+            } catch { /* one bad memory must not cost the others */ }
+          }
+          // ALWAYS say what happened. Logging only when something was stored made
+          // "the model saw nothing worth remembering", "everything was already
+          // known" and "the reply was not JSON" all look identical: silence.
+          const offered = result.memories?.length ?? 0;
+          console.log(`[memory] ${botId}: summarizer offered ${offered}, stored ${stored}`
+            + (result.replyUnparsed ? ' (reply was NOT JSON — brief recovered from raw text)' : '')
+            + (offered > stored ? ' (rest already known / below the bar)' : ''));
+        }
         if (result.summary && !result.error && opts?.cache !== false) {
           lastSummary.set(botId, {
             botId, text: result.summary,
@@ -1400,8 +1395,12 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
 
       // Durable perception retention + SELF-COMPRESSION (§7c). The ONE summarizer pass, at trim,
       // per closed clock-hour, produces TWO outputs (apart from each other, one checkpoint):
-      //   ① trimSpanDigest       → a durable span-summary (COMPRESSES the timeline; replaces aged raw)
-      //   ② extractBeliefsFromSpan → durable BELIEFS into the store (gated + deduped, memory-v2 §4.2)
+      //   ① trimSpanDigest → a durable span-summary (COMPRESSES the timeline; replaces aged raw)
+      // Durable BELIEFS are NOT mined here any more. They used to be a second
+      // hourly call (extractBeliefsFromSpan) over the same speech the rolling
+      // summarizer had already read; that job now rides the rolling summary
+      // itself, which costs no extra call and lands a fact within a minute
+      // instead of within an hour.
       // `summarizeSpan` failing keeps the raw for a retry (no hole); extraction is best-effort
       // (the digest is the contract). Interval env-tunable (accelerate for tests).
       //
@@ -1412,7 +1411,6 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         selfCompressAndTrim(
           Date.now(),
           (records) => trimSpanDigest(records),
-          (records) => extractBeliefsFromSpan(records, beliefs).then(() => {}),
         )
           .then((touched) => { if (touched.length) console.log(`[perception] retention self-compress+trim: ${touched.join(',')}`); })
           .catch((err) => console.error('[perception] retention trim failed', err));

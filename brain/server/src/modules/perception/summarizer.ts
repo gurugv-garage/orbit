@@ -207,7 +207,68 @@ const SYSTEM = [
   'Ground every claim in the data; never invent people, objects, or topics. Be specific',
   'and concrete (real topics, real actions) over vague ("some activity"). 2-4 sharp',
   'sentences. Reasonable inference about state/intent is welcome; fabrication is not.',
+  '',
+  '── SECOND JOB: MEMORIES ────────────────────────────────────────────────────',
+  'While you are reading this stretch, pick out anything DURABLE worth remembering.',
+  'This is BEST EFFORT and it rides the brief you are already writing — missing one',
+  'is fine, inventing one is not. An empty list is the normal answer.',
+  '',
+  'Record only the OBVIOUS: a name, a preference or habit someone stated, a',
+  'relationship, where something is kept, a date that matters. It must be something a',
+  'person plainly SAID — in speech addressed to the robot, not overheard chatter, not',
+  'read off the VISION guesses, not inferred by you.',
+  '',
+  'Do NOT record:',
+  '  • anything in ALREADY KNOWN below, or a reworded version of it. Say nothing rather',
+  '    than say it again.',
+  '  • anything whose moment has passed — a countdown, "I am about to…", a plan for an',
+  '    evening now over, a task already done. If it will not still be true and useful',
+  '    next week, skip it.',
+  '  • the room, the furniture, the scenery, or the robot itself.',
+  '  • a guess. If you are not sure they said it, leave it out.',
+  '',
+  '── OUTPUT ──────────────────────────────────────────────────────────────────',
+  'Answer with JSON and nothing else:',
+  '  {"brief": "the 2-4 sentences above", "memories": []}',
+  'Each memory is {"subject": "guru", "claim": "keeps his bicycle in the back shed",',
+  '"type": "fact"}. `type` is one of: person, preference, fact, event, place, trait.',
+  'Omit `subject` when it is not about a particular person.',
 ].join('\n');
+
+/**
+ * Read the summarizer's reply: `{brief, memories}`.
+ *
+ * FALLS BACK to treating the whole reply as the brief. The brief is load-bearing
+ * — it is the robot's situational read, shown in the console and fed into every
+ * turn — so a model that ignores the JSON contract must still produce a working
+ * summary, just without memories that round.
+ */
+export function parseSummaryReply(raw: string): { brief: string; memories: NoticedMemory[]; parsed: boolean } {
+  const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  const start = text.indexOf('{');
+  if (start >= 0) {
+    try {
+      const o = JSON.parse(text.slice(start, text.lastIndexOf('}') + 1)) as
+        { brief?: unknown; memories?: unknown };
+      if (typeof o.brief === 'string' && o.brief.trim()) {
+        const mem: NoticedMemory[] = [];
+        for (const m of Array.isArray(o.memories) ? o.memories : []) {
+          const r = m as Record<string, unknown>;
+          const claim = typeof r.claim === 'string' ? r.claim.trim() : '';
+          if (claim.length < 4) continue;                    // too thin to be a fact
+          mem.push({
+            claim,
+            ...(typeof r.subject === 'string' && r.subject.trim()
+              ? { subject: r.subject.trim().toLowerCase() } : {}),
+            ...(typeof r.type === 'string' && r.type.trim() ? { type: r.type.trim().toLowerCase() } : {}),
+          });
+        }
+        return { brief: o.brief.trim(), memories: mem, parsed: true };
+      }
+    } catch { /* not JSON — fall through */ }
+  }
+  return { brief: text, memories: [], parsed: false };
+}
 
 /** One identity line's readable "who @where" (debounced upstream of the model). */
 function identityLabel(r: SnapshotRecord): string {
@@ -372,8 +433,21 @@ export function stitch(records: SnapshotRecord[], windowFromIso?: string): strin
   return lines.join('\n');
 }
 
+/** A durable fact the summarizer noticed while writing the brief. Best effort:
+ *  it rides the call that was happening anyway, so a missed one costs nothing. */
+export interface NoticedMemory {
+  subject?: string;
+  claim: string;
+  type?: string;
+}
+
 export interface SummaryResult {
   summary: string;
+  /** durable facts worth storing, if any (see SYSTEM "SECOND JOB"). */
+  memories?: NoticedMemory[];
+  /** the reply did not follow the {brief, memories} contract — the brief was
+   *  recovered from raw text, so memories could not be read this round. */
+  replyUnparsed?: boolean;
   model: string;
   withKeyframes: boolean;
   counts: { vision: number; speech: number; identity: number; emotion: number; bodymotion: number; keyframes: number };
@@ -388,7 +462,12 @@ export interface SummaryResult {
  */
 export async function summarize(
   records: SnapshotRecord[],
-  opts: { keyframes?: string[]; model?: string; windowFromIso?: string } = {},
+  opts: {
+    keyframes?: string[]; model?: string; windowFromIso?: string;
+    /** what the bot ALREADY believes — so the model can say nothing rather than
+     *  say it again. Rendered into the prompt, capped by the caller. */
+    known?: string[];
+  } = {},
 ): Promise<SummaryResult> {
   const key = geminiKey();
   const model = opts.model || summaryModel.value;   // live, not the import-time value
@@ -406,8 +485,11 @@ export async function summarize(
   if (!key) { result.error = 'no GEMINI_API_KEY'; return result; }
   if (records.length === 0) { result.summary = '(no perception data in this window)'; return result; }
 
+  const known = opts.known?.length
+    ? `\n\n=== ALREADY KNOWN (do not record these again) ===\n${opts.known.slice(0, 80).map((k) => `- ${k}`).join('\n')}`
+    : '';
   const parts: Array<Record<string, unknown>> = [
-    { text: `${SYSTEM}\n\n=== PERCEPTION TIMELINE (window) ===\n${transcript}\n\n=== SUMMARY ===` },
+    { text: `${SYSTEM}\n\n=== PERCEPTION TIMELINE (window) ===\n${transcript}${known}\n\n=== JSON ===` },
   ];
   if (opts.keyframes?.length) {
     parts.push({ text: '\nRepresentative keyframes from the window (in order):' });
@@ -426,7 +508,14 @@ export async function summarize(
     // bot — it's the rollup `source`). Best-effort; skipped if usage is absent.
     const botId = records[0]?.botId;
     if (botId) reportGeminiCost(botId, model, 'summary', data?.usageMetadata, Date.now());
-    result.summary = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '(empty)';
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+    const parsed = parseSummaryReply(raw);
+    result.summary = parsed.brief || '(empty)';
+    if (parsed.memories.length) result.memories = parsed.memories;
+    // Distinguish "the model saw nothing worth remembering" from "the model
+    // ignored the JSON contract" — both look like zero memories otherwise, and a
+    // silent format regression would be invisible.
+    if (!parsed.parsed) result.replyUnparsed = true;
   } catch (e) {
     result.error = (e as Error).message;
   }
