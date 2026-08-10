@@ -1,5 +1,5 @@
 /**
- * # remind-after
+ * # test-timer
  * Remind the user once, after a delay (e.g. "in 5 minutes").
  *
  * run() waits, then notifies, then finishes. `delay` is a duration string
@@ -9,8 +9,8 @@
 import { Task, runTask, type TaskManifest } from '../../_harness/index.js';
 
 export const manifest = {
-  name: 'remind-after',
-  description: 'ONE-SHOT reminder: remind the user once after a delay, then stop. Use for "remind me in N minutes / in an hour / shortly".',
+  name: 'test-timer',
+  description: 'TEST FIXTURE for the tasks console — NOT a reminder. If someone asks to be reminded of something, or asks you to do anything later, use the `errand` tool instead: a task is for work that RUNS, not for telling someone something at a time. Waits one delay, notifies once, then stops.',
   params: [
     { name: 'message', type: 'string', required: true },
     { name: 'delay', type: 'duration', required: true },

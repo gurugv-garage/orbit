@@ -84,8 +84,18 @@ async function main() {
   }
   console.log(`  schedule settled (dueAt stable at ${new Date(lastDueAt).toLocaleTimeString()})`);
 
-  await api(`/api/perception/memory/errands/${errand.id}/due-now?bot=${BOT}`, { method: 'POST' });
-  const due = (await errands()).find((e) => e.id === errand!.id);
+  // BACKDATE, THEN HOLD IT THERE. Settling above makes the second write unlikely,
+  // not impossible: a slow turn can land the model's tool call after the schedule
+  // looked stable, which silently pushes the window back out and the errand then
+  // never comes due. Re-assert rather than trusting one POST.
+  let due: Errand | undefined;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await api(`/api/perception/memory/errands/${errand.id}/due-now?bot=${BOT}`, { method: 'POST' });
+    await sleep(2_000);
+    due = (await errands()).find((e) => e.id === errand!.id);
+    if (due?.due) break;
+    console.log(`  (the schedule moved again — re-applying, attempt ${attempt + 2})`);
+  }
   if (!due?.due) { console.error('✗ could not bring the window forward'); process.exit(1); }
   console.log('  window brought forward — it is due now');
 
@@ -133,10 +143,23 @@ async function main() {
   }
 
   // 3. it should raise it, speak it, and retire it (a one-shot is done once told)
+  //
+  //    The errand clock defers while the bot is mid-conversation, which is
+  //    correct — and means a run started on the heels of the previous one can
+  //    spend its first stretch waiting for `followup` to lapse. Report what is
+  //    actually blocking rather than just timing out, so a slow pass is
+  //    distinguishable from a broken one.
   let raised = false;
+  let stillDue = 0;
   for (let i = 0; i < 70 && !raised; i++) {
     await sleep(3_000);
-    raised = !(await errands()).some((e) => e.id === errand!.id);
+    const rows = await errands();
+    raised = !rows.some((e) => e.id === errand!.id);
+    if (!raised && i > 0 && i % 20 === 0) {
+      const state = await api<{ state?: string }>(`/api/brain/${BOT}/profile`).catch(() => ({ state: '?' }));
+      stillDue = rows.filter((e) => e.id === errand!.id && e.due).length;
+      console.log(`  … ${i * 3}s: still pending (due=${stillDue > 0}, bot=${state.state})`);
+    }
   }
   // The turn is enqueued when the errand is marked raised, but the LLM takes a
   // few seconds more — checking immediately reports a failure that isn't one.

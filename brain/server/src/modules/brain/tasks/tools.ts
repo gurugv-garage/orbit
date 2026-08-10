@@ -97,7 +97,10 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
   };
 
   const list = tool('list_tasks',
-    'List available background TASK definitions you can run, AND this bot\'s currently running task instances (id, definition, state). Browse this before writing a new task — reuse an existing one when it fits.',
+    'List available background TASK definitions you can run, AND this bot\'s currently running task '
+    + 'instances (id, definition, state). Browse this before writing a new task — reuse an existing '
+    + 'one when it fits. NOT for reminders: anything of the form "tell me X later" / "remind me" / '
+    + '"at 7pm" / "every morning" is the `errand` tool, not a task.',
     { type: 'object', properties: {} },
     async () => {
       const defs = await loadAllTaskDefs(roots);
@@ -116,7 +119,10 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
     });
 
   const run = tool('run_task',
-    'Start (instantiate) an existing task definition as a background process on this bot. Provide values for the definition\'s params; if you don\'t have a required value, ASK the user first rather than guessing. Returns the new instanceId.',
+    'Start (instantiate) an existing task definition as a background process on this bot. Provide '
+    + 'values for the definition\'s params; if you don\'t have a required value, ASK the user first '
+    + 'rather than guessing. Returns the new instanceId. Do NOT start a task to remind someone of '
+    + 'something — that is the `errand` tool.',
     {
       type: 'object',
       properties: {
@@ -171,7 +177,7 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
     {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'short kebab-case name, e.g. "watch-mug" or "remind-bath"' },
+        name: { type: 'string', description: 'short kebab-case name, e.g. "watch-mug" or "poll-inbox"' },
         description: { type: 'string', description: 'one line describing what it does (for reuse discovery)' },
         goal: { type: 'string', description: 'a few lines of plain-English goal (becomes the doc-comment)' },
         params: {
@@ -194,7 +200,7 @@ export function buildTaskTools(d: TaskToolDeps): AgentTool<any>[] {
         },
         body: { type: 'string', description: 'the JavaScript body of `async run() { … }` — the actual task logic, using `this`' },
         status: { type: 'string', description: 'a JS expression for getStatus() (e.g. `` `waiting ${this.params.delay}` ``); optional' },
-        model: { type: 'string', description: `OPTIONAL — the model this task's OWN reasoning (this.ask/this.agent/vision) runs on. ONLY set it if the task actually calls an LLM; omit entirely for a plain reminder/timer/watcher with no this.ask. Pick from this bot's allowed task models (${allowedTaskModels().join(', ')}) trading SPEED (a tight camera loop wants the fastest) vs ACCURACY (a careful judgement wants the strongest). Omit = the bot's default model.` },
+        model: { type: 'string', description: `OPTIONAL — the model this task's OWN reasoning (this.ask/this.agent/vision) runs on. ONLY set it if the task actually calls an LLM; omit entirely for a plain timer/watcher with no this.ask. Pick from this bot's allowed task models (${allowedTaskModels().join(', ')}) trading SPEED (a tight camera loop wants the fastest) vs ACCURACY (a careful judgement wants the strongest). Omit = the bot's default model.` },
       },
       required: ['name', 'description', 'body'],
     },

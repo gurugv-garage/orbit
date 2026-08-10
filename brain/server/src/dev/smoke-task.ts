@@ -6,7 +6,7 @@
  * the instance state from REST. Proves the wire→speak chain with a real server.
  *
  *   npm run start                       # station up (another shell)
- *   npm run smoke:task                  # default: remind-every every 3s, 3 times
+ *   npm run smoke:task                  # default: test-ticker every 3s, 3 times
  *   npm run smoke:task -- count-then-report '{"target":3}'
  */
 import { WebSocket } from 'ws';
@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 const WS_URL = process.env.STATION_WS ?? 'ws://localhost:8099/ws';
 const HTTP = process.env.STATION_HTTP ?? 'http://localhost:8099';
 const BOT = process.env.SMOKE_BOT ?? 'smoke-task';
-const DEF = process.argv[2] ?? 'remind-every';
+const DEF = process.argv[2] ?? 'test-ticker';
 // PARAMS only applies to the REST-start path; --say mode uses argv[3] as the utterance.
 const PARAMS = DEF === '--say' ? {} : JSON.parse(process.argv[3] ?? '{"message":"drink water","interval":"3s"}');
 

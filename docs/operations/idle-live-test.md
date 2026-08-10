@@ -28,6 +28,12 @@ quiet moments.
 
 ### Errands are NOT run from here (and used to be)
 
+An **errand** is anything someone asked the bot to do later, in their own words —
+"remind me to call mum", "check the stock market in ten minutes and tell me",
+"every morning ask what I'm working on". A reminder is the simplest kind, not the
+category. The model records one with the `errand` tool; at trigger time the stored
+words are handed back and it decides then how to carry them out.
+
 Errands live on their own clock —
 [errand-runner.ts](../../brain/server/src/modules/perception/memory/errand-runner.ts),
 every ~20 s, station-side — and fire whether or not the bot is idle.

@@ -38,6 +38,35 @@ async function errands(): Promise<Errand[]> {
   return ((await r.json()) as { errands: Errand[] }).errands;
 }
 
+/**
+ * Did any `errand` TOOL CALL fail this run?
+ *
+ * The reason this exists: the tool's `when` was an enum, the model sent
+ * `when: "in 30 minutes"`, and the call was refused by schema validation — but
+ * the deterministic utterance backstop recorded the errand anyway, so every
+ * check in this file passed while the bot was telling the user out loud that it
+ * could not set the reminder. An outcome-only harness cannot see that. This can.
+ */
+async function toolFailuresSince(startedAt: number): Promise<string[]> {
+  const sessions = await fetch(`${BASE}/api/observability/sessions`).then((r) => r.json())
+    .catch(() => []) as Array<{ sessionId: string; source: string }>;
+  const sid = sessions.find((s) => s.source === BOT)?.sessionId;
+  if (!sid) return [];
+  const s = await fetch(`${BASE}/api/observability/sessions/${sid}`).then((r) => r.json())
+    .catch(() => ({ turns: [] })) as { turns: Array<{ at?: number; steps?: Array<{ toolCalls?: Array<{ name?: string; result?: unknown; error?: unknown }> }> }> };
+  const bad: string[] = [];
+  for (const t of s.turns ?? []) {
+    if (typeof t.at === 'number' && t.at < startedAt) continue;
+    for (const st of t.steps ?? []) {
+      for (const tc of st.toolCalls ?? []) {
+        const text = String(tc.error ?? tc.result ?? '');
+        if (/validation failed|not found|must be equal to one of/i.test(text)) bad.push(text.slice(0, 160));
+      }
+    }
+  }
+  return bad;
+}
+
 async function say(text: string): Promise<void> {
   await fetch(`${BASE}/api/brain/${encodeURIComponent(BOT)}/debug/hear`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
@@ -100,6 +129,7 @@ async function main() {
   const health = await fetch(`${BASE}/api/bots`).then((r) => r.ok).catch(() => false);
   if (!health) { console.error(`no station at ${BASE} — start it first`); process.exit(1); }
   console.log(`\nvalidating errands on ${BOT} · run tag "${TAG}"\n`);
+  const startedAt = Date.now();
 
   const results: Array<{ name: string; ok: boolean; detail: string }> = [];
   for (const c of CASES) {
@@ -135,6 +165,16 @@ async function main() {
 
   const passed = results.filter((r) => r.ok).length;
   console.log(`\n${passed}/${results.length} passed\n`);
+
+  // A GREEN RUN WITH A BROKEN TOOL IS NOT GREEN.
+  const failures = await toolFailuresSince(startedAt);
+  if (failures.length > 0) {
+    console.log(`✗ ${failures.length} tool call(s) FAILED during this run — the backstop hid it:`);
+    for (const f of [...new Set(failures)].slice(0, 4)) console.log(`    ${f}`);
+    console.log('');
+  } else {
+    console.log('✓ no tool-call failures during this run\n');
+  }
   // leave the store as we found it
   for (const e of await errands()) {
     if (e.claim.toLowerCase().includes(TAG.toLowerCase())) {
@@ -142,7 +182,7 @@ async function main() {
     }
   }
   console.log('cleaned up this run\'s errands');
-  process.exit(passed === results.length ? 0 : 1);
+  process.exit(passed === results.length && failures.length === 0 ? 0 : 1);
 }
 
 void main();

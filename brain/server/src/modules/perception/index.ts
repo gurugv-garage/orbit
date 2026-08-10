@@ -44,8 +44,8 @@ import { localEmbedder, localEmbedStatus } from './memory/local-embedder.js';
 import { rankBeliefs, passiveSlice, renderBeliefSlice, type RankHints, type Ranked } from './memory/ranker.js';
 import { admitTold, admitExtracted, parseExtraction, pruneBelowGate, IMPORTANCE_GATE, EXTRACT_SYSTEM } from './memory/admission.js';
 import {
-  scheduleReminder, reminderOf, historyOf, clearReminder, readReminderRequest, makeDueNow,
-  dueReminders, completeReminder,
+  scheduleErrand, errandOf, historyOf, clearErrand, readErrandRequest, makeDueNow,
+  dueErrandsFor, completeErrand,
 } from './memory/errands.js';
 import type { DueErrand } from './memory/errand-runner.js';
 import { MemoryMaintenance } from './memory/maintenance.js';
@@ -494,11 +494,11 @@ export interface MemoryApi {
   mediaPath(botId: string, basename: string): string;
   /** Set a light-weight errand — a reminder the bot raises at a quiet moment
    *  once its (coarse) window opens. errands.ts explains why this is not a task. */
-  remind(r: { botId: string; claim: string; subject?: string; window?: string; minutes?: number; repeat?: 'daily' | 'weekly' | null; actor: string }):
+  setErrand(r: { botId: string; claim: string; subject?: string; window?: string; minutes?: number; repeat?: 'daily' | 'weekly' | null; actor: string }):
     { id: string; dueAt: number; updated: boolean };
   /** Create the errand the WORDS asked for, without waiting for the model to
    *  call anything. null when the utterance wasn't a reminder request. */
-  remindFromUtterance(botId: string, utterance: string, minutes?: number | null):
+  errandFromUtterance(botId: string, utterance: string, minutes?: number | null):
     { id: string; dueAt: number; updated: boolean; claim: string } | null;
   /** Errands whose time has come — one indexed read, called on a short timer by
    *  the errand runner (errand-runner.ts). */
@@ -1308,22 +1308,22 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         recent: (botId, limit) => beliefs.list({ botId, limit }),
         count: (botId) => beliefs.count(botId),
         mediaPath: (botId, base) => `${beliefMediaDir(botId)}/${base}`,
-        remind: (r) => {
-          const out = scheduleReminder(beliefs, r, r.actor);
+        setErrand: (r) => {
+          const out = scheduleErrand(beliefs, r, r.actor);
           embedSoon(r.botId, out.id);
           return out;
         },
-        // The deterministic backstop (errands.ts readReminderRequest): the words
+        // The deterministic backstop (errands.ts readErrandRequest): the words
         // asked for a reminder, so one exists whether or not the model calls the
         // tool. Idempotent — if it does call, dedup merges them.
-        dueErrands: (botId, now = Date.now()) => dueReminders(beliefs, botId, now).map((b) => ({
-          id: b.id, claim: b.claim, window: reminderOf(b)!.window, ...historyOf(beliefs, botId, b.id),
+        dueErrands: (botId, now = Date.now()) => dueErrandsFor(beliefs, botId, now).map((b) => ({
+          id: b.id, claim: b.claim, window: errandOf(b)!.window, ...historyOf(beliefs, botId, b.id),
         })),
-        deliverErrand: (botId, id) => completeReminder(beliefs, botId, id),
-        remindFromUtterance: (botId, utterance, minutes) => {
-          const req = readReminderRequest(utterance, minutes);
+        deliverErrand: (botId, id) => completeErrand(beliefs, botId, id),
+        errandFromUtterance: (botId, utterance, minutes) => {
+          const req = readErrandRequest(utterance, minutes);
           if (!req) return null;
-          const out = scheduleReminder(beliefs, { botId, ...req }, 'utterance');
+          const out = scheduleErrand(beliefs, { botId, ...req }, 'utterance');
           embedSoon(botId, out.id);
           return { ...out, claim: req.claim };
         },
@@ -1794,7 +1794,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         if (!bot) { json(res, 400, { error: 'bot query param required' }); return true; }
         const now = Date.now();
         const rows = beliefs.list({ botId: bot, limit: 500 })
-          .map((b) => ({ b, r: reminderOf(b) }))
+          .map((b) => ({ b, r: errandOf(b) }))
           .filter((x) => x.r)
           .map(({ b, r }) => ({
             id: b.id, claim: b.claim, subject: b.subject,
@@ -1823,7 +1823,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
       if (errM && req.method === 'DELETE') {
         const bot = new URL(req.url ?? '', 'http://x').searchParams.get('bot') ?? '';
         const id = beliefs.resolveId(bot, decodeURIComponent(errM[1]!));
-        const ok = !!(id && clearReminder(beliefs, bot, id));
+        const ok = !!(id && clearErrand(beliefs, bot, id));
         json(res, ok ? 200 : 404, { ok });
         return true;
       }

@@ -74,7 +74,7 @@ async function makeRig(): Promise<Rig> {
     supervisor.onFrame(bot, { instanceId, kind: msg.kind, payload: p });
   });
 
-  const start = (filePath: string, params: Record<string, unknown> = {}, name = 'remind-after') =>
+  const start = (filePath: string, params: Record<string, unknown> = {}, name = 'test-timer') =>
     supervisor.start({ bot: BOT, name, filePath, params, parentSessionId: 'sess-proc-1' });
   const waitFor = async (pred: () => boolean, ms = 8000) => {
     for (let i = 0; i < ms / 20 && !pred(); i++) await tick();
@@ -105,18 +105,18 @@ runTask(F);
 
 test('a real task process connects over WS, gets init, notifies, and finishes', async () => {
   const r = await makeRig();
-  const filePath = join(defaultTasksRoot(), 'remind-after', 'task.ts');
+  const filePath = join(defaultTasksRoot(), 'test-timer', 'task.ts');
   const id = r.start(filePath, { message: 'take a bath', delay: '200ms' });
 
   assert.ok(await r.waitFor(() => r.signals.some((s) => s.kind === 'finish')), 'finished over WS');
   const notify = r.signals.find((s) => s.kind === 'notify');
   assert.ok(notify && /take a bath/.test(notify.text), 'notified with the message');
   assert.equal(r.supervisor.get(id)?.state, 'done');
-  assert.match(r.supervisor.status(id), /waiting 200ms|remind/i);
+  assert.match(r.supervisor.status(id), /waiting 200ms|notify/i);
   const info = r.supervisor.get(id)!;
   assert.equal(info.runCount, 1);
   assert.ok(info.startedAt > 0 && info.spawnedAt >= info.startedAt);
-  assert.match(describeInstance(info), /remind-after.*message=take a bath.*started/);
+  assert.match(describeInstance(info), /test-timer.*message=take a bath.*started/);
 
   r.supervisor.stop(id);
   await r.close();

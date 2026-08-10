@@ -1576,8 +1576,18 @@ export function brainModule(w: BrainWiring): StationModule {
       m = subPath.match(/^\/([^/]+)\/session\/end$/);
       if (m && req.method === 'POST') {
         const bot = decodeURIComponent(m[1]!);
-        sessions.get(bot)?.endSession('console');
-        json(res, 200, { ok: true });
+        // ANSWER HONESTLY. This used to return {ok:true} unconditionally, so a
+        // close that hit no live session (the object is created lazily on the
+        // first turn, and endSession no-ops without one) looked identical to a
+        // real one. That cost a debugging session: the session stayed open,
+        // kept accruing turns, and the caller had been told it was closed.
+        const live = sessions.get(bot);
+        const had = !!live?.sessionId;
+        live?.endSession('console');
+        const closed = had && !live?.sessionId;
+        json(res, closed ? 200 : 409, closed
+          ? { ok: true, closed: true }
+          : { ok: false, closed: false, reason: had ? 'session did not close' : 'no open session for this bot' });
         return true;
       }
       // ── ▶ REPLAY a recorded turn (obs console) — re-run its recorded assistant

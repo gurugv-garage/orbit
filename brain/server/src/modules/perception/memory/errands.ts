@@ -1,22 +1,27 @@
 /**
- * ERRANDS — the light-weight half of "do something later".
+ * ERRANDS — "do something later", as a row.
  *
- * A reminder here is just a BELIEF with a time on it: `type:'event'`, the
+ * An ERRAND is anything a person asked to be done later, in their own words:
+ * "remind me to call mum", "check the stock market in ten minutes and tell me",
+ * "every morning ask what I'm working on". A reminder is the simplest kind, not
+ * the category — the stored claim is the JOB, and at trigger time it is handed
+ * to the model, which decides then how to carry it out (errand-runner.ts).
+ *
+ * Structurally it is just a BELIEF with a time on it: `type:'event'`, the
  * schedule in `value_json`, and the store's existing `valid_to` column finally
  * doing what its name says. No new table, no process, no scheduler.
  *
  * WHY NOT A TASK. Tasks (docs/tasks.md) spawn a real OS process that connects
- * back over the WS — the right machinery for something that must run on time
- * and keep running. Most of what a person asks a desk robot to remember is not
- * that: "remind me to call mum tomorrow" does not deserve a process, and if it
- * lands twenty minutes late nothing breaks. This path is for those, and it
- * costs a row.
+ * back over the WS — the right machinery for work that RUNS and keeps running.
+ * Telling someone something later is not that, and does not deserve a process.
+ * There were once three `remind-*` packaged tasks doing exactly this; they
+ * competed with this path for the same sentences and won about half the time,
+ * so they were retired and their one real advantage — "at 7:20pm" — moved here.
  *
- * DELIBERATELY IMPRECISE. Times are COARSE WINDOWS ("tomorrow morning"), not
- * alarms, and an errand fires at the first idle moment at or after its window
- * opens — so it waits out a conversation rather than interrupting one. Anything
- * that genuinely must fire at 14:32 should still be a task; being honest about
- * that is the whole reason this is a separate, simpler mechanism.
+ * TIMING. A window may be coarse ("tomorrow morning") or exact (a spoken delay,
+ * or a clock time), and `dueAt` is the earliest it may fire, never an alarm: the
+ * runner checks every ~20s and delivers at the next moment nobody is
+ * mid-sentence, so an errand waits out a conversation rather than interrupting.
  *
  * The second kind of errand has no clock at all: a belief the bot is UNSURE of
  * (recent, derived, thinly evidenced) that it can simply ask about while idle.
@@ -26,10 +31,15 @@
 
 import type { Belief, BeliefStore, Actor } from './belief.js';
 import { normSubject, sameClaim } from './belief.js';
+// the harness's ONE wall-clock parser (hand-rolled "7:20 PM" parsing kept breaking)
+import { parseClock, msUntilNext } from '../../../tasks/_harness/clock.js';
 
 /** How a reminder is stored inside `value_json`. */
-export interface ReminderPayload {
-  kind: 'reminder';
+export interface ErrandPayload {
+  /** 'errand' is the current discriminator. Rows written before the rename say
+   *  'reminder' and are still read — a stored promise must not stop working
+   *  because we renamed the concept. */
+  kind: 'errand' | 'reminder';
   /** when the window OPENS (epoch ms). Not an alarm — the earliest it may fire. */
   dueAt: number;
   /** the human phrasing of that window, so the bot speaks it the way it was asked. */
@@ -60,7 +70,8 @@ export const WINDOWS = [
 export type Window = (typeof WINDOWS)[number];
 
 /** IST — the household's clock, and the one every other timestamp in the bot's
- *  world is stamped in. */
+ *  world is stamped in (also what "at 7:20pm" resolves against). */
+const ERRAND_TZ = 'Asia/Kolkata';
 const IST_OFFSET_MS = 5.5 * 3600_000;
 
 /** Epoch ms for `hour` o'clock IST on the day `dayOffset` days from `now`. */
@@ -100,20 +111,21 @@ export function windowOpensAt(window: string, now = Date.now()): number {
 export const STALE_AFTER_MS = 48 * 3600_000;
 
 /** Is this belief a reminder, and what does it say? */
-export function reminderOf(b: Belief): ReminderPayload | null {
-  const v = b.value as Partial<ReminderPayload> | null;
-  return v && v.kind === 'reminder' && typeof v.dueAt === 'number' ? (v as ReminderPayload) : null;
+export function errandOf(b: Belief): ErrandPayload | null {
+  const v = b.value as Partial<ErrandPayload> | null;
+  return v && (v.kind === 'errand' || v.kind === 'reminder') && typeof v.dueAt === 'number'
+    ? (v as ErrandPayload) : null;
 }
 
 /**
  * Record an errand. It is a TOLD belief — a person asked for it — so it carries
  * the told confidence and never falls to the curator's automatic forgetting.
  */
-export function activeReminders(store: BeliefStore, botId: string): Belief[] {
-  return store.list({ botId, limit: 500 }).filter((b) => reminderOf(b) != null);
+export function activeErrands(store: BeliefStore, botId: string): Belief[] {
+  return store.list({ botId, limit: 500 }).filter((b) => errandOf(b) != null);
 }
 
-export function scheduleReminder(
+export function scheduleErrand(
   store: BeliefStore,
   r: { botId: string; claim: string; subject?: string; window?: string; minutes?: number;
     repeat?: 'daily' | 'weekly' | null },
@@ -128,8 +140,8 @@ export function scheduleReminder(
   const label = mins != null
     ? `in ${mins < 60 ? `${Math.round(mins)} minutes` : `${(mins / 60).toFixed(mins % 60 ? 1 : 0)} hours`}`
     : (r.window ?? 'soon').trim();
-  const payload: ReminderPayload = {
-    kind: 'reminder', dueAt, window: label, repeat: r.repeat ?? null, ...(mins != null ? { minutes: mins } : {}),
+  const payload: ErrandPayload = {
+    kind: 'errand', dueAt, window: label, repeat: r.repeat ?? null, ...(mins != null ? { minutes: mins } : {}),
   };
 
   // ASKING AGAIN UPDATES, it never duplicates. "Actually make that tomorrow"
@@ -137,10 +149,10 @@ export function scheduleReminder(
   // and a to-do list that answers them with a second identical row is broken.
   // Matched the same way beliefs are deduped — same subject, same claim — but
   // resolved in place so the occurrence history survives the change.
-  const existing = activeReminders(store, r.botId)
+  const existing = activeErrands(store, r.botId)
     .find((b) => normSubject(b.subject) === normSubject(r.subject) && sameClaim(b.claim, r.claim));
   if (existing) {
-    const prev = reminderOf(existing)!;
+    const prev = errandOf(existing)!;
     store.updateErrand(r.botId, existing.id, {
       claim: r.claim.trim(),
       // keep what came before (firedAt, and the repeat if the caller didn't say)
@@ -163,7 +175,7 @@ export function scheduleReminder(
  * Errands whose window has opened, soonest first. Cheap enough to ask on every
  * idle cycle: one indexed scan plus a JSON extract.
  */
-export function dueReminders(store: BeliefStore, botId: string, now = Date.now()): Belief[] {
+export function dueErrandsFor(store: BeliefStore, botId: string, now = Date.now()): Belief[] {
   return store.dueErrands(botId, now);
 }
 
@@ -185,14 +197,14 @@ export function historyOf(store: BeliefStore, botId: string, id: string): { time
  */
 export function makeDueNow(store: BeliefStore, botId: string, id: string, now = Date.now()): boolean {
   const b = store.get(botId, id);
-  const r = b ? reminderOf(b) : null;
+  const r = b ? errandOf(b) : null;
   if (!b || !r) return false;
   return store.updateErrand(botId, id, { value: { ...r, dueAt: now - 1_000 } });
 }
 
 /** CANCEL an errand outright — the row and every trace of it. "Stop reminding
  *  me" should leave nothing that can resurface (store.clear). */
-export function clearReminder(store: BeliefStore, botId: string, id: string): boolean {
+export function clearErrand(store: BeliefStore, botId: string, id: string): boolean {
   return store.clear(botId, id);
 }
 
@@ -200,9 +212,9 @@ export function clearReminder(store: BeliefStore, botId: string, id: string): bo
  * Mark an errand delivered. A repeating one advances to its next window; a
  * one-shot is done and retires — the person asked once and has now been told.
  */
-export function completeReminder(store: BeliefStore, botId: string, id: string, now = Date.now()): 'advanced' | 'retired' | 'gone' {
+export function completeErrand(store: BeliefStore, botId: string, id: string, now = Date.now()): 'advanced' | 'retired' | 'gone' {
   const b = store.get(botId, id);
-  const r = b ? reminderOf(b) : null;
+  const r = b ? errandOf(b) : null;
   if (!b || !r) return 'gone';
   // One child row per time it was actually raised — this is what lets the bot
   // say "you last did this on Tuesday, that's the fourth time" instead of only
@@ -231,30 +243,109 @@ export function completeReminder(store: BeliefStore, botId: string, id: string, 
  * promise that silently never happens. That is the same failure `remember_face`
  * exists to prevent, and the same answer applies: code performs the write, the
  * model only phrases it. When the model DOES call the tool, dedup merges the two
- * into one errand and keeps the model's better wording (scheduleReminder).
+ * into one errand and keeps the model's better wording (scheduleErrand).
  *
- * Deliberately narrow. "remind me/us/him/her/them" is a stereotyped, unambiguous
- * request; anything vaguer is left to the model, because a false errand nobody
- * asked for is worse than a missed one they can repeat.
+ * TWO SHAPES are recognised, both deliberately narrow — anything vaguer is left
+ * to the model, because a false errand nobody asked for is worse than a missed
+ * one they can simply repeat.
+ *
+ *  1. "remind me/us/him/her/them … to X" — stereotyped and unambiguous.
+ *  2. A JOB with a clock on it, aimed at the bot: a time ("in ten minutes",
+ *     "tomorrow morning", "every morning") together with a clause addressed to
+ *     the listener ("… and tell me", "let me know", "ask me"). This is the shape
+ *     of "check the stock market in ten minutes and tell me", which is every bit
+ *     an errand and which shape 1 does not see at all.
+ *
+ * Shape 2 keeps the whole sentence as the job, minus the time phrase: the person
+ * described what they want done, and paraphrasing it here would throw away the
+ * part the model needs later ("check the score AND tell me" is not "tell me the
+ * score" — one requires finding something out).
  */
-export function readReminderRequest(utterance: string | undefined, spokenMinutes?: number | null):
-{ claim: string; minutes?: number; window?: string } | null {
+
+/** Aimed at the listener — the signal that separates an instruction to the bot
+ *  from someone narrating their own plans. */
+const DIRECTED = /\b(tell|ask|ping|text|message|wake|show|remind)\s+(me|us)\b|\blet\s+(me|us)\s+know\b/i;
+/** "I'll check the news in ten minutes and tell you" is not a request. */
+const FIRST_PERSON = /^(i|we)\b|^i'(ll|m|ve)\b/i;
+/** A recurrence a person actually says out loud. Read in CODE, not left to the
+ *  model: "every night remind me to wind the clock" is unambiguous, and relying
+ *  on the tool call to carry `repeat` made recurrence a coin-flip (caught by
+ *  validate-errands the run after the tool was renamed). */
+const RECURRING = /\bevery\s+(morning|evening|night|day|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+/** daily vs weekly, from the same phrase. */
+function repeatOf(t: string): 'daily' | 'weekly' | null {
+  const m = RECURRING.exec(t);
+  if (!m) return null;
+  return /^(week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i.test(m[1] ?? '')
+    ? 'weekly' : 'daily';
+}
+/** time phrases stripped from a shape-2 claim — the schedule is a column, not prose */
+const TIME_PHRASE = new RegExp(
+  '\\b(in\\s+(a|an|another|\\d+|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|half)'
+  + '\\s*(an\\s+)?(hour|hours|minute|minutes|min|mins|sec|secs|second|seconds)?)\\b'
+  + `|\\b(${WINDOWS.join('|')})\\b`
+  + '|\\bevery\\s+\\w+\\b', 'gi');
+
+/** "at 7:20", "at 7:20pm", "at 19:20" → minutes from now, or null. Read in code
+ *  for the same reason the delay is: the model rounds a spoken time to a vague
+ *  bucket, and the person cared about the number. */
+export function spokenClockMinutes(utterance: string | undefined, now = Date.now()): number | null {
+  if (!utterance) return null;
+  const m = /\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/i.exec(utterance);
+  if (!m) return null;
+  const clock = parseClock(m[1]!);
+  if (!clock) return null;
+  // bare "at 7" with no am/pm and no minutes is far more often a typo'd word
+  // than a time — require either minutes or a meridiem.
+  if (!/[:apm]/i.test(m[1]!)) return null;
+  return Math.round(msUntilNext(clock, ERRAND_TZ, new Date(now)) / 60_000);
+}
+
+export function readErrandRequest(utterance: string | undefined, spokenMinutes?: number | null):
+{ claim: string; minutes?: number; window?: string; repeat?: 'daily' | 'weekly' | null } | null {
   if (!utterance) return null;
   const t = utterance.trim().replace(/^(hey|ok|okay|hi)[ ,]+\w+[ ,]*/i, '');
-  if (!/\bremind (me|us|him|her|them)\b/i.test(t)) return null;
+  // A QUESTION is never a request to schedule something ("did you remind me to
+  // call mum?"), and it is the cheapest false positive to rule out.
+  if (/\?\s*$/.test(t)) return null;
 
-  // everything after the LAST "to " is the thing to do — "remind me in 5 minutes
-  // to take the bread out" and "remind me to call mum tomorrow" both land right.
-  const m = t.match(/\bto\s+(.+)$/i);
-  let claim = (m?.[1] ?? '').trim().replace(/[.!?]+$/, '').replace(/\s+instead$/i, '').trim();
-  if (claim.length < 3) return null;
-  claim = claim.charAt(0).toLowerCase() + claim.slice(1);
-
-  // a coarse window only if one was actually named — otherwise leave it to the
-  // caller's default rather than inventing a time nobody said
   const window = WINDOWS.find((w) => t.toLowerCase().includes(w));
-  if (spokenMinutes) return { claim, minutes: spokenMinutes };
-  return window ? { claim, window } : { claim, window: 'soon' };
+
+  // ── shape 1: "remind me … to X" ───────────────────────────────────────────
+  if (/\bremind (me|us|him|her|them)\b/i.test(t)) {
+    // everything after the LAST "to " is the thing to do — "remind me in 5 minutes
+    // to take the bread out" and "remind me to call mum tomorrow" both land right.
+    const m = t.match(/\bto\s+(.+)$/i);
+    let claim = (m?.[1] ?? '').trim().replace(/[.!?]+$/, '').replace(/\s+instead$/i, '').trim();
+    if (claim.length < 3) return null;
+    claim = claim.charAt(0).toLowerCase() + claim.slice(1);
+    const repeat = repeatOf(t);
+    const mins = spokenMinutes ?? spokenClockMinutes(t);
+    // a coarse window only if one was actually named — otherwise leave it to the
+    // caller's default rather than inventing a time nobody said
+    if (mins) return { claim, minutes: mins, ...(repeat ? { repeat } : {}) };
+    return { claim, window: window ?? 'soon', ...(repeat ? { repeat } : {}) };
+  }
+
+  // ── shape 2: a job with a clock on it, aimed at the bot ───────────────────
+  const recurring = repeatOf(t);
+  const clockMins = spokenMinutes ?? spokenClockMinutes(t);
+  if (clockMins == null && !window && !recurring) return null;
+  if (!DIRECTED.test(t)) return null;
+  if (FIRST_PERSON.test(t)) return null;
+
+  const claim = t.replace(TIME_PHRASE, ' ')
+    .replace(/\s*,\s*/g, ', ').replace(/\s{2,}/g, ' ')
+    .replace(/^[,\s]+|[,\s]+$/g, '').replace(/[.!]+$/, '')
+    .replace(/\band\s*$/i, '').trim();
+  if (claim.length < 6) return null;   // nothing left worth storing
+  const out: { claim: string; minutes?: number; window?: string; repeat?: 'daily' | 'weekly' | null } = {
+    claim: claim.charAt(0).toLowerCase() + claim.slice(1),
+  };
+  if (recurring) out.repeat = recurring;
+  if (clockMins) out.minutes = clockMins;
+  else out.window = window ?? 'soon';
+  return out;
 }
 
 // ─────────────────────────── the other kind of errand ───────────────────────
@@ -293,7 +384,7 @@ export function confirmCandidates(
     .filter((b) => b.derivation === 'derived'
       && b.confidence <= maxConf
       && now - b.validFrom >= minAge
-      && !reminderOf(b)
+      && !errandOf(b)
       && askedAt(b) == null)
     .sort((a, b) => b.importance - a.importance);
 }

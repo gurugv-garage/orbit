@@ -99,7 +99,7 @@ export interface TaskInstanceInfo {
   /** epoch ms of THIS process's spawn (differs from startedAt after a resume). */
   spawnedAt: number;
   /** a one-line human description of what this instance is doing (e.g.
-   *  "remind-after: 'take a bath' in 5m"), assembled by the supervisor. */
+   *  "test-timer: 'take a bath' in 5m"), assembled by the supervisor. */
   about: string;
 }
 

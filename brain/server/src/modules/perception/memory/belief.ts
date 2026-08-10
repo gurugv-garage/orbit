@@ -480,7 +480,7 @@ export class BeliefStore {
              embed_model, embed_dim
         FROM belief
        WHERE bot_id=@bot AND status='active'
-         AND json_extract(value_json, '$.kind') = 'reminder'
+         AND json_extract(value_json, '$.kind') IN ('errand', 'reminder')
          AND json_extract(value_json, '$.dueAt') <= @now
        ORDER BY json_extract(value_json, '$.dueAt') ASC
     `).all({ bot: botId, now }) as Array<Record<string, unknown>>;

@@ -1,5 +1,5 @@
 /**
- * Harness clock parsing + next-occurrence math (Task.sleepUntil / remind-at) —
+ * Harness clock parsing + next-occurrence math (Task.sleepUntil, and the errand tool's `at`) —
  * the historically brittle part (the old LLM-generated task only matched
  * "7:20PM"). Lock the formats and the "already passed today → tomorrow" roll.
  */

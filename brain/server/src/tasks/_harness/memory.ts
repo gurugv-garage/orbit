@@ -105,9 +105,9 @@ export class BotMemory {
   async due(): Promise<Array<{ id: string; claim: string; window: string; repeat: string | null;
     times: number; lastAt: number | null }>> {
     const s = await this.#s();
-    const { dueReminders, reminderOf, historyOf } = await import('../../modules/perception/memory/errands.js');
-    return dueReminders(s, this.bot).map((b) => {
-      const r = reminderOf(b)!;
+    const { dueErrandsFor, errandOf, historyOf } = await import('../../modules/perception/memory/errands.js');
+    return dueErrandsFor(s, this.bot).map((b) => {
+      const r = errandOf(b)!;
       return { id: b.id, claim: b.claim, window: r.window, repeat: r.repeat ?? null, ...historyOf(s, this.bot, b.id) };
     });
   }
@@ -120,9 +120,9 @@ export class BotMemory {
    */
   async pending(): Promise<Array<{ id: string; claim: string; dueAt: number }>> {
     const s = await this.#s();
-    const { activeReminders, reminderOf } = await import('../../modules/perception/memory/errands.js');
-    return activeReminders(s, this.bot)
-      .map((b) => ({ id: b.id, claim: b.claim, dueAt: reminderOf(b)!.dueAt }))
+    const { activeErrands, errandOf } = await import('../../modules/perception/memory/errands.js');
+    return activeErrands(s, this.bot)
+      .map((b) => ({ id: b.id, claim: b.claim, dueAt: errandOf(b)!.dueAt }))
       .sort((a, b) => a.dueAt - b.dueAt);
   }
 
@@ -130,8 +130,8 @@ export class BotMemory {
    *  one-shot is done. */
   async delivered(id: string): Promise<'advanced' | 'retired' | 'gone'> {
     const s = await this.#s();
-    const { completeReminder } = await import('../../modules/perception/memory/errands.js');
-    return completeReminder(s, this.bot, id);
+    const { completeErrand } = await import('../../modules/perception/memory/errands.js');
+    return completeErrand(s, this.bot, id);
   }
 
   /**

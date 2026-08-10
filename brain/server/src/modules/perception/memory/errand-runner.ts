@@ -25,6 +25,8 @@
 
 /** How often to ask "is anything due?" — one indexed read per bot. */
 export const ERRAND_TICK_MS = 20_000;
+/** How long a conversation may sit on a due errand before the log says so. */
+export const DEFER_REPORT_AFTER_MS = 60_000;
 
 /** An errand whose time has come. */
 export interface DueErrand {
@@ -92,12 +94,31 @@ export function makeErrandTick(d: ErrandRunnerDeps): () => void {
   const now = () => d.now?.() ?? Date.now();
   /** last time each bot was in a conversation — sampled, so it needs no new plumbing. */
   const lastVoice = new Map<string, number>();
+  /** when the current deferral streak began, so a long one is reported once and
+   *  not every tick. A silent deferral is indistinguishable from "nothing due",
+   *  which is exactly the ambiguity that made the last delivery bug unreadable. */
+  const deferredSince = new Map<string, number>();
 
   return () => {
     const t = now();
     for (const bot of d.bots()) {
       try {
-        if (d.conversing(bot)) { lastVoice.set(bot, t); continue; }  // mid-conversation: not our moment
+        if (d.conversing(bot)) {
+          lastVoice.set(bot, t);
+          // Report a conversation that is sitting on a DUE errand — but only
+          // after it has gone on long enough to be worth saying, and only once.
+          const waiting = d.due(bot, t);
+          if (waiting.length > 0) {
+            const since = deferredSince.get(bot) ?? t;
+            deferredSince.set(bot, since);
+            if (t - since >= DEFER_REPORT_AFTER_MS && (t - since) % DEFER_REPORT_AFTER_MS < ERRAND_TICK_MS) {
+              d.log(`[errand] ${bot}: ${waiting.length} due, waiting for the conversation to end `
+                + `(${Math.round((t - since) / 1000)}s so far)`);
+            }
+          } else deferredSince.delete(bot);
+          continue;                                                 // mid-conversation: not our moment
+        }
+        deferredSince.delete(bot);
         const due = d.due(bot, t);
         if (due.length === 0) continue;
         const since = t - (lastVoice.get(bot) ?? 0);

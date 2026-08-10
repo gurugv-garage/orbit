@@ -595,9 +595,12 @@ export function Memory() {
       {tab === 'errands' && (
         <div className="mem-errands">
           <p className="dim mem-cur-intro">
-            Light-weight reminders — a row, not a process. Timing is a coarse window, and the bot
-            raises one at a quiet moment once that window opens, so it waits out a conversation
-            rather than interrupting. Cancelling removes it completely, history included.
+            Things someone asked the bot to do later — a row, not a process. Not only reminders:
+            "check the news in ten minutes and tell me" is an errand too. The stored words are the
+            JOB; when the time comes they are handed back to the model, which decides then how to
+            carry it out. Timing is a coarse window and it fires at the next moment nobody is
+            mid-sentence, so it waits out a conversation rather than interrupting. Cancelling
+            removes it completely, history included.
           </p>
           {errands.length === 0
             ? <div className="empty">nothing pending</div>

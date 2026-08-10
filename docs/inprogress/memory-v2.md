@@ -597,8 +597,32 @@ silence closes it — the rule exists because "remind me to go to sleep", asked 
   when the timed errands left. The answer needs no protocol — the person replies, and the model
   reinforces or forgets with the ordinary tools.
 
-**Two writes, deliberately.** The model calls the `remind` tool, AND the words
-are read in code (`readReminderRequest`) as the turn starts. Measured live, the
+**The tool is `errand`, not `remind`** (renamed 2026-08-10 with the concept). Its
+description tells the model to write the JOB in the person's own framing and to
+keep the finding-out part — "check the football score and tell guru", not "tell
+guru the score" — because those words are handed back at trigger time and the
+model decides THEN how to carry them out.
+
+It takes a rough `when` (a coarse window), an `at` (a clock time — "19:20",
+"7:20pm", next occurrence, rolling past midnight), or neither when the person
+spoke a delay out loud, which is read from their words and wins over both. `at`
+is what `remind-at` used to be: that task, plus `remind-after` and
+`remind-every`, competed with this tool for the same sentences and won about
+half the time, so they were retired and the capability moved here. A background
+task is now for work that RUNS; see [tasks.md §1](../tasks.md).
+
+**No `remind` alias.** One was added when the rename broke live turns — the model
+imitated the `remind` calls in its own persisted session history, got back "Tool
+remind not found", and told the person it had failed while the backstop had
+quietly saved the errand anyway — and then removed again deliberately. A second
+door to the same room keeps a dead word in every prompt and preserves the exact
+framing this rename exists to drop. The cause is fixed instead by retiring the
+sessions carrying those calls (`POST /api/brain/:bot/session/end`). If a session
+ever survives that cannot be retired, an alias is the honest fix; it should not
+be the reflex.
+
+**Two writes, deliberately.** The model calls the `errand` tool, AND the words
+are read in code (`readErrandRequest`) as the turn starts. Measured live, the
 model sets the reminder most of the time and the rest of the time says "You got
 it!" — or even "it's already updated for 5 minutes" — and calls nothing, which
 is a promise that silently never happens. Same failure `remember_face` exists to
@@ -607,6 +631,28 @@ merges the two into one errand and keeps the model's better wording. Validated
 by `npm run validate:errands` against a live Brain: 30/30 cases across five
 consecutive runs, covering minute delays, hour delays, worded delays, coarse
 windows, recurrence, and update-in-place.
+
+The backstop reads TWO shapes, both deliberately narrow because a false errand
+nobody asked for is worse than a missed one they can repeat:
+
+1. `remind me/us/him/her/them … to X` — stereotyped and unambiguous.
+2. A job with a clock on it, aimed at the listener: a time ("in ten minutes",
+   "tomorrow morning", "every morning") **and** a clause addressed to the bot
+   ("… and tell me", "let me know", "ask me"). This is "check the stock market
+   in ten minutes and tell me", which shape 1 cannot see at all. The whole
+   sentence is kept as the job, minus the time phrase — paraphrasing it here
+   would throw away the part the model needs later.
+
+   Guarded against the obvious false positives: a question is never a request
+   ("did you tell me to check the news in ten minutes?"), first person is
+   someone narrating their own plan ("I'll check the news and tell you"), and
+   both signals must be present — "the train leaves in ten minutes" and "tell
+   me a joke" each have only one.
+
+**Stored `kind`.** New rows write `kind:'errand'`; rows written before the
+rename say `'reminder'` and are still read (`errandOf`, and the due-errand SQL
+matches both). A promise someone made must not stop working because the concept
+got a better name.
 
 Delivery is validated separately by `npm run validate:errand-raise` — 5 of 6
 live runs raised and spoke the errand ("It's time to rotate the wya9 tyres!");

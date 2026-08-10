@@ -1,5 +1,5 @@
 /**
- * # remind-every
+ * # test-ticker
  * Remind the user on a fixed interval until stopped.
  *
  * run() loops: sleep the interval, then notify. It waits BEFORE the first
@@ -10,8 +10,8 @@
 import { Task, runTask, type TaskManifest } from '../../_harness/index.js';
 
 export const manifest = {
-  name: 'remind-every',
-  description: 'RECURRING reminder: remind the user repeatedly on a fixed interval until they stop it. Use for "remind me every N minutes / hourly". NOT for a one-time reminder — use remind-after for that.',
+  name: 'test-ticker',
+  description: 'TEST FIXTURE for the tasks console — NOT a reminder. If someone asks to be reminded of something, or asks you to do anything later, use the `errand` tool instead: a task is for work that RUNS, not for telling someone something at a time. Notifies repeatedly on a fixed interval until stopped.',
   params: [
     { name: 'message', type: 'string', required: true },
     { name: 'interval', type: 'duration', default: '5m' },

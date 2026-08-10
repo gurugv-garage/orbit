@@ -652,31 +652,57 @@ export const updateMemorySchema = {
 } as const;
 
 /** Coarse windows only — see errands.ts. A reminder here is coalesced into the
- *  bot's idle moments, so it waits out a conversation rather than interrupting
- *  one; anything that must fire at an exact minute belongs in a task. */
-export const REMINDER_WINDOWS = [
+ *  next moment nobody is mid-sentence, so it waits out a conversation rather than
+ *  interrupting one; anything that must fire at an exact minute belongs in a task. */
+export const ERRAND_WINDOWS = [
   'soon', 'later today', 'this evening', 'tonight',
   'tomorrow morning', 'tomorrow', 'in a few days', 'next week',
 ] as const;
 
-export const REMIND_DESC =
-  'CALL THIS whenever someone asks to be reminded of something — "remind me to water the plants '
-  + 'this evening", "tell me to take my tablet every night". Saying you will remember is NOT '
-  + 'enough; nothing is stored until you call this, and the reminder will simply never happen. '
-  + 'Call it first, then confirm. CHANGING one is the same call: say the same thing again with '
-  + 'the new time and it moves that reminder rather than making a second. Timing is approximate '
-  + '— you raise it at a quiet moment once the window opens — which is what makes it cheap; use '
-  + 'a task only when it must fire at an exact time.';
+export const ERRAND_DESC =
+  'CALL THIS whenever someone asks you to DO SOMETHING LATER. An errand is anything with a time '
+  + 'on it, not only a reminder: "remind me to water the plants this evening", "check the news in '
+  + 'ten minutes and tell me", "every morning ask me what I am working on", "in an hour see if the '
+  + 'washing is done". Write `claim` as the JOB in plain words, exactly as they framed it — keep '
+  + 'the finding-out part when there is one ("check the football score and tell guru", NOT "tell '
+  + 'guru the score"). When the time comes those words are handed back to you and you work out '
+  + 'THEN how to carry it out, with whatever tools you have; you do not need to know how now. '
+  + 'Saying you will remember is NOT enough — nothing is stored until you call this, and the '
+  + 'errand will simply never happen. Call it first, then confirm. CHANGING one is the same call: '
+  + 'say the same job again with the new time and it moves that errand rather than making a '
+  + 'second. Give `when` (a rough window), `at` (a clock time like "7:20pm"), or neither if they '
+  + 'said a delay out loud — the delay they spoke is read from their words and wins. This is the '
+  + 'ONLY way to schedule something; there is no reminder task, and a background task is for work '
+  + 'that runs, not for telling someone something later.';
 
-export const remindSchema = {
+export const errandSchema = {
   type: 'object',
   properties: {
-    claim: { type: 'string', description: 'what to bring up, in your own words, e.g. "remind guru to call his mum"' },
-    when: { type: 'string', enum: REMINDER_WINDOWS, description: 'roughly when to raise it' },
+    claim: {
+      type: 'string',
+      description: 'the job to do, in plain words — what YOU will do when the time comes, e.g. '
+        + '"call guru\'s mum", "check the stock market and tell guru", "ask guru what he is working on"',
+    },
+    // NOT an enum. It was, and the model kept sending the thing a person actually
+    // says — `when: "in 30 minutes"` — which the validator rejected outright, so
+    // the call failed and the bot told the user it could not set the errand. (The
+    // utterance backstop saved it anyway, which hid the failure from every
+    // outcome-based test.) Free text, parsed in code: a window label, or a delay.
+    when: {
+      type: 'string',
+      description: `roughly when it is due — either one of the windows (${ERRAND_WINDOWS.join(', ')}) `
+        + 'or a plain delay in words: "in 30 minutes", "in 2 hours", "in an hour".',
+    },
+    minutes: { type: 'number', description: 'the delay in minutes, if you already know it as a number' },
+    at: {
+      type: 'string',
+      description: 'a clock TIME of day instead of a rough window — "19:20", "7:20pm", "7am". '
+        + 'Fires at the next occurrence (today if still ahead, else tomorrow).',
+    },
     repeat: { type: 'string', enum: ['daily', 'weekly'], description: 'omit for a one-off' },
-    subject: { type: 'string', description: 'who it is about, e.g. "guru"' },
+    subject: { type: 'string', description: 'who it is for, e.g. "guru"' },
   },
-  required: ['claim', 'when'],
+  required: ['claim'],
 } as const;
 
 export const forgetMemorySchema = {

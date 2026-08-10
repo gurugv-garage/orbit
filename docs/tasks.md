@@ -33,6 +33,21 @@ framework: [decision-traces/tasks-design-history.md](decision-traces/tasks-desig
 
 ## 1. The shape
 
+> **A task is for work that RUNS — not for telling someone something later.**
+> "remind me in ten minutes", "at 7:20pm wake me", "every morning ask me X",
+> "check the news in an hour and tell me" are all **errands**: one row in memory,
+> raised by a ~20 s clock, delivered at the next moment nobody is mid-sentence
+> ([memory-v2.md §5.6](inprogress/memory-v2.md), the `errand` tool). A task is
+> the right machinery when something must actually run — watch a camera, poll a
+> feed, work through steps.
+>
+> Three `remind-*` packaged tasks used to do this and were retired on 2026-08-10:
+> they competed with the errand tool for the same sentences and won about half
+> the time, so a reminder cost an OS process at random. `remind-at`'s one real
+> advantage — an exact clock time — moved into the errand tool as its `at`
+> argument. What is left (`test-timer`, `test-ticker`) are console test fixtures
+> and say so in their descriptions.
+
 - **A task is a separate process.** Starting one spawns `task.ts` via `tsx`. The
   process connects to the station `/ws` as a peer (role `task`), and every
   parent↔task message flows on the **`tasks` topic**, scoped to that instance.
@@ -59,7 +74,7 @@ server/src/tasks/
     types.ts                TaskManifest / TaskParam / durationMs
     manifest.ts             validateParams (run_task input checking)
     index.ts                public surface: Task, runTask, TaskManifest, durationMs
-  packaged/<name>/task.ts   committed, hand-vetted definitions (remind-after, remind-every)
+  packaged/<name>/task.ts   committed, hand-vetted definitions (idle, lease-probe, photo-to-slack)
   generated/<name>/task.ts  LLM-authored definitions (gitignored; .gitkeep only)
 
 .data/brain/<bot>/tasks/<instanceId>/
@@ -82,15 +97,15 @@ What the LLM implements:
 import { Task, runTask, type TaskManifest } from '../../_harness/index.js';
 
 export const manifest = {
-  name: 'remind-every',
-  description: 'Remind on a fixed interval until stopped.',
+  name: 'test-ticker',
+  description: 'Notify on a fixed interval until stopped.',
   params: [
     { name: 'message',  type: 'string',   required: true },
     { name: 'interval', type: 'duration', default: '5m' },
   ],
 } satisfies TaskManifest;
 
-class RemindEveryTask extends Task {
+class TestTickerTask extends Task {
   async run(): Promise<void> {                  // the work — arbitrary code
     while (true) {
       await this.sleep(this.params.interval as string);
@@ -102,7 +117,7 @@ class RemindEveryTask extends Task {
   }
 }
 
-runTask(RemindEveryTask);
+runTask(TestTickerTask);
 ```
 
 **The primitives** (base-class methods — everything that crosses back to the

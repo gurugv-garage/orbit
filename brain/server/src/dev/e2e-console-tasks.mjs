@@ -110,8 +110,8 @@ async function main() {
     await page.screenshot({ path: SHOT('0-connected') });
 
     // ── 1+2. run a one-shot from the panel; watch it COMPLETE ────────────────
-    log('1+2. run remind-after from panel → complete');
-    const id1 = await runDef(page, 'remind-after', '{"message":"e2e console reminder","delay":"4s"}');
+    log('1+2. run test-timer from panel → complete');
+    const id1 = await runDef(page, 'test-timer', '{"message":"e2e console reminder","delay":"4s"}');
     check(!!id1, `one-shot started from panel (${id1})`);
     await page.screenshot({ path: SHOT('1-running') });
     const m1 = await until(() => byId(id1), (x) => x?.state === 'done', 20000);
@@ -119,8 +119,8 @@ async function main() {
     await page.screenshot({ path: SHOT('2-done') });
 
     // ── 3. run a recurring; watch it FIRE and keep running ───────────────────
-    log('3. run remind-every from panel → fires + keeps running');
-    const id2 = await runDef(page, 'remind-every', '{"message":"e2e water","interval":"2s"}');
+    log('3. run test-ticker from panel → fires + keeps running');
+    const id2 = await runDef(page, 'test-ticker', '{"message":"e2e water","interval":"2s"}');
     check(!!id2, `recurring started from panel (${id2})`);
     const m2 = await until(() => byId(id2), (x) => /notify|reminded/i.test(x?.lastSignal || ''), 10000);
     check(/notify|reminded/i.test(m2?.lastSignal || ''), `recurring FIRED (lastSignal="${m2?.lastSignal}")`);
@@ -136,7 +136,7 @@ async function main() {
 
     // ── 5. RESTART via the panel (respawn from checkpoint, runCount++) ────────
     log('5. restart via panel');
-    const id5 = await runDef(page, 'remind-every', '{"message":"e2e restart","interval":"3s"}');
+    const id5 = await runDef(page, 'test-ticker', '{"message":"e2e restart","interval":"3s"}');
     const rc0 = (await byId(id5))?.runCount;
     await panelOp(page, id5, 'restart');
     const r5 = await until(() => byId(id5), (x) => x?.state === 'running' && x.runCount > rc0, 10000);
@@ -145,7 +145,7 @@ async function main() {
 
     // ── 6. PAUSE then RESUME via the panel ───────────────────────────────────
     log('6. pause + resume via panel');
-    const id6 = await runDef(page, 'remind-every', '{"message":"e2e pz","interval":"3s"}');
+    const id6 = await runDef(page, 'test-ticker', '{"message":"e2e pz","interval":"3s"}');
     const rc6 = (await byId(id6))?.runCount;
     await panelOp(page, id6, 'pause');
     const p6 = await until(() => byId(id6), (x) => x?.state === 'stopped', 8000);
@@ -159,7 +159,7 @@ async function main() {
     // ── 7. bad params are REFUSED (no instance started) ──────────────────────
     log('7. bad params refused');
     const before7 = (await instances()).length;
-    await page.locator('.tk-row:has-text("remind-after")').first().click();
+    await page.locator('.tk-row:has-text("test-timer")').first().click();
     await page.waitForSelector('textarea.tk-params');
     await page.locator('textarea.tk-params').fill('{"message":"no delay given"}'); // missing required `delay`
     await page.locator(`button.br-btn.acc:has-text("run on ${DOCK}")`).click();
@@ -192,9 +192,9 @@ async function main() {
     // ── 9. END SESSION cascades — start a few tasks, then click "end session"
     //       in the console and assert EVERY running instance is stopped. ───────
     log('9. end session → cascade stops all running tasks');
-    await runDef(page, 'remind-every', '{"message":"e2e cascade A","interval":"5s"}');
-    await runDef(page, 'remind-every', '{"message":"e2e cascade B","interval":"5s"}');
-    await runDef(page, 'remind-after', '{"message":"e2e cascade C","delay":"5m"}');
+    await runDef(page, 'test-ticker', '{"message":"e2e cascade A","interval":"5s"}');
+    await runDef(page, 'test-ticker', '{"message":"e2e cascade B","interval":"5s"}');
+    await runDef(page, 'test-timer', '{"message":"e2e cascade C","delay":"5m"}');
     await sleep(1000);
     const runningBefore = (await instances()).filter((x) => x.state === 'running' || x.state === 'stuck');
     check(runningBefore.length >= 3, `have ${runningBefore.length} running tasks before end session`);

@@ -34,10 +34,10 @@ runTask(T);
 test('loads every PACKAGED definition with name + manifest + goal', async () => {
   const defs = await loadTaskDefs(SHIPPED);
   const names = defs.map((d) => d.name).sort();
-  for (const expected of ['remind-after', 'remind-every']) {
+  for (const expected of ['test-timer', 'test-ticker']) {
     assert.ok(names.includes(expected), `missing ${expected}`);
   }
-  const re = defs.find((d) => d.name === 'remind-every')!;
+  const re = defs.find((d) => d.name === 'test-ticker')!;
   assert.match(re.goal, /remind/i);                    // doc-comment goal extracted
   assert.equal(re.manifest.params?.[0]?.name, 'message');
 });
@@ -50,7 +50,7 @@ test('_harness is NOT loaded as a task', async () => {
 test('taskPromptBlock lists names + descriptions', async () => {
   const defs = await loadTaskDefs(SHIPPED);
   const block = taskPromptBlock(defs);
-  assert.match(block, /remind-every:/);
+  assert.match(block, /test-ticker:/);
   assert.match(block, /REUSE/);
 });
 
@@ -90,19 +90,19 @@ test('loadTaskDef throws a clear error for a missing manifest', async () => {
 
 test('packaged tasks win over generated when names collide; each is source-tagged', async () => {
   const gen = mkdtempSync(join(tmpdir(), 'gen-'));
-  await writeTaskDef(gen, 'remind-after', validTask('remind-after', 'GENERATED shadow'));
+  await writeTaskDef(gen, 'test-timer', validTask('test-timer', 'GENERATED shadow'));
 
   const roots = [
     { root: SHIPPED, source: 'packaged' as const },
     { root: gen, source: 'generated' as const },
   ];
 
-  const found = await findTaskDef(roots, 'remind-after');
+  const found = await findTaskDef(roots, 'test-timer');
   assert.notEqual(found.description, 'GENERATED shadow');
   assert.equal(found.source, 'packaged');
 
   const all = await loadAllTaskDefs(roots);
-  const ra = all.filter((d) => d.name === 'remind-after');
+  const ra = all.filter((d) => d.name === 'test-timer');
   assert.equal(ra.length, 1, 'collision deduped to one');
   assert.equal(ra[0]!.source, 'packaged');
 });

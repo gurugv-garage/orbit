@@ -33,6 +33,8 @@ import * as last30days from '../../integrations/last30days.js';
 import * as websearch from '../../integrations/websearch.js';
 import { geminiVision, geminiVisionAgent } from '../perception/summarizer.js';
 import { dataPath } from '../../core/data-dir.js';
+// the harness's ONE clock parser — hand-rolled "at 7:20pm" parsing kept breaking
+import { parseClock, msUntilNext } from '../../tasks/_harness/clock.js';
 
 /** force_get_current summarizes only this tight window around its fresh capture, so
  *  "right now" means now — not the 60s background window (which the LLM already has
@@ -108,7 +110,7 @@ export interface RecordVideoDeps {
 export interface ToolTurnContext {
   turnId: string;
   /** what the person actually SAID this turn. Some tools must read the words
-   *  themselves rather than trust the model's paraphrase — see `remind`, where
+   *  themselves rather than trust the model's paraphrase — see `errand`, where
    *  the model reliably rounds "in 7 minutes" away to a vague bucket. */
   triggerText?: string;
   /** the turn's attached camera JPEG (base64), if any. */
@@ -157,6 +159,10 @@ export interface ToolDeps {
     waitAnchor(seq: number): Promise<GateOutcome>;
   };
 }
+
+/** The household's wall clock, for "at 7:20pm". Matches the timezone the rest of
+ *  the errand path renders in (errands.ts IST_OFFSET_MS). */
+const ERRAND_TZ = 'Asia/Kolkata';
 
 const compute = new SafeCompute();
 const execFileP = promisify(execFile);
@@ -582,6 +588,51 @@ export function buildMemoryTools(
     return id;
   };
 
+  /** Record an errand. Shared by the `errand` tool and its deprecated `remind`
+   *  alias, so the two can never drift apart. */
+  const setErrandTool = async (
+    _id: string,
+    args: { claim: string; when?: string; at?: string; minutes?: number; repeat?: string; subject?: string },
+  ) => {
+    if (!args.claim?.trim()) throw new Error('nothing to do — the job was empty');
+    // `when` is free text, so READ IT rather than requiring an exact label. The
+    // model says "in 30 minutes" far more often than "soon", and a strict enum
+    // turned that into a hard validation failure the user heard as "I couldn't
+    // set that reminder".
+    const whenRaw = args.when?.trim();
+    const whenWindow = whenRaw && (S.ERRAND_WINDOWS as readonly string[]).includes(whenRaw.toLowerCase())
+      ? whenRaw.toLowerCase() : undefined;
+    const whenDelay = !whenWindow ? spokenDelayMinutes(whenRaw) : null;
+    // What was SAID wins over what the model passed: it rounds "in 7 minutes"
+    // to "soon" and loses the number the person cared about.
+    const spoken = spokenDelayMinutes(getUtterance());
+    // A CLOCK TIME ("at 7:20pm") becomes a delay in minutes — the same field the
+    // rest of the path already understands. This used to require a whole
+    // background task (`remind-at`), which competed with this tool for the same
+    // sentences and won about half the time.
+    const atClock = args.at ? parseClock(args.at) : null;
+    const atMinutes = atClock ? Math.round(msUntilNext(atClock, ERRAND_TZ) / 60_000) : null;
+    const minutes = spoken ?? atMinutes ?? whenDelay ?? args.minutes;
+    // A window nobody can parse is still better than a refusal: an errand with a
+    // vague time beats a promise that was never recorded.
+    const window = minutes != null ? undefined : whenWindow ?? (whenRaw ? 'soon' : undefined);
+    if (window == null && minutes == null) throw new Error('say when: `when` (a window or a delay like "in 30 minutes"), `at` (a clock time), or a spoken delay');
+    const out = mem().setErrand({
+      botId: bot, claim: args.claim.trim(), subject: args.subject,
+      window, minutes,
+      repeat: args.repeat === 'daily' || args.repeat === 'weekly' ? args.repeat : null,
+      actor: 'tool:errand',
+    });
+    // Say the WINDOW back, not a timestamp: the honesty of this mechanism is
+    // that it's approximate, and a precise-sounding confirmation would promise
+    // something it doesn't do.
+    const whenSaid = atMinutes != null && spoken == null && whenDelay == null ? `at ${args.at}`
+      : minutes != null ? `in about ${Math.round(minutes)} minutes` : window;
+    return textResult(out.updated
+      ? `Moved that one — I'll do it ${whenSaid}${args.repeat ? `, ${args.repeat}` : ''} instead. [${out.id.slice(0, 8)}]`
+      : `Okay — I'll do that ${whenSaid}${args.repeat ? `, ${args.repeat}` : ''}. [${out.id.slice(0, 8)}]`);
+  };
+
   return [
     tool('recall_memory', S.RECALL_MEMORY_DESC, S.recallMemorySchema, async (_id, args: { query?: string; subject?: string; type?: string }) => {
       const ranked = await mem().recall(bot, args.query, {
@@ -660,27 +711,14 @@ export function buildMemoryTools(
         : 'I couldn\'t update that memory.');
     }),
 
-    tool('remind', S.REMIND_DESC, S.remindSchema, async (_id, args: { claim: string; when?: string; minutes?: number; repeat?: string; subject?: string }) => {
-      if (!args.claim?.trim()) throw new Error('nothing to be reminded of — the claim was empty');
-      // What was SAID wins over what the model passed: it rounds "in 7 minutes"
-      // to "soon" and loses the number the person cared about.
-      const spoken = spokenDelayMinutes(getUtterance());
-      const minutes = spoken ?? args.minutes;
-      if (!args.when && minutes == null) throw new Error('say when: either `when` (a rough window) or `minutes`');
-      const out = mem().remind({
-        botId: bot, claim: args.claim.trim(), subject: args.subject,
-        window: minutes != null ? undefined : args.when, minutes,
-        repeat: args.repeat === 'daily' || args.repeat === 'weekly' ? args.repeat : null,
-        actor: 'tool:remind',
-      });
-      // Say the WINDOW back, not a timestamp: the honesty of this mechanism is
-      // that it's approximate, and a precise-sounding confirmation would promise
-      // something it doesn't do.
-      const whenSaid = minutes != null ? `in about ${Math.round(minutes)} minutes` : args.when;
-      return textResult(out.updated
-        ? `Moved that one — I'll bring it up ${whenSaid}${args.repeat ? `, ${args.repeat}` : ''} instead. [${out.id.slice(0, 8)}]`
-        : `Okay — I'll bring that up ${whenSaid}${args.repeat ? `, ${args.repeat}` : ''}. [${out.id.slice(0, 8)}]`);
-    }),
+    // ONE name for this. The tool was `remind` until 2026-08-10; a compatibility
+    // alias was tried and deliberately removed. A second door to the same room
+    // keeps a dead word in every prompt and preserves exactly the "reminder"
+    // framing this is meant to drop. The failure the alias papered over — the
+    // model imitating `remind` calls in its own persisted history and getting
+    // back "Tool remind not found" — is fixed at the cause instead, by retiring
+    // the sessions that carry those calls.
+    tool('errand', S.ERRAND_DESC, S.errandSchema, setErrandTool),
 
     tool('forget_memory', S.FORGET_MEMORY_DESC, S.forgetMemorySchema, async (_id, args: { id: string }) => {
       const ok = mem().forget(bot, resolve(args.id), 'tool:forget_memory');

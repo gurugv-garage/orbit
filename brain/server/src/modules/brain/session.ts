@@ -1153,7 +1153,7 @@ export class BotBrainSession {
     // tool, dedup merges the two and keeps its better wording.
     if ((req.trigger.kind ?? 'user') === 'user') {
       try {
-        const made = this.#d.getMemory?.()?.remindFromUtterance(
+        const made = this.#d.getMemory?.()?.errandFromUtterance(
           this.bot, req.trigger.text, spokenDelayMinutes(req.trigger.text));
         if (made) this.#d.log?.(`[brain] ${this.bot}: errand ${made.updated ? 'updated' : 'recorded'} from the utterance — "${made.claim}"`);
       } catch (err) { this.#d.log?.(`[brain] ${this.bot}: errand backstop failed (ignored): ${String(err)}`); }
@@ -1210,8 +1210,8 @@ export class BotBrainSession {
       + ' said a body/camera/tool was offline or unable, that is OUTDATED; trust this line and try again.';
     // session seeding: the most recent CLOSED session's memory note rides the
     // system prompt, so a fresh engagement still knows this morning's context.
-    const memory = this.#d.store.sessions(this.bot)
-      .find((m) => m.closedAt != null && m.summary && m.sessionId !== this.#meta?.sessionId)?.summary;
+    const memory = stripSelfCondition(this.#d.store.sessions(this.bot)
+      .find((m) => m.closedAt != null && m.summary && m.sessionId !== this.#meta?.sessionId)?.summary);
     // per-bot skills, reloaded each turn from the bot's own folder (tenancy =
     // the path); a freshly-installed SKILL.md thus applies next-turn. Failure is
     // non-fatal — a bot with no/broken skills behaves exactly as before.
@@ -2389,9 +2389,47 @@ function summarize(messages: AgentMessage[]): string {
   return transcriptLines(messages).slice(-8).join('\n').slice(0, 1_000);
 }
 
-/** One-shot compaction prompt — output is carried verbatim in the next
- *  session's system prompt, so it must be short and third-person. */
-const SUMMARIZER_PROMPT = `You compress a conversation between a user and "orbit" (a small desk robot) into ONE short memory note (max 80 words). Keep: people's names and anything learned about them, stated preferences, facts to remember, unfinished topics or promises. Drop: small talk, gestures, one-off commands. Write the note only — no preamble, no headings.`;
+/**
+ * Drop any sentence of a carried-forward memory note that is about the ROBOT'S
+ * OWN CONDITION rather than about the world.
+ *
+ * A session in which a tool was briefly broken compacted to "Orbit's reminder
+ * tool is not working", which then rode every prompt of the next session — so
+ * long after the bug was fixed and the tool verified working, the bot kept
+ * apologising mid-sentence ("my internal systems are telling me conflicting
+ * things"). Asking the summarizer not to write it was tried first and did not
+ * hold: the very next compaction produced "Orbit has a persistent issue with
+ * its reminder system". So it is removed HERE, in code, where it cannot be
+ * talked out of. What the bot could or couldn't do an hour ago is not a fact
+ * about the world, and the live status line is the authority on it.
+ */
+export function stripSelfCondition(note: string | undefined): string | undefined {
+  if (!note) return note;
+  // "orbit ... <trouble>" / "its <sense> ... <trouble>" — a claim about the bot
+  const TROUBLE = /\b(not working|isn'?t working|unable|couldn'?t|could not|cannot|can'?t|fail(?:ed|ing|s)?|broken|issue|issues|problem|problems|trouble|confus\w*|error|errors|offline|unavailable|glitch\w*|malfunction\w*)\b/i;
+  const SELF = /\b(orbit|its own|it'?s own|internal system|reminder system|reminder tool|vision system|visual system|camera|microphone|body|sensor|tool)\b/i;
+  const kept = note
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !(SELF.test(sentence) && TROUBLE.test(sentence)));
+  const out = kept.join(' ').replace(/\s{2,}/g, ' ').trim();
+  return out.length > 0 ? out : undefined;
+}
+
+/**
+ * One-shot compaction prompt — output is carried verbatim in the next session's
+ * system prompt, so it must be short and third-person.
+ *
+ * It must NOT carry the robot's own transient condition forward. A session in
+ * which a tool was briefly broken produced the note "Orbit's reminder tool is
+ * not working", which then rode every prompt of the NEXT session — so long
+ * after the bug was fixed and the tool verified working, the bot kept
+ * apologising for it mid-sentence ("my internal systems are telling me
+ * conflicting things"). The transcript already remembers outages as vivid
+ * errors; distilling them into the durable seed makes a passing fault
+ * permanent. What the bot could or couldn't do an hour ago is not a fact about
+ * the world, and the live status line is the authority on it.
+ */
+const SUMMARIZER_PROMPT = `You compress a conversation between a user and "orbit" (a small desk robot) into ONE short memory note (max 80 words). Keep: people's names and anything learned about them, stated preferences, facts to remember, unfinished topics or promises. Drop: small talk, gestures, one-off commands, and ANYTHING about orbit's own condition — which tools, senses or hardware were working, failing, confusing or unavailable. Write the note only — no preamble, no headings.`;
 
 function num(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;

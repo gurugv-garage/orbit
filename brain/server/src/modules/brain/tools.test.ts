@@ -113,10 +113,10 @@ function mockMemory(over: Partial<MemoryApi> = {}): { api: MemoryApi; calls: any
     recent: () => [mkBelief()],
     count: () => 1,
     mediaPath: (_botId, base) => `/tmp/nonexistent/${base}`,
-    remind: (r) => { calls.remind = r; return { id: 'errand-0000-0000', dueAt: 1, updated: false }; },
+    setErrand: (r) => { calls.errand = r; return { id: 'errand-0000-0000', dueAt: 1, updated: false }; },
     dueErrands: () => [],
     deliverErrand: () => 'gone' as const,
-    remindFromUtterance: () => null,
+    errandFromUtterance: () => null,
     ...over,
   };
   return { api, calls };
@@ -125,27 +125,58 @@ function mockMemory(over: Partial<MemoryApi> = {}): { api: MemoryApi; calls: any
 const memTools = (api?: MemoryApi, utterance?: string) =>
   new Map(buildMemoryTools('desk-1', () => api, () => utterance).map((t) => [t.name, t]));
 
-test('remind: a delay SPOKEN by the person overrides the model rounding it away', async () => {
+test('errand: a delay SPOKEN by the person overrides the model rounding it away', async () => {
   const { api, calls } = mockMemory();
   // the model reliably passes when:'soon' for "in 7 minutes" — the words win
   await memTools(api, 'remind me in 7 minutes to take the bread out.')
-    .get('remind')!.execute('c', { claim: 'to take the bread out', when: 'soon' } as never);
-  assert.equal(calls.remind.minutes, 7, 'the number the person said');
-  assert.equal(calls.remind.window, undefined, 'and the vague bucket is dropped');
+    .get('errand')!.execute('c', { claim: 'to take the bread out', when: 'soon' } as never);
+  assert.equal(calls.errand.minutes, 7, 'the number the person said');
+  assert.equal(calls.errand.window, undefined, 'and the vague bucket is dropped');
 });
 
-test('remind: with no spoken delay the coarse window is used as-is', async () => {
+test('errand: `when` accepts a spoken delay, not just the window labels', async () => {
+  // THE REGRESSION THIS EXISTS FOR. `when` was an enum, and the model sends what
+  // a person actually says — {when: "in 30 minutes"} — which the validator
+  // refused outright, so the call failed and the bot told the user it could not
+  // set the errand. The utterance backstop recorded it anyway, so every
+  // outcome-based test still passed and the failure stayed invisible.
+  const a = mockMemory();
+  await memTools(a.api, 'set something up for me')
+    .get('errand')!.execute('c', { claim: 'rotate the tyres', when: 'in 30 minutes' } as never);
+  assert.equal(a.calls.errand.minutes, 30, 'the delay is read out of `when`');
+  assert.equal(a.calls.errand.window, undefined);
+
+  const b = mockMemory();
+  await memTools(b.api, 'set something up for me')
+    .get('errand')!.execute('c', { claim: 'water the plants', when: 'in an hour' } as never);
+  assert.equal(b.calls.errand.minutes, 60);
+
+  // a real window label still works
+  const c = mockMemory();
+  await memTools(c.api, 'set something up for me')
+    .get('errand')!.execute('c', { claim: 'post the letter', when: 'tomorrow morning' } as never);
+  assert.equal(c.calls.errand.window, 'tomorrow morning');
+
+  // an unparseable `when` must still record SOMETHING — a vague errand beats a
+  // promise that was never written down
+  const d = mockMemory();
+  await memTools(d.api, 'set something up for me')
+    .get('errand')!.execute('c', { claim: 'do the thing', when: 'at some point' } as never);
+  assert.equal(d.calls.errand.window, 'soon');
+});
+
+test('errand: with no spoken delay the coarse window is used as-is', async () => {
   const { api, calls } = mockMemory();
   await memTools(api, 'remind me tomorrow morning to call mum')
-    .get('remind')!.execute('c', { claim: 'call mum', when: 'tomorrow morning' } as never);
-  assert.equal(calls.remind.minutes, undefined);
-  assert.equal(calls.remind.window, 'tomorrow morning');
+    .get('errand')!.execute('c', { claim: 'call mum', when: 'tomorrow morning' } as never);
+  assert.equal(calls.errand.minutes, undefined);
+  assert.equal(calls.errand.window, 'tomorrow morning');
 });
 
-test('remind: an explicit minutes argument still works when nothing was spoken', async () => {
+test('errand: an explicit minutes argument still works when nothing was spoken', async () => {
   const { api, calls } = mockMemory();
-  await memTools(api, undefined).get('remind')!.execute('c', { claim: 'stretch', minutes: 20 } as never);
-  assert.equal(calls.remind.minutes, 20);
+  await memTools(api, undefined).get('errand')!.execute('c', { claim: 'stretch', minutes: 20 } as never);
+  assert.equal(calls.errand.minutes, 20);
 });
 
 test('recall_memory passes the query + hints and renders beliefs with ids', async () => {
