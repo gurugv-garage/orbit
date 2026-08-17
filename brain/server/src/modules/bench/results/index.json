@@ -1,14 +1,38 @@
 [
  {
+  "file": "06-gemini-3.7-flash.json",
+  "snapshot": "06-gemini-3.7-flash",
+  "ts": "2026-08-17T05:56:53.482Z",
+  "note": "gemini-3.7-flash, DIRECT google (OpenAI-compat endpoint) on the paid key, reasoning_effort=low. Via a local shim that (a) strips OpenAI-only fields Google 400s on ('store'), and (b) caches each tool call's google thought_signature and re-attaches it on continuation — WITHOUT (b), 81/126 runs 400 with 'Function call is missing a thought_signature', because pi's openai-completions transport drops extra_content. Routed openai-compatible since pi's catalog stops at gemini-3.5-flash, so input:['text'] and the 5 vision cases are skipped (same 63-case basis as qwen38-27b)."
+ },
+ {
+  "file": "06-gemini-3.7-flash.json",
+  "snapshot": "06-gemini-3.7-flash",
+  "ts": "2026-08-17T05:47:08.720Z",
+  "note": "gemini-3.7-flash, DIRECT google (OpenAI-compat endpoint) on the paid key, reasoning_effort=low via local shim (which also strips OpenAI-only fields Google 400s on, e.g. 'store'). Routed via resolveModel's openai-compatible path because pi's catalog stops at gemini-3.5-flash; that forces input:['text'], so the 5 vision cases are skipped (same 63-case basis as qwen38-27b). Shim records hidden thinking tokens."
+ },
+ {
+  "file": "06-gemini-3.7-flash.json",
+  "snapshot": "06-gemini-3.7-flash",
+  "ts": "2026-08-17T05:40:19.545Z",
+  "note": "gemini-3.7-flash, DIRECT google (OpenAI-compat endpoint) on the paid key, reasoning_effort=low via local shim. Routed through resolveModel's openai-compatible path because pi's catalog stops at gemini-3.5-flash, which forces input:['text'] -> the 5 vision cases are skipped (same 63-case basis as qwen38-27b). Hidden thinking tokens recorded by the shim."
+ },
+ {
+  "file": "05-flash-lite-direct.json",
+  "snapshot": "05-flash-lite-direct",
+  "ts": "2026-08-17T05:34:14.194Z",
+  "note": "gemini-2.5-flash-lite, DIRECT google path on the PAID account key (the free key 404s: 'no longer available to new users'; bench's apiKeyFor always picks the free key, so the paid value was passed in as GEMINI_API_KEY for this process). Same setup as the 02 flash-direct baseline: 68 cases, n=2, thinking off."
+ },
+ {
+  "file": "03-qwen38-27b.json",
+  "snapshot": "03-qwen38-27b",
+  "ts": "2026-08-17T05:29:36.880Z",
+  "note": "Qwen3.8-27B (OpenRouter, thinking OFF via local shim since pi cannot send reasoning for openai-compatible) vs the 02 flash baseline. Text-only: openai-compatible forces input:['text'], vision cases skipped."
+ },
+ {
   "file": "02-conversational-agent.json",
   "snapshot": "02-conversational-agent",
   "ts": "2026-08-09T08:43:34.274Z",
   "note": "Conversational-agent bench: +22 cases (addressing/self_thought/speech_discipline/memory_grounding) from real logged turns; bench tool surface 7->21; turn-context framing wired; move foot-sign inversion fixed. gemini-2.5-flash on the paid key; local = Qwen3.6-35B-A3B Q4_K_M via llama-server on an M3 Pro/36GB, thinking off."
- },
- {
-  "file": "01-cloud-vision.json",
-  "snapshot": "01-cloud-vision",
-  "ts": "2026-06-01T17:59:05.483536Z",
-  "note": "legacy reference run (Kotlin bench, cloud vision+tools)"
  }
 ]

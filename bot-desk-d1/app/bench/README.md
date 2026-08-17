@@ -19,7 +19,12 @@ Android, no emulator. Tools are no-ops (`BenchTools`)
 that record calls and feed back the same validation messages as the live dock, so
 this measures MODEL behavior, not servos.
 
-## Analysis & recommendation (snapshot `01-cloud-vision`)
+## Analysis & recommendation (snapshot `01-cloud-vision`, raw JSON removed)
+
+> The `01-cloud-vision.json` snapshot itself was deleted as stale (2026-08-17,
+> recoverable from git history); the table below is kept as the record. Its
+> flash-lite verdict was re-confirmed independently by `05-flash-lite-direct`
+> on the newer 68-case suite — 67% there too.
 
 The live matrix compares the fast cloud vision+tools models on all 18 cases:
 
