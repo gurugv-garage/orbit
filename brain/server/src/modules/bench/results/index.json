@@ -3,19 +3,7 @@
   "file": "06-gemini-3.7-flash.json",
   "snapshot": "06-gemini-3.7-flash",
   "ts": "2026-08-17T05:56:53.482Z",
-  "note": "gemini-3.7-flash, DIRECT google (OpenAI-compat endpoint) on the paid key, reasoning_effort=low. Via a local shim that (a) strips OpenAI-only fields Google 400s on ('store'), and (b) caches each tool call's google thought_signature and re-attaches it on continuation — WITHOUT (b), 81/126 runs 400 with 'Function call is missing a thought_signature', because pi's openai-completions transport drops extra_content. Routed openai-compatible since pi's catalog stops at gemini-3.5-flash, so input:['text'] and the 5 vision cases are skipped (same 63-case basis as qwen38-27b)."
- },
- {
-  "file": "06-gemini-3.7-flash.json",
-  "snapshot": "06-gemini-3.7-flash",
-  "ts": "2026-08-17T05:47:08.720Z",
-  "note": "gemini-3.7-flash, DIRECT google (OpenAI-compat endpoint) on the paid key, reasoning_effort=low via local shim (which also strips OpenAI-only fields Google 400s on, e.g. 'store'). Routed via resolveModel's openai-compatible path because pi's catalog stops at gemini-3.5-flash; that forces input:['text'], so the 5 vision cases are skipped (same 63-case basis as qwen38-27b). Shim records hidden thinking tokens."
- },
- {
-  "file": "06-gemini-3.7-flash.json",
-  "snapshot": "06-gemini-3.7-flash",
-  "ts": "2026-08-17T05:40:19.545Z",
-  "note": "gemini-3.7-flash, DIRECT google (OpenAI-compat endpoint) on the paid key, reasoning_effort=low via local shim. Routed through resolveModel's openai-compatible path because pi's catalog stops at gemini-3.5-flash, which forces input:['text'] -> the 5 vision cases are skipped (same 63-case basis as qwen38-27b). Hidden thinking tokens recorded by the shim."
+  "note": "gemini-3.7-flash, DIRECT google (OpenAI-compat endpoint) on the paid key, reasoning_effort=low. Via a local shim that (a) strips OpenAI-only fields Google 400s on ('store'), and (b) caches each tool call's google thought_signature and re-attaches it on continuation \u2014 WITHOUT (b), 81/126 runs 400 with 'Function call is missing a thought_signature', because pi's openai-completions transport drops extra_content. Routed openai-compatible since pi's catalog stops at gemini-3.5-flash, so input:['text'] and the 5 vision cases are skipped (same 63-case basis as qwen38-27b)."
  },
  {
   "file": "05-flash-lite-direct.json",

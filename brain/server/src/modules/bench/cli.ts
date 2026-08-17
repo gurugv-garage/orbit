@@ -90,9 +90,13 @@ async function main(): Promise<void> {
   const file = `${snapshot}.json`;
   writeFileSync(join(RESULTS, file), JSON.stringify(snap, null, 1));
 
-  // append to the index the console viewer reads
+  // append to the index the console viewer reads. Re-running a snapshot NAME
+  // overwrites its file, so drop any existing row for it first — otherwise the
+  // console shows one row per attempt, all pointing at the same (newest) file
+  // while displaying the older attempts' notes.
   let idx: Array<Record<string, unknown>> = [];
   try { idx = JSON.parse(readFileSync(join(RESULTS, 'index.json'), 'utf8')); } catch { /* fresh */ }
+  idx = idx.filter((e) => e.file !== file);
   idx.unshift({ file, snapshot, ts: snap.run.ts, note: snap.run.note });
   writeFileSync(join(RESULTS, 'index.json'), JSON.stringify(idx, null, 1));
 
