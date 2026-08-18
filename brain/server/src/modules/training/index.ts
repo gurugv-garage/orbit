@@ -16,6 +16,8 @@
  *   GET  /api/training/datasets/:id/review    next unreviewed eval items + proposals
  *   POST /api/training/datasets/:id/review    { id, verdict, expect }
  *   POST /api/training/datasets/:id/export   reviewed eval split -> a bench case set
+ *   POST /api/training/datasets/:id/tryout   run what is labelled, right now (no snapshot)
+ *   GET  /api/training/models                models a try-out can run against
  *   POST /api/training/datasets/:id/freeze
  *
  * Read-only over obs: harvesting never mutates a recorded turn. Dataset items
@@ -31,6 +33,7 @@ import { coverage, defaultTargets } from './coverage.js';
 import { propose, differs } from './propose.js';
 import * as store from './store.js';
 import { exportCaseSet } from './export.js';
+import { tryout, models as benchModels, runnableCases } from './tryout.js';
 import { FrozenError } from './store.js';
 import type { Provenance, Split } from './types.js';
 
@@ -69,6 +72,11 @@ export function trainingModule(): StationModule {
           limit: num(q.get('limit')) ?? 100,
           offset: num(q.get('offset')) ?? 0,
         }, datasetId));
+        return true;
+      }
+
+      if (subPath === '/models' && req.method === 'GET') {
+        json(res, 200, benchModels().map((m) => ({ name: m.name, cost: m.cost, tier: m.tier })));
         return true;
       }
 
@@ -202,6 +210,20 @@ export function trainingModule(): StationModule {
           }
           store.setTargets(id, targets);
           json(res, 200, store.getDataset(id));
+          return true;
+        }
+
+        if (action === '/tryout' && req.method === 'POST') {
+          const b = await body(ctx);
+          try {
+            json(res, 200, await tryout(id, b.model ? String(b.model) : undefined,
+              typeof b.limit === 'number' ? b.limit : 25));
+          } catch (err) { json(res, 400, { error: String(err instanceof Error ? err.message : err) }); }
+          return true;
+        }
+
+        if (action === '/ready' && req.method === 'GET') {
+          json(res, 200, { runnable: runnableCases(id).length });
           return true;
         }
 

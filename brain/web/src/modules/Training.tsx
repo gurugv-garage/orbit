@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/station';
 import { Review } from './Review';
 import { Dataset } from './Dataset';
+import { Tryout } from './Tryout';
 import './training.css';
 
 interface Candidate {
@@ -37,7 +38,7 @@ export function Training() {
   const [busy, setBusy] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [bulkTag, setBulkTag] = useState('');
-  const [mode, setMode] = useState<'harvest' | 'dataset' | 'review'>('harvest');
+  const [mode, setMode] = useState<'harvest' | 'dataset' | 'review' | 'tryout'>('harvest');
 
   // filters
   const [trigger, setTrigger] = useState('user');
@@ -144,6 +145,7 @@ export function Training() {
           <button className={`tr-chip ${mode === 'harvest' ? 'on' : ''}`} onClick={() => setMode('harvest')}>harvest</button>
           <button className={`tr-chip ${mode === 'dataset' ? 'on' : ''}`} onClick={() => setMode('dataset')}>dataset</button>
           <button className={`tr-chip ${mode === 'review' ? 'on' : ''}`} onClick={() => setMode('review')}>review eval</button>
+          <button className={`tr-chip ${mode === 'tryout' ? 'on' : ''}`} onClick={() => setMode('tryout')}>try it out</button>
         </div>
         <div className="tr-spacer" />
         <label>dataset</label>
@@ -166,7 +168,8 @@ export function Training() {
         {ds?.frozen && <span className="tr-frozen" title={`sha ${ds.sha}`}>frozen · {ds.sha}</span>}
       </div>
 
-      {mode === 'dataset' ? <Dataset datasetId={dsId} frozen={!!ds?.frozen} onChanged={() => { void loadCoverage(dsId); void loadCands(); }} />
+      {mode === 'tryout' ? <Tryout datasetId={dsId} />
+      : mode === 'dataset' ? <Dataset datasetId={dsId} frozen={!!ds?.frozen} onChanged={() => { void loadCoverage(dsId); void loadCands(); }} />
       : mode === 'review' ? <Review datasetId={dsId} frozen={!!ds?.frozen} /> : (
       <>
       <div className="tr-cols">
