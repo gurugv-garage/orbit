@@ -7,6 +7,7 @@
  *   GET  /api/training/datasets            list
  *   POST /api/training/datasets            create { name, targets? }
  *   GET  /api/training/datasets/:id        one + its items
+ *   DELETE /api/training/datasets/:id      drop it and its items
  *   GET  /api/training/datasets/:id/coverage
  *   POST /api/training/datasets/:id/items  add { ids[], split, provenance?, tag? }
  *   POST /api/training/datasets/:id/patch  edit { ids[], tag?, split? }
@@ -95,6 +96,11 @@ export function trainingModule(): StationModule {
       const action = m[2] ?? '';
 
       try {
+        if (action === '' && req.method === 'DELETE') {
+          json(res, 200, { removed: store.deleteDataset(id) });
+          return true;
+        }
+
         if (action === '' && req.method === 'GET') {
           const ds = store.getDataset(id);
           if (!ds) { json(res, 404, { error: 'no such dataset' }); return true; }

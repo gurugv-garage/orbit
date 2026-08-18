@@ -201,3 +201,15 @@ export function reviewStats(datasetId: string): {
     acceptedUnedited: reviewed.filter((i) => i.expectSource === 'proposed').length,
   };
 }
+
+/** Delete a dataset and everything in it. Frozen sets are deletable — freezing
+ *  protects the CONTENT from drifting under a run, not the row from removal. */
+export function deleteDataset(datasetId: string): number {
+  const d = db();
+  const n = (d.prepare('select count(*) c from training_items where dataset_id = ?').get(datasetId) as { c: number }).c;
+  d.transaction(() => {
+    d.prepare('delete from training_items where dataset_id = ?').run(datasetId);
+    d.prepare('delete from training_datasets where id = ?').run(datasetId);
+  })();
+  return n;
+}

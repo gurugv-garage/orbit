@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/station';
 import { Review } from './Review';
+import { Dataset } from './Dataset';
 import './training.css';
 
 interface Candidate {
@@ -36,7 +37,7 @@ export function Training() {
   const [busy, setBusy] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [bulkTag, setBulkTag] = useState('');
-  const [mode, setMode] = useState<'harvest' | 'review'>('harvest');
+  const [mode, setMode] = useState<'harvest' | 'dataset' | 'review'>('harvest');
 
   // filters
   const [trigger, setTrigger] = useState('user');
@@ -141,6 +142,7 @@ export function Training() {
         <h2 className="title" style={{ margin: 0 }}>Harvest</h2>
         <div className="tr-modes">
           <button className={`tr-chip ${mode === 'harvest' ? 'on' : ''}`} onClick={() => setMode('harvest')}>harvest</button>
+          <button className={`tr-chip ${mode === 'dataset' ? 'on' : ''}`} onClick={() => setMode('dataset')}>dataset</button>
           <button className={`tr-chip ${mode === 'review' ? 'on' : ''}`} onClick={() => setMode('review')}>review eval</button>
         </div>
         <div className="tr-spacer" />
@@ -164,7 +166,8 @@ export function Training() {
         {ds?.frozen && <span className="tr-frozen" title={`sha ${ds.sha}`}>frozen · {ds.sha}</span>}
       </div>
 
-      {mode === 'review' ? <Review datasetId={dsId} frozen={!!ds?.frozen} /> : (
+      {mode === 'dataset' ? <Dataset datasetId={dsId} frozen={!!ds?.frozen} onChanged={() => { void loadCoverage(dsId); void loadCands(); }} />
+      : mode === 'review' ? <Review datasetId={dsId} frozen={!!ds?.frozen} /> : (
       <>
       <div className="tr-cols">
         <aside className="tr-filters">
@@ -236,7 +239,12 @@ export function Training() {
 
         <aside className="tr-cov">
           <h4>coverage</h4>
-          {!cov ? <div className="tr-dim">pick or create a dataset</div> : (
+          {!cov ? (
+            <div className="tr-empty-cov">
+              <p>No dataset selected. Coverage tracks what a dataset still needs against a target distribution.</p>
+              <button className="tr-btn" onClick={newDataset}>+ create one</button>
+            </div>
+          ) : (
             <>
               <div className="tr-totals">
                 <div><b>{cov.have.train}</b> / {cov.goal.train} <span className="tr-dim">train</span></div>
@@ -259,9 +267,9 @@ export function Training() {
                 return (
                   <div key={r.tag} className="tr-covrow" title={`${r.available} available in recorded traffic`}>
                     <div className="tr-covtag">{r.tag}{short && <span className="tr-short" title="target exceeds what real traffic can supply">!</span>}</div>
-                    <div className="tr-bar">
-                      <div className="tr-bar-h" style={{ width: `${hpct * 100}%` }} />
-                      <div className="tr-bar-s" style={{ width: `${(pct - hpct) * 100}%` }} />
+                    <div className="tr-covbar">
+                      <div className="tr-covbar-h" style={{ width: `${hpct * 100}%` }} />
+                      <div className="tr-covbar-s" style={{ width: `${(pct - hpct) * 100}%` }} />
                     </div>
                     <div className="tr-covnum">{r.total}/{r.targetCount}{gap(r) > 0 && <span className="tr-gap"> −{gap(r)}</span>}</div>
                   </div>
