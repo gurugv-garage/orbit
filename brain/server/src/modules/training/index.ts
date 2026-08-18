@@ -1,0 +1,158 @@
+/**
+ * training module — the data-harvesting workflow.
+ * Spec: docs/inprogress/training-harvest.md; seams: docs/inprogress/ui-workflows.md.
+ *
+ *   GET  /api/training/candidates?...      obs turns as harvest candidates
+ *   GET  /api/training/histogram           measured production tag distribution
+ *   GET  /api/training/datasets            list
+ *   POST /api/training/datasets            create { name, targets? }
+ *   GET  /api/training/datasets/:id        one + its items
+ *   GET  /api/training/datasets/:id/coverage
+ *   POST /api/training/datasets/:id/items  add { ids[], split, provenance? }
+ *   POST /api/training/datasets/:id/patch  edit { ids[], tag?, split? }
+ *   POST /api/training/datasets/:id/remove { ids[] }
+ *   POST /api/training/datasets/:id/freeze
+ *
+ * Read-only over obs: harvesting never mutates a recorded turn. Dataset items
+ * copy what they need at add time, so a frozen set does not depend on obs
+ * retention.
+ */
+
+import type { Bus } from '../../core/bus.js';
+import { json } from '../../core/http.js';
+import type { RouteContext, StationModule } from '../../core/module.js';
+import { listCandidates, productionHistogram, dedupKey, tagOf } from './candidates.js';
+import { coverage, defaultTargets } from './coverage.js';
+import * as store from './store.js';
+import { FrozenError } from './store.js';
+import type { Provenance, Split } from './types.js';
+
+async function body(ctx: RouteContext): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const c of ctx.req) chunks.push(c as Buffer);
+  if (!chunks.length) return {};
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>; }
+  catch { return {}; }
+}
+
+const num = (v: string | null): number | undefined => (v == null || v === '' ? undefined : Number(v));
+
+export function trainingModule(): StationModule {
+  return {
+    name: 'training',
+    topic: 'station',
+    description: 'data-harvesting: recorded traffic into curated, distribution-aware datasets',
+    init(_bus: Bus): void { /* read-only over obs; no subscriptions yet */ },
+
+    async route(ctx: RouteContext): Promise<boolean> {
+      const { subPath, url, res, req } = ctx;
+      const q = url.searchParams;
+
+      if (subPath === '/candidates' && req.method === 'GET') {
+        const datasetId = q.get('dataset') ?? undefined;
+        json(res, 200, listCandidates({
+          from: num(q.get('from')), to: num(q.get('to')),
+          sessionId: q.get('session') ?? undefined,
+          triggerKind: q.get('trigger') ?? undefined,
+          tool: q.get('tool') ?? undefined,
+          outcome: q.get('outcome') ?? undefined,
+          search: q.get('search') ?? undefined,
+          hideDuplicates: q.get('hideDuplicates') === '1',
+          minWords: num(q.get('minWords')),
+          limit: num(q.get('limit')) ?? 100,
+          offset: num(q.get('offset')) ?? 0,
+        }, datasetId));
+        return true;
+      }
+
+      if (subPath === '/histogram' && req.method === 'GET') {
+        json(res, 200, productionHistogram());
+        return true;
+      }
+
+      if (subPath === '/datasets' && req.method === 'GET') {
+        json(res, 200, store.listDatasets());
+        return true;
+      }
+
+      if (subPath === '/datasets' && req.method === 'POST') {
+        const b = await body(ctx);
+        const name = String(b.name ?? '').trim() || `dataset-${new Date().toISOString().slice(0, 10)}`;
+        const targets = (b.targets as Record<string, number>) ?? defaultTargets();
+        json(res, 200, store.createDataset(name, targets));
+        return true;
+      }
+
+      const m = /^\/datasets\/([^/]+)(\/[a-z]+)?$/.exec(subPath);
+      if (!m) return false;
+      const id = m[1]!;
+      const action = m[2] ?? '';
+
+      try {
+        if (action === '' && req.method === 'GET') {
+          const ds = store.getDataset(id);
+          if (!ds) { json(res, 404, { error: 'no such dataset' }); return true; }
+          json(res, 200, { ...ds, items: store.items(id) });
+          return true;
+        }
+
+        if (action === '/coverage' && req.method === 'GET') {
+          json(res, 200, coverage(id, {
+            train: num(q.get('train')) ?? 800,
+            eval: num(q.get('eval')) ?? 300,
+          }));
+          return true;
+        }
+
+        if (action === '/items' && req.method === 'POST') {
+          const b = await body(ctx);
+          const ids = new Set((b.ids as string[]) ?? []);
+          const split = ((b.split as Split) ?? 'train');
+          const provenance = ((b.provenance as Provenance) ?? 'harvested');
+          // Re-read the candidates so the stored copy is the recorded turn, not
+          // whatever the client claims it is.
+          const pool = listCandidates({ limit: 1e9 }).rows.filter((c) => ids.has(c.id));
+          const added = store.addItems(id, pool.map((c) => ({
+            id: c.id, split, tag: c.tag, provenance,
+            input: { prompt: c.prompt, sessionId: c.sessionId, turnId: c.turnId, ts: c.ts },
+            // Training labels come from the teacher later; eval labels are NEVER
+            // auto-filled — that is what keeps them independent of the teacher.
+            target: null, expect: null, reviewed: false,
+            dedupKey: dedupKey(c.prompt),
+          })));
+          json(res, 200, added);
+          return true;
+        }
+
+        if (action === '/patch' && req.method === 'POST') {
+          const b = await body(ctx);
+          json(res, 200, { patched: store.patchItems(id, (b.ids as string[]) ?? [], {
+            tag: b.tag as string | undefined,
+            split: b.split as Split | undefined,
+            provenance: b.provenance as Provenance | undefined,
+          }) });
+          return true;
+        }
+
+        if (action === '/remove' && req.method === 'POST') {
+          const b = await body(ctx);
+          json(res, 200, { removed: store.removeItems(id, (b.ids as string[]) ?? []) });
+          return true;
+        }
+
+        if (action === '/freeze' && req.method === 'POST') {
+          json(res, 200, store.freeze(id));
+          return true;
+        }
+      } catch (err) {
+        if (err instanceof FrozenError) { json(res, 409, { error: String(err.message) }); return true; }
+        json(res, 500, { error: String(err) });
+        return true;
+      }
+
+      return false;
+    },
+  };
+}
+
+export { tagOf };

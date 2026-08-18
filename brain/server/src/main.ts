@@ -34,6 +34,7 @@ import { BindingStore } from './modules/bots/bindings.js';
 import { brainModule, getBrainAccess, getWakeApi, getConductorAccess } from './modules/brain/index.js';
 import { conductorModule } from './modules/conductor/index.js';
 import { dataModule } from './modules/data/index.js';
+import { trainingModule } from './modules/training/index.js';
 import { feedbackModule, getFeedbackCapture } from './modules/feedback/index.js';
 import { healthSummary } from './modules/observability/health.js';
 import { composeEnrichment, type ContextSources } from './modules/observability/context.js';
@@ -262,6 +263,7 @@ async function main() {
   modules.push(otaModule(() => hub));   // OTA: version-compare against live roster
   modules.push(egoModule());            // per-bot ego document + introspection + trace
   modules.push(dataModule());           // local storage inventory (on-demand disk scan)
+  modules.push(trainingModule());       // data-harvesting: obs traffic -> curated datasets
   // rover-r1: binary camera/mic ingest at /sense — registers its node on the
   // roster (claimable BotComponent) and feeds decoded buffers to the
   // perception seam, so ALL processors run on it once claimed into a bot.
