@@ -23,6 +23,7 @@ interface Item {
 }
 interface Proposal { expect: Record<string, unknown>; because: string[] }
 interface Stats { total: number; reviewed: number; pending: number; humanEdited: number; acceptedUnedited: number }
+interface ExportResult { name: string; cases: number; skippedUnreviewed: number }
 
 export function Review({ datasetId, frozen }: { datasetId: string; frozen: boolean }) {
   const [queue, setQueue] = useState<{ item: Item; proposal: Proposal }[]>([]);
@@ -31,6 +32,7 @@ export function Review({ datasetId, frozen }: { datasetId: string; frozen: boole
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState(false);
   const [err, setErr] = useState('');
+  const [exported, setExported] = useState('');
 
   const load = useCallback(async () => {
     if (!datasetId) return;
@@ -82,9 +84,16 @@ export function Review({ datasetId, frozen }: { datasetId: string; frozen: boole
         <b>{stats.reviewed}</b> / {stats.total} reviewed
         <span className="tr-dim"> · {stats.pending} pending</span>
         <div className="tr-spacer" />
+        <button className="tr-btn" disabled={!stats.reviewed} title="write the reviewed items out as a case set the bench can run"
+          onClick={async () => {
+            const r = await api.post<ExportResult>(`/training/datasets/${datasetId}/export`, {}).catch(() => null);
+            setExported(r ? `→ case set "${r.name}": ${r.cases} case(s)${r.skippedUnreviewed ? `, ${r.skippedUnreviewed} unreviewed skipped` : ''}` : 'export failed');
+            setTimeout(() => setExported(''), 9000);
+          }}>export as case set</button>
         <span className="rv-keys">[a]ccept [e]dit [r]eject [s]kip</span>
       </div>
 
+      {exported && <div className="rv-ok">{exported} — pick it in Benchmarks to run a model against it.</div>}
       {stats.reviewed > 0 && (
         <div className={stats.acceptedUnedited > stats.humanEdited ? 'tr-unreach' : 'rv-ok'}>
           {stats.humanEdited} edited by hand · {stats.acceptedUnedited} accepted unedited.

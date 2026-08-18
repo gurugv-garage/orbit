@@ -153,6 +153,9 @@ export interface Snapshot {
     host: string;
     note: string | null;
     systemPrompt: string;
+    /** which case set this ran against ('built-in' or a harvested set name).
+     *  Additive: older snapshots omit it and render unchanged. */
+    caseSet?: string;
   };
   models: ModelResult[];
 }

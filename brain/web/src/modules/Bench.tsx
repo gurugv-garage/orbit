@@ -33,7 +33,7 @@ interface ModelResult {
   name: string; model: string; api: string; vision: boolean; tier: string; cost: string;
   issues: string[]; cases: CaseResult[];
 }
-interface Snapshot { run: { snapshot: string; ts: string; host: string; note: string | null; systemPrompt: string }; models: ModelResult[] }
+interface Snapshot { run: { snapshot: string; ts: string; host: string; note: string | null; systemPrompt: string; caseSet?: string }; models: ModelResult[] }
 interface ModelSpec { name: string; tier: string; cost: string }
 type Progress =
   | { kind: 'start'; total: number; models: string[]; caseIds: string[] }
@@ -43,7 +43,7 @@ type Progress =
   | { kind: 'error'; message: string };
 
 /** One table column = one run (one model), optionally pinned to a single attempt. */
-interface Col { key: string; file: string; runId: string; ts: string; model: ModelResult; attempt: number | null }
+interface Col { key: string; file: string; runId: string; ts: string; model: ModelResult; attempt: number | null; caseSet: string }
 interface RowKey { capability: string; id: string; prompt: string; image: string | null }
 
 const fmtMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
@@ -63,6 +63,8 @@ export function Bench() {
   const [run, setRun] = useState<{ active: boolean; done: number; total: number; phase: string }>(
     { active: false, done: 0, total: 0, phase: '' });
   const [showPrompt, setShowPrompt] = useState(false);
+  const [caseSets, setCaseSets] = useState<string[]>(['built-in']);
+  const [caseSet, setCaseSet] = useState('built-in');
 
   /** Load the index AND every snapshot: columns are chosen across snapshots, and
    *  the index alone does not say which models a snapshot contains. */
@@ -81,6 +83,7 @@ export function Bench() {
   useEffect(() => {
     void loadAll();
     void api.get<ModelSpec[]>('/bench/models').then((m) => { setModels(m); setPick(new Set(m.map((x) => x.name))); }).catch(() => {});
+    void api.get<string[]>('/bench/casesets').then(setCaseSets).catch(() => {});
   }, [loadAll]);
 
   useStationEvents('station', useCallback((e) => {
@@ -95,12 +98,13 @@ export function Bench() {
 
   const start = async () => {
     setRun({ active: true, done: 0, total: 0, phase: 'starting…' });
-    await api.post('/bench/run', { models: [...pick] }).catch((err) => setRun({ active: false, done: 0, total: 0, phase: String(err) }));
+    await api.post('/bench/run', { models: [...pick], caseSet }).catch((err) => setRun({ active: false, done: 0, total: 0, phase: String(err) }));
   };
 
   const cols: Col[] = useMemo(() => sel.flatMap((file) => {
     const s = snaps[file]; const m = s?.models[0];   // one run = one model
-    return m && s ? [{ key: file, file, runId: s.run.snapshot, ts: s.run.ts, model: m, attempt: attemptSel[file] ?? null }] : [];
+    return m && s ? [{ key: file, file, runId: s.run.snapshot, ts: s.run.ts, model: m,
+      attempt: attemptSel[file] ?? null, caseSet: s.run.caseSet ?? 'built-in' }] : [];
   }), [sel, snaps, attemptSel]);
 
   const available = useMemo(() => index.flatMap((i) => {
@@ -109,6 +113,8 @@ export function Bench() {
   }), [index, snaps]);
 
   const toggle = (k: string) => setSel((s) => (s.includes(k) ? s.filter((x) => x !== k) : (s.length >= MAX_COLS ? s : [...s, k])));
+
+  const caseSetsDiffer = useMemo(() => new Set(cols.map((c) => c.caseSet)).size > 1, [cols]);
 
   const promptsDiffer = useMemo(() => {
     const set = new Set(cols.map((c) => snaps[c.file]?.run.systemPrompt ?? ''));
@@ -130,6 +136,10 @@ export function Bench() {
                 </button>
               ))}
             </div>
+            <select className="be-caseset" value={caseSet} onChange={(e) => setCaseSet(e.target.value)}
+              title="which case set the run is scored against">
+              {caseSets.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
             <button className="be-run" disabled={pick.size === 0} onClick={start}>▶ run {pick.size} model{pick.size === 1 ? '' : 's'}</button>
           </>
         )}
@@ -156,6 +166,12 @@ export function Bench() {
         {cols[0] && <button className="be-link" onClick={() => setShowPrompt((v) => !v)}>{showPrompt ? 'hide' : 'show'} system prompt</button>}
       </div>
 
+      {caseSetsDiffer && (
+        <div className="be-warn">
+          ⚠ these runs were scored against <b>different case sets</b> ({[...new Set(cols.map((c) => c.caseSet))].join(', ')}) —
+          the totals are not comparable, only the rows both actually ran.
+        </div>
+      )}
       {promptsDiffer && (
         <div className="be-warn">
           ⚠ these columns did not all use the same system prompt — cross-column comparison is not like-for-like.
@@ -227,7 +243,9 @@ function Matrix({ cols, setAttempt }: {
               return (
                 <th key={col.key}>
                   <div className="be-mname">{col.model.name}{col.model.vision && <span title="vision"> 👁</span>}</div>
-                  <div className="be-msnap" title={`run ${col.runId} · ${col.ts.slice(0, 16).replace('T', ' ')}`}>{col.ts.slice(0, 10)}</div>
+                  <div className="be-msnap" title={`run ${col.runId} · ${col.ts.slice(0, 16).replace('T', ' ')}`}>
+                    {col.ts.slice(0, 10)} · {col.caseSet}
+                  </div>
                   <div className="be-msum">
                     <span style={{ color: passColor(rate) }}>{s.p}/{s.t}</span>
                     <span className="be-pct">{s.t ? `${Math.round(rate * 100)}%` : '—'}</span>

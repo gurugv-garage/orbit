@@ -14,6 +14,7 @@
  *   POST /api/training/datasets/:id/remove { ids[] }
  *   GET  /api/training/datasets/:id/review    next unreviewed eval items + proposals
  *   POST /api/training/datasets/:id/review    { id, verdict, expect }
+ *   POST /api/training/datasets/:id/export   reviewed eval split -> a bench case set
  *   POST /api/training/datasets/:id/freeze
  *
  * Read-only over obs: harvesting never mutates a recorded turn. Dataset items
@@ -28,6 +29,7 @@ import { listCandidates, productionHistogram, dedupKey, tagOf } from './candidat
 import { coverage, defaultTargets } from './coverage.js';
 import { propose, differs } from './propose.js';
 import * as store from './store.js';
+import { exportCaseSet } from './export.js';
 import { FrozenError } from './store.js';
 import type { Provenance, Split } from './types.js';
 
@@ -194,6 +196,12 @@ export function trainingModule(): StationModule {
           }
           store.setTargets(id, targets);
           json(res, 200, store.getDataset(id));
+          return true;
+        }
+
+        if (action === '/export' && req.method === 'POST') {
+          const b = await body(ctx);
+          json(res, 200, exportCaseSet(id, b.name ? String(b.name) : undefined));
           return true;
         }
 

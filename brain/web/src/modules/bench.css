@@ -98,3 +98,5 @@
 .be-warn-list { display: block; margin-top: 3px; font-size: 11px; opacity: .75; }
 .be-runno { font-size: 10px; opacity: .5; margin-right: 6px; letter-spacing: .03em; }
 .be-mdh-snap { font-size: 10px; opacity: .45; margin-left: 6px; }
+.be-caseset { font-size: 11px; background: var(--panel, #0d1117); color: inherit;
+  border: 1px solid rgba(255,255,255,.18); border-radius: 5px; padding: 2px 5px; margin-right: 6px; }

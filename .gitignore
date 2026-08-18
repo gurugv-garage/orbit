@@ -75,3 +75,6 @@ scrap-*
 ops/e2e.keys
 ops/*.keys
 ops/*.secret
+
+# harvested case sets are generated from a dataset (training module), not authored
+brain/server/src/modules/bench/casesets/

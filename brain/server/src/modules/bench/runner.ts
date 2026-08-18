@@ -252,6 +252,10 @@ export async function runSuite(opts: {
   models: BenchModelSpec[];
   cases: BenchCase[];
   note?: string;
+  /** name of the case set the cases came from, recorded on the snapshot so a
+   *  later comparison cannot silently put runs of different suites side by
+   *  side without saying so. */
+  caseSet?: string;
   hooks?: RunnerHooks;
 }): Promise<Snapshot> {
   const models: ModelResult[] = [];
@@ -263,6 +267,7 @@ export async function runSuite(opts: {
       snapshot: opts.snapshot, ts: new Date().toISOString(),
       host: process.env.HOSTNAME ?? 'station', note: opts.note ?? null,
       systemPrompt: buildSystemPrompt({}),
+      caseSet: opts.caseSet ?? 'built-in',
     },
     models,
   };

@@ -7,6 +7,7 @@
  *   GET  /api/bench/images/:file         case images referenced by snapshots
  *   GET  /api/bench/cases                the loaded case set (id/capability/prompt)
  *   GET  /api/bench/models               the configured model roster
+ *   GET  /api/bench/casesets             case sets a run can target ('built-in' + harvested)
  *   POST /api/bench/run  { models?, note? }  run + write a snapshot (streams
  *                          progress on the `station` topic, kind 'bench')
  *
@@ -23,7 +24,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Bus } from '../../core/bus.js';
 import { json } from '../../core/http.js';
 import type { StationModule, RouteContext } from '../../core/module.js';
-import { loadCases } from './cases.js';
+import { loadCases, listCaseSets } from './cases.js';
 import { runSuite } from './runner.js';
 import { persistRuns } from './persist.js';
 import type { BenchModelSpec, BenchProgress, Snapshot } from './types.js';
@@ -82,15 +83,25 @@ export function benchModule(): StationModule {
         return true;
       }
 
+      // 'built-in' plus any harvested set — what a run can be pointed at.
+      if (req.method === 'GET' && subPath === '/casesets') {
+        json(res, 200, ['built-in', ...listCaseSets()]);
+        return true;
+      }
+
       if (req.method === 'POST' && subPath === '/run') {
         if (running) { json(res, 409, { error: 'a benchmark is already running' }); return true; }
-        const body = JSON.parse((await readBody(req)) || '{}') as { models?: string[]; note?: string };
+        const body = JSON.parse((await readBody(req)) || '{}') as { models?: string[]; note?: string; caseSet?: string };
         const allModels = loadModels();
         const models = body.models?.length
           ? allModels.filter((m) => body.models!.includes(m.name)) : allModels;
         if (!models.length) { json(res, 400, { error: 'no models selected/configured' }); return true; }
 
-        const cases = loadCases();
+        const caseSet = body.caseSet || 'built-in';
+        let cases: ReturnType<typeof loadCases>;
+        try { cases = loadCases(caseSet); }
+        catch (err) { json(res, 400, { error: String(err) }); return true; }
+        if (!cases.length) { json(res, 400, { error: `case set "${caseSet}" has no cases` }); return true; }
         running = true;
         // respond immediately; the run streams progress + writes the snapshot.
         json(res, 202, { started: true, models: models.map((m) => m.name), cases: cases.length });
@@ -98,6 +109,7 @@ export function benchModule(): StationModule {
           progress({ kind: 'start', total: models.length * cases.length, models: models.map((m) => m.name), caseIds: cases.map((c) => c.id) });
           try {
             const snap = await runSuite({
+              caseSet,
               snapshot: `run-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`,
               models, cases, note: body.note,
               hooks: {

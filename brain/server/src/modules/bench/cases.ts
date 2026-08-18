@@ -13,16 +13,40 @@ import type { BenchCase, CaseFile, Expect } from './types.js';
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 export const CASES_DIR = join(DIR, 'cases');
+/** Harvested case sets (written by the training module — see its export.ts). */
+export const CASESETS_DIR = join(DIR, 'casesets');
 export const IMAGES_DIR = join(DIR, 'images');
 
-/** All cases across cases/*.json, in capability-file order. */
-export function loadCases(): BenchCase[] {
+/**
+ * The case set to run against.
+ *
+ * Default is the built-in suite (cases/*.json, one capability per file). Pass a
+ * NAME to run a harvested set from casesets/ instead — those carry a capability
+ * per case rather than per file, because they are grouped by the tool a real
+ * turn used, not by a hand-authored theme.
+ */
+export function loadCases(caseSet?: string): BenchCase[] {
+  if (caseSet && caseSet !== 'built-in') return loadCaseSet(caseSet);
   const out: BenchCase[] = [];
   for (const f of readdirSync(CASES_DIR).filter((n) => n.endsWith('.json')).sort()) {
     const file = JSON.parse(readFileSync(join(CASES_DIR, f), 'utf8')) as CaseFile;
     for (const c of file.cases) out.push({ ...c, capability: file.capability });
   }
   return out;
+}
+
+/** Harvested sets: { caseSet, source, labels, cases[] } with per-case capability. */
+export function loadCaseSet(name: string): BenchCase[] {
+  const path = join(CASESETS_DIR, `${name}.json`);
+  if (!existsSync(path)) throw new Error(`no case set "${name}" in ${CASESETS_DIR}`);
+  const file = JSON.parse(readFileSync(path, 'utf8')) as { cases: BenchCase[] };
+  return file.cases;
+}
+
+/** Case sets available to run (names only). */
+export function listCaseSets(): string[] {
+  try { return readdirSync(CASESETS_DIR).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5)).sort(); }
+  catch { return []; }
 }
 
 /** A normalized view of one model turn, for scoring. */

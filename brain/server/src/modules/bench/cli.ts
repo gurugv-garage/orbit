@@ -5,6 +5,7 @@
  * snapshot lands in results/ exactly like a console-triggered run.
  *
  *   npm run bench:cli -- --models gemini-2.5-flash,local-qwen35 --runs 2 --no-grade
+ *   npm run bench:cli -- --cases orbit-v1 --models gemini-2.5-flash-direct   (harvested set)
  *
  * Model names come from bench/models.json (the `model` field is a resolveModel
  * spec, so "openai-compatible/<id>@<url>" points at a local llama-server).
@@ -58,7 +59,8 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  let cases = loadCases();
+  const caseSet = arg('cases');
+  let cases = loadCases(caseSet);
   const caps = arg('caps')?.split(',').map((s) => s.trim()).filter(Boolean);
   if (caps?.length) cases = cases.filter((c) => caps.includes(c.capability));
 
@@ -66,7 +68,8 @@ async function main(): Promise<void> {
   const snapshot = arg('snapshot')
     ?? `run-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
 
-  console.log(`[bench] ${models.length} model(s) × ${cases.length} case(s) × ${runs} run(s)`);
+  console.log(`[bench] ${models.length} model(s) × ${cases.length} case(s) × ${runs} run(s)` +
+    `${caseSet ? ` · case set: ${caseSet}` : ''}`);
   console.log(`[bench] models: ${models.map((m) => m.name).join(', ')}`);
   console.log(`[bench] snapshot: ${snapshot}\n`);
 
@@ -74,7 +77,7 @@ async function main(): Promise<void> {
   let done = 0;
   const total = models.length * cases.length;
   const snap: Snapshot = await runSuite({
-    snapshot, models, cases, note: arg('note'),
+    snapshot, models, cases, note: arg('note'), caseSet: caseSet ?? 'built-in',
     hooks: {
       runsPerCase: runs,
       noGrade: has('no-grade'),
