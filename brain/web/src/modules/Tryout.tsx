@@ -13,7 +13,7 @@ interface TryCase { id: string; tag: string; prompt: string; pass: boolean; said
 interface Result { model: string; total: number; passed: number; cases: TryCase[] }
 interface ModelRow { name: string; cost: string; tier: string }
 
-export function Tryout({ datasetId }: { datasetId: string }) {
+export function Tryout({ datasetId, onResult }: { datasetId: string; onResult?: (fails: number) => void }) {
   const [ready, setReady] = useState(0);
   const [models, setModels] = useState<ModelRow[]>([]);
   const [model, setModel] = useState('');
@@ -37,7 +37,7 @@ export function Tryout({ datasetId }: { datasetId: string }) {
     const r = await api.post<Result & { error?: string }>(`/training/datasets/${datasetId}/tryout`, { model })
       .catch((e) => ({ error: String(e) } as Result & { error?: string }));
     if ((r as { error?: string }).error) setErr((r as { error?: string }).error!);
-    else setRes(r);
+    else { setRes(r); onResult?.(r.total - r.passed); }
     setRunning(false);
   };
 

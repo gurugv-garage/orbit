@@ -12,7 +12,7 @@
  * not get finished — and a half-labeled eval set biases everything downstream.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/station';
 
 interface Item {
@@ -25,13 +25,15 @@ interface Proposal { expect: Record<string, unknown>; because: string[] }
 interface Stats { total: number; reviewed: number; pending: number; humanEdited: number; acceptedUnedited: number }
 interface ExportResult { name: string; cases: number; skippedUnreviewed: number }
 
-export function Review({ datasetId, frozen }: { datasetId: string; frozen: boolean }) {
+export function Review({ datasetId, frozen, onDecided }: { datasetId: string; frozen: boolean; onDecided?: () => void }) {
   const [queue, setQueue] = useState<{ item: Item; proposal: Proposal }[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [i, setI] = useState(0);
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState(false);
   const [err, setErr] = useState('');
+  /** 'verdict' = was the bot right?  'correcting' = it was wrong, say what it should have done. */
+  const [phase, setPhase] = useState<'verdict' | 'correcting'>('verdict');
   const [exported, setExported] = useState('');
 
   const load = useCallback(async () => {
@@ -45,7 +47,22 @@ export function Review({ datasetId, frozen }: { datasetId: string; frozen: boole
 
   const cur = queue[i];
   useEffect(() => {
-    if (cur) { setDraft(JSON.stringify(cur.proposal.expect, null, 2)); setEditing(false); setErr(''); }
+    if (cur) { setDraft(JSON.stringify(cur.proposal.expect, null, 2)); setEditing(false); setErr(''); setPhase('verdict'); }
+  }, [cur]);
+
+  /** Corrections: the recorded behaviour was WRONG, so the proposal — which is
+   *  derived from it — is wrong too. These replace it rather than tweak it. */
+  const corrections = useMemo(() => {
+    if (!cur) return [] as { label: string; expect: Record<string, unknown> }[];
+    const said = (cur.item.target?.speech ?? '').replace(/\[(?:face|mood)\s*:\s*[a-z_-]+\s*\]/gi, '').trim();
+    const called = cur.item.target?.tools?.[0]?.name;
+    const out: { label: string; expect: Record<string, unknown> }[] = [];
+    if (!called) out.push({ label: `should have called ${cur.item.tag}`, expect: { tool: cur.item.tag, maxSpeechChars: 200 } });
+    if (called) out.push({ label: 'should not have called a tool', expect: { noTool: true, maxSpeechChars: 200 } });
+    out.push({ label: 'should have stayed silent', expect: { silent: true, noTool: true } });
+    if (said) out.push({ label: `too long — cap at ${Math.max(80, Math.round(said.length / 2 / 10) * 10)}`,
+      expect: { maxSpeechChars: Math.max(80, Math.round(said.length / 2 / 10) * 10) } });
+    return out;
   }, [cur]);
 
   const decide = useCallback(async (verdict: 'accept' | 'reject') => {
@@ -57,7 +74,7 @@ export function Review({ datasetId, frozen }: { datasetId: string; frozen: boole
     }
     const r = await api.post<{ edited: boolean; stats: Stats }>(
       `/training/datasets/${datasetId}/review`, { id: cur.item.id, verdict, expect }).catch(() => null);
-    if (r) setStats(r.stats);
+    if (r) { setStats(r.stats); onDecided?.(); }
     if (i + 1 >= queue.length) await load(); else setI(i + 1);
   }, [cur, draft, datasetId, i, queue.length, load, frozen]);
 
@@ -67,13 +84,18 @@ export function Review({ datasetId, frozen }: { datasetId: string; frozen: boole
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) return;
       if (e.key === 'a') void decide('accept');
+      else if (e.key === 'w') setPhase('correcting');
       else if (e.key === 'r') void decide('reject');
       else if (e.key === 's') setI((n) => Math.min(n + 1, queue.length - 1));
-      else if (e.key === 'e') { setEditing(true); setTimeout(() => document.querySelector<HTMLTextAreaElement>('.rv-edit')?.focus(), 0); }
+      else if (e.key === 'e') { setPhase('correcting'); setEditing(true); setTimeout(() => document.querySelector<HTMLTextAreaElement>('.rv-edit')?.focus(), 0); }
+      else if (phase === 'correcting' && /^[1-4]$/.test(e.key)) {
+        const c = corrections[Number(e.key) - 1];
+        if (c) { setDraft(JSON.stringify(c.expect, null, 2)); setEditing(true); }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [decide, queue.length]);
+  }, [decide, queue.length, phase, corrections]);
 
   if (!datasetId) return <div className="empty">Pick a dataset first.</div>;
   if (!stats) return <div className="empty">Loading…</div>;
@@ -90,7 +112,7 @@ export function Review({ datasetId, frozen }: { datasetId: string; frozen: boole
             setExported(r ? `→ case set "${r.name}": ${r.cases} case(s)${r.skippedUnreviewed ? `, ${r.skippedUnreviewed} unreviewed skipped` : ''}` : 'export failed');
             setTimeout(() => setExported(''), 9000);
           }}>export as case set</button>
-        <span className="rv-keys">[a]ccept [e]dit [r]eject [s]kip</span>
+        <span className="rv-keys">[a] right · [w] wrong · [r] junk · [s] skip</span>
       </div>
 
       {exported && <div className="rv-ok">{exported} — pick it in Benchmarks to run a model against it.</div>}
@@ -120,7 +142,16 @@ export function Review({ datasetId, frozen }: { datasetId: string; frozen: boole
                 : <div className="tr-dim">no tool call</div>}
             </div>
             <div>
-              <h5>expect — what SHOULD happen</h5>
+              <h5>{phase === 'verdict' ? 'was the bot right here?' : 'what should it have done?'}</h5>
+              {phase === 'correcting' && (
+                <div className="rv-fixes">
+                  {corrections.map((c, n) => (
+                    <button key={n} className="tr-btn sm" onClick={() => { setDraft(JSON.stringify(c.expect, null, 2)); setEditing(true); }}>
+                      <span className="rv-num">{n + 1}</span> {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
               <textarea className="rv-edit" rows={8} value={draft}
                 onFocus={() => setEditing(true)}
                 onChange={(e) => { setDraft(e.target.value); setEditing(true); }} />
@@ -133,8 +164,18 @@ export function Review({ datasetId, frozen }: { datasetId: string; frozen: boole
           </div>
 
           <div className="rv-actions">
-            <button className="tr-add" disabled={frozen} onClick={() => void decide('accept')}>accept (a)</button>
-            <button className="tr-btn" disabled={frozen} onClick={() => void decide('reject')}>reject (r)</button>
+            {phase === 'verdict' ? (
+              <>
+                <button className="tr-add" disabled={frozen} onClick={() => void decide('accept')}>bot was right (a)</button>
+                <button className="tr-btn rv-wrong" disabled={frozen} onClick={() => setPhase('correcting')}>bot was wrong (w)</button>
+              </>
+            ) : (
+              <>
+                <button className="tr-add" disabled={frozen} onClick={() => void decide('accept')}>save correction (a)</button>
+                <button className="tr-btn" onClick={() => { setPhase('verdict'); setDraft(JSON.stringify(cur.proposal.expect, null, 2)); }}>back</button>
+              </>
+            )}
+            <button className="tr-btn" disabled={frozen} onClick={() => void decide('reject')}>junk case (r)</button>
             <button className="tr-btn" onClick={() => setI(Math.min(i + 1, queue.length - 1))}>skip (s)</button>
             <span className="tr-dim">{i + 1} of {queue.length} loaded</span>
             {frozen && <span className="tr-frozen">dataset frozen — duplicate it to keep reviewing</span>}
