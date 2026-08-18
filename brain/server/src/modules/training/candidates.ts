@@ -17,6 +17,14 @@ import type { Candidate } from './types.js';
 /** Synthetic obs event: an inline [face:] tag shipped as if it were a tool. */
 const SYNTHETIC_TOOLS = new Set(['inline_mood']);
 
+/** Tools that accompany a turn rather than being its point. `set_face` fires
+ *  alongside almost anything, so taking tools[0] blindly makes it swallow the
+ *  meaningful call: a turn that computed AND set a face would be tagged
+ *  set_face, and filtering by `compute` to fill that quota would add items that
+ *  never move it. They are still real tools and still selectable as a filter —
+ *  they just lose the tie for the PRIMARY tag. */
+const DECORATIVE_TOOLS = new Set(['set_face']);
+
 export interface CandidateFilter {
   from?: number;
   to?: number;
@@ -66,9 +74,9 @@ function toolsOf(detail: TurnDetail): string[] {
   return out;
 }
 
-/** The quota tag: first real tool, else 'chat'. */
+/** The quota tag: first non-decorative tool, else first tool, else 'chat'. */
 export function tagOf(tools: string[]): string {
-  return tools[0] ?? 'chat';
+  return tools.find((t) => !DECORATIVE_TOOLS.has(t)) ?? tools[0] ?? 'chat';
 }
 
 /** Candidates matching a filter, newest first, with dup counts + membership. */

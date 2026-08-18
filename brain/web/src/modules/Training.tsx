@@ -34,6 +34,7 @@ export function Training() {
   const [split, setSplit] = useState<'train' | 'eval'>('train');
   const [busy, setBusy] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [bulkTag, setBulkTag] = useState('');
 
   // filters
   const [trigger, setTrigger] = useState('user');
@@ -78,8 +79,9 @@ export function Training() {
     if (!dsId || !sel.size) return;
     setBusy('adding…');
     const r = await api.post<{ added: number; skippedDuplicate: number; skippedPresent: number }>(
-      `/training/datasets/${dsId}/items`, { ids: [...sel], split }).catch((e) => ({ added: 0, skippedDuplicate: 0, skippedPresent: 0, err: String(e) }));
-    setBusy(`added ${r.added} → ${split}` +
+      // harvesting under a tool filter means "these are examples of that tool"
+      `/training/datasets/${dsId}/items`, { ids: [...sel], split, tag: tool || undefined }).catch((e) => ({ added: 0, skippedDuplicate: 0, skippedPresent: 0, err: String(e) }));
+    setBusy(`added ${r.added} → ${split}${tool ? ` as ${tool}` : ''}` +
       (r.skippedDuplicate ? ` · ${r.skippedDuplicate} near-duplicate${r.skippedDuplicate === 1 ? '' : 's'} skipped` : '') +
       (r.skippedPresent ? ` · ${r.skippedPresent} already present` : ''));
     setSel(new Set());
@@ -94,10 +96,34 @@ export function Training() {
     if (d) { await loadDatasets(); setDsId(d.id); }
   };
 
+  // Production-shaped targets are reachable by construction, so the coverage
+  // warning can never fire under them. 'balanced' is what training actually
+  // wants (production is ~86% plain chat) and is what exposes which tools real
+  // traffic cannot supply.
+  const setPreset = async (preset: string) => {
+    if (!preset || !dsId) return;
+    await api.post(`/training/datasets/${dsId}/targets`, { preset }).catch(() => {});
+    await Promise.all([loadDatasets(), loadCoverage(dsId)]);
+    setBusy(`targets → ${preset}`);
+    setTimeout(() => setBusy(''), 4000);
+  };
+
   const doFreeze = async () => {
     if (!dsId || !confirm('Freeze this dataset? It becomes immutable — duplicate it to keep editing.')) return;
     await api.post(`/training/datasets/${dsId}/freeze`, {}).catch(() => {});
     await loadDatasets();
+  };
+
+  // The tag drives quota accounting, so a wrong auto-tag does not mislabel one
+  // row — it makes the coverage meter wrong. Retag applies to selected rows
+  // that are already in the dataset.
+  const retag = async () => {
+    if (!dsId || !bulkTag || !sel.size) return;
+    const r = await api.post<{ patched: number }>(`/training/datasets/${dsId}/patch`, { ids: [...sel], tag: bulkTag })
+      .catch(() => ({ patched: 0 }));
+    setBusy(r.patched ? `retagged ${r.patched} → ${bulkTag}` : 'nothing retagged (select rows already in the dataset)');
+    await Promise.all([loadCands(), loadCoverage(dsId)]);
+    setTimeout(() => setBusy(''), 6000);
   };
 
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -118,7 +144,17 @@ export function Training() {
           {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}{d.frozen ? ' 🔒' : ''}</option>)}
         </select>
         <button className="tr-btn" onClick={newDataset}>+ new</button>
-        {ds && !ds.frozen && <button className="tr-btn" onClick={doFreeze}>freeze</button>}
+        {ds && !ds.frozen && (
+          <>
+            <label>targets</label>
+            <select value="" onChange={(e) => void setPreset(e.target.value)}>
+              <option value="">preset…</option>
+              <option value="production">production-shaped</option>
+              <option value="balanced">balanced (equal per tool)</option>
+            </select>
+            <button className="tr-btn" onClick={doFreeze}>freeze</button>
+          </>
+        )}
         {ds?.frozen && <span className="tr-frozen" title={`sha ${ds.sha}`}>frozen · {ds.sha}</span>}
       </div>
 
@@ -164,7 +200,11 @@ export function Training() {
               </label>
               <div className="tr-body" onClick={() => setOpen(open === c.id ? null : c.id)}>
                 <div className="tr-line1">
-                  <span className="tr-tag">{c.tag}</span>
+                  {/* under a tool filter the item will be ADDED as that tool
+                      (see add()), so show what you will get, not the auto-tag */}
+                  <span className="tr-tag" title={tool && tool !== c.tag ? `auto-tagged ${c.tag}; will be added as ${tool}` : undefined}>
+                    {tool || c.tag}{tool && tool !== c.tag ? ' *' : ''}
+                  </span>
                   <span className="tr-prompt">{c.prompt}</span>
                 </div>
                 <div className="tr-line2">
@@ -235,6 +275,15 @@ export function Training() {
         </label>
         <button className="tr-add" disabled={!sel.size || !dsId || !!ds?.frozen} onClick={add}>
           add {sel.size} → {split}
+        </button>
+        <span className="tr-dim">|</span>
+        <label className="tr-split">retag as</label>
+        <select value={bulkTag} onChange={(e) => setBulkTag(e.target.value)}>
+          <option value="">—</option>
+          {tools.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+        <button className="tr-btn sm" disabled={!bulkTag || !sel.size || !!ds?.frozen} onClick={retag}>
+          retag {sel.size}
         </button>
         {split === 'eval' && <span className="tr-dim">eval items need review before they mean anything — labels are never auto-filled</span>}
         {busy && <span className="tr-busy">{busy}</span>}

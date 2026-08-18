@@ -8,8 +8,9 @@
  *   POST /api/training/datasets            create { name, targets? }
  *   GET  /api/training/datasets/:id        one + its items
  *   GET  /api/training/datasets/:id/coverage
- *   POST /api/training/datasets/:id/items  add { ids[], split, provenance? }
+ *   POST /api/training/datasets/:id/items  add { ids[], split, provenance?, tag? }
  *   POST /api/training/datasets/:id/patch  edit { ids[], tag?, split? }
+ *   POST /api/training/datasets/:id/targets  { preset: 'production'|'balanced' } | { targets }
  *   POST /api/training/datasets/:id/remove { ids[] }
  *   POST /api/training/datasets/:id/freeze
  *
@@ -112,8 +113,14 @@ export function trainingModule(): StationModule {
           // Re-read the candidates so the stored copy is the recorded turn, not
           // whatever the client claims it is.
           const pool = listCandidates({ limit: 1e9 }).rows.filter((c) => ids.has(c.id));
+          // A turn can exercise several tools, so its auto-tag is a guess about
+          // which one it is an example OF. When the caller harvested under a
+          // tool filter they have already answered that: honour it, or you get
+          // the confusing case where filtering by `compute` and adding 50 rows
+          // moves the `move` quota instead.
+          const tagOverride = typeof b.tag === 'string' && b.tag ? String(b.tag) : null;
           const added = store.addItems(id, pool.map((c) => ({
-            id: c.id, split, tag: c.tag, provenance,
+            id: c.id, split, tag: tagOverride ?? c.tag, provenance,
             input: { prompt: c.prompt, sessionId: c.sessionId, turnId: c.turnId, ts: c.ts },
             // Training labels come from the teacher later; eval labels are NEVER
             // auto-filled — that is what keeps them independent of the teacher.
@@ -137,6 +144,24 @@ export function trainingModule(): StationModule {
         if (action === '/remove' && req.method === 'POST') {
           const b = await body(ctx);
           json(res, 200, { removed: store.removeItems(id, (b.ids as string[]) ?? []) });
+          return true;
+        }
+
+        if (action === '/targets' && req.method === 'POST') {
+          const b = await body(ctx);
+          // 'balanced' is the mode that makes the reachability check mean
+          // something: production-proportional targets are reachable by
+          // construction, so the warning can never fire under them.
+          const preset = String(b.preset ?? '');
+          let targets = (b.targets as Record<string, number>) ?? {};
+          if (preset === 'production') targets = defaultTargets();
+          if (preset === 'balanced') {
+            const tags = productionHistogram().map((h) => h.tag).filter((t) => t !== 'chat');
+            const share = tags.length ? 1 / tags.length : 0;
+            targets = Object.fromEntries(tags.map((t) => [t, share]));
+          }
+          store.setTargets(id, targets);
+          json(res, 200, store.getDataset(id));
           return true;
         }
 

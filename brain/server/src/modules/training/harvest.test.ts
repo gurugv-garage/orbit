@@ -49,3 +49,13 @@ test('synthesised items are counted apart from harvested', () => {
   assert.equal(r.harvested + r.synthesised, r.total);
   assert.ok(r.harvested < r.targetCount, 'quota is not met by real traffic alone');
 });
+
+test('a decorative tool does not swallow the meaningful one', () => {
+  // set_face fires alongside almost anything; if it won the tag, filtering by
+  // `compute` to fill that quota would add items tagged set_face, and the
+  // quota would never move.
+  assert.equal(tagOf(['set_face', 'compute']), 'compute');
+  assert.equal(tagOf(['set_face', 'move', 'compute']), 'move');
+  // still tagged set_face when it is genuinely the only thing that happened
+  assert.equal(tagOf(['set_face']), 'set_face');
+});
