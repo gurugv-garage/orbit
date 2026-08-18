@@ -12,6 +12,8 @@
  *   POST /api/training/datasets/:id/patch  edit { ids[], tag?, split? }
  *   POST /api/training/datasets/:id/targets  { preset: 'production'|'balanced' } | { targets }
  *   POST /api/training/datasets/:id/remove { ids[] }
+ *   GET  /api/training/datasets/:id/review    next unreviewed eval items + proposals
+ *   POST /api/training/datasets/:id/review    { id, verdict, expect }
  *   POST /api/training/datasets/:id/freeze
  *
  * Read-only over obs: harvesting never mutates a recorded turn. Dataset items
@@ -24,6 +26,7 @@ import { json } from '../../core/http.js';
 import type { RouteContext, StationModule } from '../../core/module.js';
 import { listCandidates, productionHistogram, dedupKey, tagOf } from './candidates.js';
 import { coverage, defaultTargets } from './coverage.js';
+import { propose, differs } from './propose.js';
 import * as store from './store.js';
 import { FrozenError } from './store.js';
 import type { Provenance, Split } from './types.js';
@@ -122,9 +125,13 @@ export function trainingModule(): StationModule {
           const added = store.addItems(id, pool.map((c) => ({
             id: c.id, split, tag: tagOverride ?? c.tag, provenance,
             input: { prompt: c.prompt, sessionId: c.sessionId, turnId: c.turnId, ts: c.ts },
-            // Training labels come from the teacher later; eval labels are NEVER
-            // auto-filled — that is what keeps them independent of the teacher.
-            target: null, expect: null, reviewed: false,
+            // The recorded outcome IS a training label (distillation from what
+            // production did) and it is what the review screen shows. Copy it
+            // so a frozen dataset does not depend on obs retention. The EVAL
+            // label stays null: it is what SHOULD happen, which nothing in the
+            // trace knows.
+            target: { speech: c.speech, tools: c.calls },
+            expect: null, expectSource: null, reviewed: false,
             dedupKey: dedupKey(c.prompt),
           })));
           json(res, 200, added);
@@ -144,6 +151,31 @@ export function trainingModule(): StationModule {
         if (action === '/remove' && req.method === 'POST') {
           const b = await body(ctx);
           json(res, 200, { removed: store.removeItems(id, (b.ids as string[]) ?? []) });
+          return true;
+        }
+
+        if (action === '/review' && req.method === 'GET') {
+          const pending = store.items(id, 'eval').filter((i) => !i.reviewed);
+          json(res, 200, {
+            stats: store.reviewStats(id),
+            queue: pending.slice(0, num(q.get('limit')) ?? 25).map((i) => ({ item: i, proposal: propose(i) })),
+          });
+          return true;
+        }
+
+        if (action === '/review' && req.method === 'POST') {
+          const b = await body(ctx);
+          const itemId = String(b.id ?? '');
+          const verdict = b.verdict === 'reject' ? 'reject' : 'accept';
+          const accepted = (b.expect as Record<string, unknown> | null) ?? null;
+          const item = store.items(id, 'eval').find((i) => i.id === itemId);
+          if (!item) { json(res, 404, { error: 'no such eval item' }); return true; }
+          // "edited" is computed HERE against the proposal the server would
+          // make, not taken from the client — otherwise the one number that
+          // exposes teacher-labeled eval data could be spoofed by a UI bug.
+          const edited = verdict === 'accept' && accepted != null && differs(propose(item).expect, accepted);
+          store.review(id, itemId, verdict, accepted, edited);
+          json(res, 200, { ok: true, edited, stats: store.reviewStats(id) });
           return true;
         }
 

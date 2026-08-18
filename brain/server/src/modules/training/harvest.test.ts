@@ -59,3 +59,18 @@ test('a decorative tool does not swallow the meaningful one', () => {
   // still tagged set_face when it is genuinely the only thing that happened
   assert.equal(tagOf(['set_face']), 'set_face');
 });
+
+test('speech comes from the steps, not turn.speech', async () => {
+  // turn.speech is a list of TTS timing records with no text in it. Reading it
+  // made every proposal assert silence and every training target empty.
+  const { propose } = await import('./propose.js');
+  const spoke = propose({
+    id: 'x', datasetId: 'd', split: 'eval', tag: 'chat', provenance: 'harvested',
+    input: { prompt: 'hi', sessionId: 's', turnId: 't', ts: 0 },
+    target: { speech: '[face:happy] Glad to hear it!', tools: [] },
+    expect: null, expectSource: null, reviewed: false, addedAt: 0,
+  });
+  assert.equal(spoke.expect.silent, undefined, 'a turn that spoke must not be labelled silent');
+  assert.equal(spoke.expect.moodTag, true, 'the [face:] tag should be asserted');
+  assert.ok((spoke.expect.maxSpeechChars as number) >= 120);
+});

@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/station';
+import { Review } from './Review';
 import './training.css';
 
 interface Candidate {
@@ -35,6 +36,7 @@ export function Training() {
   const [busy, setBusy] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [bulkTag, setBulkTag] = useState('');
+  const [mode, setMode] = useState<'harvest' | 'review'>('harvest');
 
   // filters
   const [trigger, setTrigger] = useState('user');
@@ -137,6 +139,10 @@ export function Training() {
     <section className="tr">
       <div className="tr-bar">
         <h2 className="title" style={{ margin: 0 }}>Harvest</h2>
+        <div className="tr-modes">
+          <button className={`tr-chip ${mode === 'harvest' ? 'on' : ''}`} onClick={() => setMode('harvest')}>harvest</button>
+          <button className={`tr-chip ${mode === 'review' ? 'on' : ''}`} onClick={() => setMode('review')}>review eval</button>
+        </div>
         <div className="tr-spacer" />
         <label>dataset</label>
         <select value={dsId} onChange={(e) => setDsId(e.target.value)}>
@@ -158,6 +164,8 @@ export function Training() {
         {ds?.frozen && <span className="tr-frozen" title={`sha ${ds.sha}`}>frozen · {ds.sha}</span>}
       </div>
 
+      {mode === 'review' ? <Review datasetId={dsId} frozen={!!ds?.frozen} /> : (
+      <>
       <div className="tr-cols">
         <aside className="tr-filters">
           <h4>filters</h4>
@@ -288,6 +296,8 @@ export function Training() {
         {split === 'eval' && <span className="tr-dim">eval items need review before they mean anything — labels are never auto-filled</span>}
         {busy && <span className="tr-busy">{busy}</span>}
       </div>
+      </>
+      )}
     </section>
   );
 }

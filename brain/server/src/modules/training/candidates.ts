@@ -50,25 +50,38 @@ export function dedupKey(s: string): string {
 }
 
 interface TurnDetail {
-  steps?: { tools?: { toolName?: string }[] }[];
-  speech?: unknown;
+  steps?: { tools?: { toolName?: string; args?: unknown }[]; text?: string; rawText?: string }[];
 }
 
-/** obs stores speech as a string or as content parts; flatten either. */
-function speechText(v: unknown): string {
-  if (typeof v === 'string') return v;
-  if (Array.isArray(v)) {
-    return v.map((p) => (p && typeof p === 'object' && 'text' in p ? String((p as { text?: string }).text ?? '') : '')).join(' ');
-  }
-  return '';
+/**
+ * What the model actually said.
+ *
+ * NOT `turn.speech` — that is a list of TTS timing records ({startedAt,
+ * endedAt}) with no text in it, and reading it yields "" for every turn, which
+ * makes every proposed eval label assert silence and every training target
+ * carry no assistant text. The words live on the steps. `rawText` keeps the
+ * leading [face:] mood tag, which the bench asserts on, so prefer it.
+ */
+function speechText(detail: TurnDetail): string {
+  return (detail.steps ?? [])
+    .map((s) => s.rawText ?? s.text ?? '')
+    .filter(Boolean)
+    .join(' ')
+    .trim();
 }
 
 function toolsOf(detail: TurnDetail): string[] {
-  const out: string[] = [];
+  return callsOf(detail).map((c) => c.name);
+}
+
+/** Tool calls with their arguments — what the live model actually did. Items
+ *  copy this at add time so a frozen dataset does not depend on obs retention. */
+export function callsOf(detail: TurnDetail): { name: string; args: unknown }[] {
+  const out: { name: string; args: unknown }[] = [];
   for (const s of detail.steps ?? []) {
     for (const t of s.tools ?? []) {
       const n = t.toolName;
-      if (n && !SYNTHETIC_TOOLS.has(n)) out.push(n);
+      if (n && !SYNTHETIC_TOOLS.has(n)) out.push({ name: n, args: t.args ?? {} });
     }
   }
   return out;
@@ -117,8 +130,8 @@ export function listCandidates(f: CandidateFilter, datasetId?: string): { rows: 
       id: `${r.session_id}/${r.turn_id}`,
       sessionId: String(r.session_id), turnId: String(r.turn_id),
       ts: Number(r.started_at), bot: (r.source as string) ?? null,
-      prompt, dedupKey: key, dupCount: 0, tools, tag: tagOf(tools),
-      speech: speechText(detail.speech),
+      prompt, dedupKey: key, dupCount: 0, tools, calls: callsOf(detail), tag: tagOf(tools),
+      speech: speechText(detail),
       triggerKind: String(r.trigger_kind ?? ''),
       stepCount: Number(r.step_count ?? 0), hadError: !!r.had_error,
       inDataset: member.has(`${r.session_id}/${r.turn_id}`),

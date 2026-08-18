@@ -66,3 +66,26 @@
 .tr-selcount { opacity: .7; }
 .tr-split { display: flex; align-items: center; gap: 4px; }
 .tr-busy { color: #7fd18f; }
+
+/* Review queue */
+.rv { display: flex; flex-direction: column; gap: 8px; }
+.rv-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.rv-keys { font-size: 11px; opacity: .5; font-family: ui-monospace, monospace; }
+.rv-ok { font-size: 11px; padding: 6px 8px; border-radius: 5px; background: rgba(80,160,110,.10); border: 1px solid rgba(80,160,110,.30); color: #9fdcb4; line-height: 1.5; }
+.rv-card { border: 1px solid rgba(255,255,255,.10); border-radius: 8px; padding: 12px; }
+.rv-prompt { font-size: 16px; line-height: 1.4; }
+.rv-meta { font-size: 11px; margin-top: 3px; }
+.rv-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+.rv-cols h5 { margin: 0 0 5px; font-size: 10px; letter-spacing: .07em; text-transform: uppercase; opacity: .5; }
+.rv-said { font-size: 13px; line-height: 1.5; background: rgba(255,255,255,.04); padding: 6px 8px; border-radius: 5px; }
+.rv-call { font-family: ui-monospace, monospace; font-size: 11px; opacity: .8; margin-top: 4px; }
+.rv-edit { width: 100%; background: var(--panel, #0d1117); color: inherit; border: 1px solid rgba(255,255,255,.18);
+  border-radius: 5px; padding: 6px; font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5; resize: vertical; }
+.rv-why { margin: 6px 0 0; padding-left: 16px; font-size: 11px; opacity: .6; line-height: 1.6; }
+.rv-hint { font-size: 11px; margin-top: 5px; }
+.rv-err { color: #ff8a8a; font-size: 11px; margin-top: 4px; }
+.rv-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.tr-modes { display: flex; gap: 4px; margin-left: 12px; }
+.tr-chip { background: rgba(255,255,255,.05); color: inherit; border: 1px solid rgba(255,255,255,.14);
+  border-radius: 12px; padding: 2px 10px; font-size: 11px; cursor: pointer; }
+.tr-chip.on { background: rgba(90,160,255,.20); border-color: rgba(90,160,255,.5); }

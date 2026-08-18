@@ -33,6 +33,8 @@ export interface Candidate {
   dupCount: number;
   /** the tool names the live model actually called (inline_mood excluded). */
   tools: string[];
+  /** those calls with their arguments — the recorded outcome. */
+  calls: { name: string; args: unknown }[];
   /** primary tag driving quota accounting — first real tool, else 'chat'. */
   tag: string;
   /** what the model said. */
@@ -57,6 +59,11 @@ export interface DatasetItem {
   target: { speech: string; tools: { name: string; args: unknown }[] } | null;
   /** eval label: what SHOULD happen. null until reviewed — never auto-filled. */
   expect: Record<string, unknown> | null;
+  /** Whether the accepted `expect` is still the machine proposal or was edited
+   *  by a person. A proposal is derived from what the recorded model DID, so a
+   *  queue of unedited acceptances is teacher-labeled eval data wearing a
+   *  human's badge — this field is what makes that visible and countable. */
+  expectSource: 'proposed' | 'human' | null;
   /** set once a human has confirmed/corrected an eval label. */
   reviewed: boolean;
   addedAt: number;

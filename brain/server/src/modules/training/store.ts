@@ -27,12 +27,17 @@ function db() {
       );
       CREATE TABLE IF NOT EXISTS training_items (
         dataset_id TEXT, id TEXT, split TEXT, tag TEXT, provenance TEXT,
-        input TEXT, target TEXT, expect TEXT, reviewed INTEGER DEFAULT 0,
+        input TEXT, target TEXT, expect TEXT, expect_source TEXT, reviewed INTEGER DEFAULT 0,
         added_at INTEGER, notes TEXT,
         PRIMARY KEY (dataset_id, id)
       );
       CREATE INDEX IF NOT EXISTS training_items_ds ON training_items(dataset_id);
     `);
+    // migration for datasets created before expect_source existed
+    const cols = d.prepare('pragma table_info(training_items)').all() as { name: string }[];
+    if (!cols.some((c) => c.name === 'expect_source')) {
+      d.exec('ALTER TABLE training_items ADD COLUMN expect_source TEXT');
+    }
     ready = true;
   }
   return d;
@@ -81,6 +86,7 @@ export function items(datasetId: string, split?: Split): DatasetItem[] {
     input: JSON.parse(String(r.input ?? '{}')),
     target: r.target ? JSON.parse(String(r.target)) : null,
     expect: r.expect ? JSON.parse(String(r.expect)) : null,
+    expectSource: (r.expect_source as 'proposed' | 'human' | null) ?? null,
     reviewed: !!r.reviewed, addedAt: Number(r.added_at),
     notes: (r.notes as string) ?? undefined,
   }));
@@ -100,8 +106,8 @@ export function addItems(
   for (const it of items(datasetId)) seenKeys.add(String((it.input as { prompt?: string }).prompt ?? '').toLowerCase());
 
   const ins = d.prepare(`insert or ignore into training_items
-    (dataset_id,id,split,tag,provenance,input,target,expect,reviewed,added_at,notes)
-    values (?,?,?,?,?,?,?,?,?,?,?)`);
+    (dataset_id,id,split,tag,provenance,input,target,expect,expect_source,reviewed,added_at,notes)
+    values (?,?,?,?,?,?,?,?,?,?,?,?)`);
   const res: AddResult = { added: 0, skippedDuplicate: 0, skippedPresent: 0 };
   const tx = d.transaction(() => {
     for (const it of incoming) {
@@ -110,7 +116,8 @@ export function addItems(
       seenKeys.add(it.dedupKey); existing.add(it.id);
       ins.run(datasetId, it.id, it.split, it.tag, it.provenance,
         JSON.stringify(it.input), it.target ? JSON.stringify(it.target) : null,
-        it.expect ? JSON.stringify(it.expect) : null, it.reviewed ? 1 : 0, Date.now(), it.notes ?? null);
+        it.expect ? JSON.stringify(it.expect) : null, it.expectSource ?? null,
+        it.reviewed ? 1 : 0, Date.now(), it.notes ?? null);
       res.added++;
     }
   });
@@ -165,4 +172,32 @@ export function duplicate(datasetId: string, name: string): Dataset {
     ...i, dedupKey: String((i.input as { prompt?: string }).prompt ?? '').toLowerCase(),
   })));
   return getDataset(copy.id)!;
+}
+
+/** Record a review decision on one eval item. */
+export function review(
+  datasetId: string, id: string,
+  verdict: 'accept' | 'reject',
+  expect: Record<string, unknown> | null,
+  edited: boolean,
+): void {
+  assertMutable(datasetId);
+  if (verdict === 'reject') { removeItems(datasetId, [id]); return; }
+  db().prepare('update training_items set expect = ?, expect_source = ?, reviewed = 1 where dataset_id = ? and id = ?')
+    .run(expect ? JSON.stringify(expect) : null, edited ? 'human' : 'proposed', datasetId, id);
+}
+
+/** Eval-label health: how much of the set is still the machine's own proposal. */
+export function reviewStats(datasetId: string): {
+  total: number; reviewed: number; pending: number; humanEdited: number; acceptedUnedited: number;
+} {
+  const ev = items(datasetId, 'eval');
+  const reviewed = ev.filter((i) => i.reviewed);
+  return {
+    total: ev.length,
+    reviewed: reviewed.length,
+    pending: ev.length - reviewed.length,
+    humanEdited: reviewed.filter((i) => i.expectSource === 'human').length,
+    acceptedUnedited: reviewed.filter((i) => i.expectSource === 'proposed').length,
+  };
 }
