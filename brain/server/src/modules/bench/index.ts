@@ -25,6 +25,7 @@ import { json } from '../../core/http.js';
 import type { StationModule, RouteContext } from '../../core/module.js';
 import { loadCases } from './cases.js';
 import { runSuite } from './runner.js';
+import { persistRuns } from './persist.js';
 import type { BenchModelSpec, BenchProgress, Snapshot } from './types.js';
 
 const DIR = fileURLToPath(new URL('.', import.meta.url));
@@ -57,12 +58,6 @@ export function benchModule(): StationModule {
     bus.publish({ topic: 'station', kind: 'bench', payload: p, source: 'station' });
   }
 
-  async function appendIndex(file: string, snap: Snapshot): Promise<void> {
-    let idx: Array<Record<string, unknown>> = [];
-    try { idx = JSON.parse(await readFile(join(RESULTS, 'index.json'), 'utf8')); } catch { /* fresh */ }
-    idx.unshift({ file, snapshot: snap.run.snapshot, ts: snap.run.ts, note: snap.run.note });
-    await writeFile(join(RESULTS, 'index.json'), JSON.stringify(idx, null, 1));
-  }
 
   return {
     name: 'bench',
@@ -110,10 +105,9 @@ export function benchModule(): StationModule {
                 onGrading: (model) => progress({ kind: 'grading', model }),
               },
             });
-            const file = `${snap.run.snapshot}.json`;
-            await writeFile(join(RESULTS, file), JSON.stringify(snap, null, 1));
-            await appendIndex(file, snap);
-            progress({ kind: 'done', file });
+            // one model = one run = one file (see persist.ts)
+            const files = persistRuns(snap, RESULTS);
+            progress({ kind: 'done', file: files[0] ?? '' });
           } catch (err) {
             progress({ kind: 'error', message: String(err) });
           } finally {

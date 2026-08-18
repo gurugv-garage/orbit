@@ -18,8 +18,14 @@
   "note": "Qwen3.8-27B (OpenRouter, thinking OFF via local shim since pi cannot send reasoning for openai-compatible) vs the 02 flash baseline. Text-only: openai-compatible forces input:['text'], vision cases skipped."
  },
  {
-  "file": "02-conversational-agent.json",
-  "snapshot": "02-conversational-agent",
+  "file": "02-conversational-agent--gemini-2.5-flash-direct.json",
+  "snapshot": "02-conversational-agent--gemini-2.5-flash-direct",
+  "ts": "2026-08-09T08:43:34.274Z",
+  "note": "Conversational-agent bench: +22 cases (addressing/self_thought/speech_discipline/memory_grounding) from real logged turns; bench tool surface 7->21; turn-context framing wired; move foot-sign inversion fixed. gemini-2.5-flash on the paid key; local = Qwen3.6-35B-A3B Q4_K_M via llama-server on an M3 Pro/36GB, thinking off."
+ },
+ {
+  "file": "02-conversational-agent--local-qwen35-a3b.json",
+  "snapshot": "02-conversational-agent--local-qwen35-a3b",
   "ts": "2026-08-09T08:43:34.274Z",
   "note": "Conversational-agent bench: +22 cases (addressing/self_thought/speech_discipline/memory_grounding) from real logged turns; bench tool surface 7->21; turn-context framing wired; move foot-sign inversion fixed. gemini-2.5-flash on the paid key; local = Qwen3.6-35B-A3B Q4_K_M via llama-server on an M3 Pro/36GB, thinking off."
  }

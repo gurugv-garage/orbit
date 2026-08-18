@@ -77,3 +77,24 @@
 .be-tools { color: var(--accent); font-family: ui-monospace, monospace; font-size: 11px; margin-top: 2px; word-break: break-all; }
 .be-out { color: var(--fg); margin-top: 3px; white-space: pre-wrap; }
 .be-fail { color: var(--warn); font-size: 11px; margin-top: 3px; }
+
+/* ── run comparison: column picker, NA cells, drift banner ─────────────── */
+.be-compare { align-items: flex-start; }
+.be-colpick { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.be-chip-sub { display: block; font-size: 9px; opacity: .55; letter-spacing: .02em; }
+.be-msnap { font-size: 10px; opacity: .5; margin-top: 1px; }
+.be-msum .be-pct { font-size: 10px; opacity: .45; margin-left: 5px; }
+.be-runsel {
+  margin-top: 4px; font-size: 10px; background: var(--panel, #0d1117);
+  color: inherit; border: 1px solid rgba(255,255,255,.16); border-radius: 4px; padding: 1px 3px;
+}
+.be-na { text-align: center; color: rgba(255,255,255,.28); font-size: 11px; letter-spacing: .08em; }
+.be-na-in { color: rgba(255,255,255,.4); letter-spacing: .08em; }
+.be-na-why { font-size: 11px; opacity: .6; padding: 4px 0 2px; line-height: 1.45; }
+.be-warn {
+  margin: 6px 0 10px; padding: 7px 10px; border-radius: 6px; font-size: 12px; line-height: 1.5;
+  background: rgba(220,160,40,.10); border: 1px solid rgba(220,160,40,.32); color: #e8c887;
+}
+.be-warn-list { display: block; margin-top: 3px; font-size: 11px; opacity: .75; }
+.be-runno { font-size: 10px; opacity: .5; margin-right: 6px; letter-spacing: .03em; }
+.be-mdh-snap { font-size: 10px; opacity: .45; margin-left: 6px; }

@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { loadCases } from './cases.js';
 import { runSuite } from './runner.js';
+import { persistRuns } from './persist.js';
 import type { BenchModelSpec, Snapshot } from './types.js';
 
 const DIR = dirname(fileURLToPath(import.meta.url));
@@ -87,20 +88,9 @@ async function main(): Promise<void> {
     },
   });
 
-  const file = `${snapshot}.json`;
-  writeFileSync(join(RESULTS, file), JSON.stringify(snap, null, 1));
+  const files = persistRuns(snap, RESULTS);
 
-  // append to the index the console viewer reads. Re-running a snapshot NAME
-  // overwrites its file, so drop any existing row for it first — otherwise the
-  // console shows one row per attempt, all pointing at the same (newest) file
-  // while displaying the older attempts' notes.
-  let idx: Array<Record<string, unknown>> = [];
-  try { idx = JSON.parse(readFileSync(join(RESULTS, 'index.json'), 'utf8')); } catch { /* fresh */ }
-  idx = idx.filter((e) => e.file !== file);
-  idx.unshift({ file, snapshot, ts: snap.run.ts, note: snap.run.note });
-  writeFileSync(join(RESULTS, 'index.json'), JSON.stringify(idx, null, 1));
-
-  console.log(`\n[bench] wrote ${join(RESULTS, file)}`);
+  console.log(`\n[bench] wrote ${files.length} run file(s): ${files.join(', ')}`);
   for (const m of snap.models) {
     const flat = m.cases.flatMap((c) => c.runs);
     const passed = flat.filter((r) => r.pass).length;
