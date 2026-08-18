@@ -44,7 +44,7 @@
 .ds-tbl td { padding: 4px 6px; border-top: 1px solid rgba(255,255,255,.05); vertical-align: top; }
 .ds-tbl tr.sel { background: rgba(90,160,255,.10); }
 .ds-utt { max-width: 460px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ds-lab code { font-size: 10.5px; opacity: .8; }
+.ds-lab code { font-size: 11px; opacity: .8; }
 .ds-pending { color: #e8c887; font-size: 11px; }
 .ds-foot { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 /* Try-out */
@@ -54,7 +54,7 @@
   border-radius: 4px; padding: 2px 6px; font-size: 11px; }
 .ty-case { border: 1px solid rgba(255,255,255,.08); border-radius: 6px; padding: 6px 9px; }
 .ty-case.no { border-color: rgba(255,120,120,.28); background: rgba(255,90,90,.05); }
-.ty-line { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; }
+.ty-line { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
 .ty-prompt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ty-detail { margin-top: 5px; font-size: 12px; line-height: 1.5; }
 .ty-said { background: rgba(255,255,255,.04); padding: 5px 7px; border-radius: 4px; }
@@ -65,9 +65,9 @@
 .ss-line { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
 .ss-when { font-family: ui-monospace, monospace; font-size: 11px; opacity: .6; }
 .ss-flag { font-size: 10px; color: #e8c887; border: 1px solid rgba(220,160,40,.35); border-radius: 3px; padding: 0 5px; }
-.ss-tags { font-size: 10.5px; opacity: .5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
-.ss-why { font-size: 10.5px; opacity: .55; padding-left: 2px; }
-.ss-sample { margin: 4px 0 0; padding-left: 18px; font-size: 11.5px; opacity: .75; line-height: 1.6; }
+.ss-tags { font-size: 11px; opacity: .5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.ss-why { font-size: 11px; opacity: .55; padding-left: 2px; }
+.ss-sample { margin: 4px 0 0; padding-left: 18px; font-size: 12px; opacity: .75; line-height: 1.6; }
 .tr-name { background: var(--panel, #0d1117); color: inherit; border: 1px solid rgba(255,255,255,.18);
   border-radius: 4px; padding: 2px 6px; font-size: 12px; width: 150px; }
 .rv-fixes { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
@@ -78,10 +78,10 @@
 .tw { display: flex; flex-direction: column; gap: 8px; }
 .tw-top { display: flex; align-items: flex-start; gap: 16px; }
 .tw-spacer { flex: 1; }
-.tw-sub { font-size: 11.5px; opacity: .65; margin-top: 2px; }
+.tw-sub { font-size: 12px; opacity: .65; margin-top: 2px; }
 .tw-steps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
 .tw-step { background: rgba(255,255,255,.04); color: inherit; border: 1px solid rgba(255,255,255,.12);
-  border-radius: 6px; padding: 5px 10px; font-size: 11.5px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
 .tw-step.on { background: rgba(90,160,255,.20); border-color: rgba(90,160,255,.55); font-weight: 600; }
 .tw-step.off { opacity: .35; cursor: not-allowed; }
 .tw-n { display: inline-flex; width: 16px; height: 16px; border-radius: 50%; background: rgba(255,255,255,.12);
@@ -98,7 +98,7 @@
 .tw-sets li { display: flex; gap: 6px; align-items: center; }
 .tw-setrow { flex: 1; text-align: left; background: rgba(255,255,255,.04); color: inherit;
   border: 1px solid rgba(255,255,255,.12); border-radius: 6px; padding: 7px 10px; cursor: pointer;
-  display: flex; gap: 10px; align-items: center; font-size: 12.5px; }
+  display: flex; gap: 10px; align-items: center; font-size: 12px; }
 .tw-setrow.on { border-color: rgba(90,160,255,.5); background: rgba(90,160,255,.12); }
 .tw-three { display: grid; grid-template-columns: 180px 1fr 220px; gap: 12px; height: calc(100dvh - 250px); }
 .tw-filters, .tw-got { overflow-y: auto; font-size: 12px; }
@@ -109,7 +109,7 @@
 .tw-fnote { font-size: 11px; opacity: .55; margin-top: 8px; line-height: 1.5; }
 .tw-list { overflow-y: auto; border: 1px solid rgba(255,255,255,.08); border-radius: 7px; padding: 6px; }
 .tw-listhead { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
-.tw-turn { display: flex; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 5px; cursor: pointer; font-size: 12.5px; }
+.tw-turn { display: flex; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 5px; cursor: pointer; font-size: 12px; }
 .tw-turn:hover { background: rgba(255,255,255,.04); }
 .tw-turn.in { opacity: .45; }
 .tw-turntext { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -118,19 +118,19 @@
 .tw-got { display: flex; flex-direction: column; gap: 6px; }
 /* v3: presets in-step, one footer, live rail */
 .tw-setsel { background: var(--panel, #0d1117); color: inherit; border: 1px solid rgba(255,255,255,.16);
-  border-radius: 4px; padding: 1px 4px; font-size: 11.5px; margin: 0 6px; }
+  border-radius: 4px; padding: 1px 4px; font-size: 12px; margin: 0 6px; }
 .tw-presets { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
 .tw-preset { text-align: left; background: rgba(255,255,255,.04); color: inherit;
-  border: 1px solid rgba(255,255,255,.12); border-radius: 6px; padding: 5px 9px; font-size: 11.5px; cursor: pointer; }
+  border: 1px solid rgba(255,255,255,.12); border-radius: 6px; padding: 5px 9px; font-size: 12px; cursor: pointer; }
 .tw-preset.on { border-color: rgba(90,160,255,.55); background: rgba(90,160,255,.12); }
 .tw-hint { font-size: 11px; opacity: .55; cursor: help; }
 .tr-add.sm { font-size: 11px; padding: 2px 8px; }
 .ss-click { display: flex; align-items: center; gap: 8px; flex: 1; cursor: pointer; min-width: 0; }
-.tw-turn { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 5px; font-size: 12.5px; }
+.tw-turn { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 5px; font-size: 12px; }
 .tw-turn:hover { background: rgba(255,255,255,.04); }
 .tw-recent { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
-.tw-recent li { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
-.tw-chip { font-size: 9px; padding: 0 4px; border-radius: 3px; background: rgba(255,255,255,.10); }
+.tw-recent li { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.tw-chip { font-size: 10px; padding: 0 4px; border-radius: 3px; background: rgba(255,255,255,.10); }
 .tw-chip.ev { background: rgba(90,160,255,.25); }
 .tw-rtext { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; }
 .tw-x { background: none; border: none; color: #ff9c9c; cursor: pointer; font-size: 11px; padding: 0 2px; }
@@ -142,7 +142,7 @@
 .ss-taken { font-size: 10px; color: #9ecbff; border: 1px solid rgba(120,170,255,.35); border-radius: 3px; padding: 0 5px; }
 .ss-allin { font-size: 11px; color: #7fd18f; white-space: nowrap; padding: 0 4px; }
 .tw-dot { opacity: .4; margin: 0 4px; }
-.tw-seeall { font-size: 11.5px; padding: 0; text-align: left; }
+.tw-seeall { font-size: 12px; padding: 0; text-align: left; }
 .tw-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 40;
   display: flex; align-items: center; justify-content: center; }
 .tw-overlay-box { background: var(--bg, #0b0e14); border: 1px solid rgba(255,255,255,.18); border-radius: 10px;
@@ -167,3 +167,18 @@
 .tw-neednum { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 46px; }
 .tw-needlbl { flex: 1; line-height: 1.4; }
 .tw-needok { color: #7fd18f; }
+
+/* ── formatting pass: one scale, one label style, aligned rows ───────────── */
+.tw-pane h4, .tw-filters h4, .tw-got h4 {
+  margin: 14px 0 6px; font-size: 10px; text-transform: uppercase;
+  letter-spacing: .07em; opacity: .5; font-weight: 600;
+}
+.tw-pane h4:first-child, .tw-filters h4:first-child, .tw-got h4:first-child { margin-top: 0; }
+.tr-btn, .tr-add { min-height: 26px; border-radius: 5px; }
+.tr-btn.sm, .tr-add.sm { min-height: 22px; }
+.tw-three { gap: 14px; }
+.tw-need { border-bottom: 1px solid rgba(255,255,255,.05); padding: 5px 0; }
+.tw-need:last-of-type { border-bottom: none; }
+.ss-when { min-width: 92px; }
+.tw-turnline { min-height: 26px; }
+.tw-why { margin: 2px 0 10px; }
