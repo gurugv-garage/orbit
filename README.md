@@ -3,8 +3,8 @@
 <h2 align="center">Hackable always-on robots.</h2>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/gurugv-garage/orbit/main/docs/media/dock-hero.mp4">
-    <img src="https://raw.githubusercontent.com/gurugv-garage/orbit/main/docs/media/dock-hero.gif" width="560" alt="the desk companion">
+  <a href="https://raw.githubusercontent.com/seeknull/orbit/main/docs/media/dock-hero.mp4">
+    <img src="https://raw.githubusercontent.com/seeknull/orbit/main/docs/media/dock-hero.gif" width="560" alt="the desk companion">
   </a>
 </p>
 
@@ -32,7 +32,7 @@ perception layer, agents reason over it and act back out, and the robot senses
 its own actions. A closed loop.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/gurugv-garage/orbit/main/docs/media/architecture-diagram.gif" width="900" alt="orbit architecture — bodies stream into perception, agents act on it drawing on a persistent self, actions loop back">
+  <img src="https://raw.githubusercontent.com/seeknull/orbit/main/docs/media/architecture-diagram.gif" width="900" alt="orbit architecture — bodies stream into perception, agents act on it drawing on a persistent self, actions loop back">
 </p>
 
 ## Layout

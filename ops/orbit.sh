@@ -31,7 +31,7 @@ SIDECAR_DIR="$REPO_DIR/models/perception-sidecar"
 VENV_DIR="$SIDECAR_DIR/.venv-fw"
 VISION_VENV="$SIDECAR_DIR/.venv-vision"
 
-GIT_REMOTE="${GIT_REMOTE:-git@github.com:gurugv-garage/orbit.git}"
+GIT_REMOTE="${GIT_REMOTE:-git@github.com:seeknull/orbit.git}"
 GIT_BRANCH="${GIT_BRANCH:-main}"
 
 BRAIN_PORT="${BRAIN_PORT:-${PORT:-8099}}"

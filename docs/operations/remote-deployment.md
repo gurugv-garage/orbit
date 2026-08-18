@@ -659,7 +659,7 @@ monorepo with secrets (`.env`) that must never travel with the code.
 
 ### 12.2 Chosen path — SSH deploy key
 
-Remote is SSH: `git@github.com:gurugv-garage/orbit.git`. On the VM:
+Remote is SSH: `git@github.com:seeknull/orbit.git`. On the VM:
 
 ```bash
 # Deploy key: generate on the VM, add the PUBLIC key to GitHub
@@ -668,8 +668,8 @@ Remote is SSH: `git@github.com:gurugv-garage/orbit.git`. On the VM:
 ssh-keygen -t ed25519 -C "orbit-vm" -f ~/.ssh/id_ed25519 -N ""   # if no key yet
 cat ~/.ssh/id_ed25519.pub                                         # paste into GitHub
 
-ssh -T git@github.com    # VERIFY first: expect "Hi gurugv-garage/orbit! ...authenticated"
-cd ~/code && git clone git@github.com:gurugv-garage/orbit.git
+ssh -T git@github.com    # VERIFY first: expect "Hi seeknull/orbit! ...authenticated"
+cd ~/code && git clone git@github.com:seeknull/orbit.git
 ```
 
 - **Read-only** deploy key (default) — the box pulls, never pushes. Don't enable write.

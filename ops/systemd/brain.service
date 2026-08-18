@@ -9,7 +9,7 @@
 
 [Unit]
 Description=orbit Brain
-Documentation=https://github.com/gurugv-garage/orbit/blob/main/docs/operations/remote-deployment.md
+Documentation=https://github.com/seeknull/orbit/blob/main/docs/operations/remote-deployment.md
 After=network-online.target orbit-stt.service
 Wants=network-online.target
 

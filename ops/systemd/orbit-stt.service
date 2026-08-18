@@ -15,7 +15,7 @@
 
 [Unit]
 Description=orbit STT sidecar (faster-whisper)
-Documentation=https://github.com/gurugv-garage/orbit/blob/main/docs/operations/perception-runbook.md
+Documentation=https://github.com/seeknull/orbit/blob/main/docs/operations/perception-runbook.md
 After=network-online.target
 Wants=network-online.target
 

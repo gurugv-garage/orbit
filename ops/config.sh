@@ -22,7 +22,7 @@ VENV_DIR="$SIDECAR_DIR/.venv-fw"
 STATION_PORT="${STATION_PORT:-8099}"
 STT_PORT="${STT_PORT:-8078}"
 STT_MODEL="${STT_MODEL:-small.en}"
-GIT_REMOTE="${GIT_REMOTE:-git@github.com:gurugv-garage/orbit.git}"
+GIT_REMOTE="${GIT_REMOTE:-git@github.com:seeknull/orbit.git}"
 
 # --- ssh wrapper -------------------------------------------------------------
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -i "$SSH_KEY" "$VM_USER@$VM_IP")
