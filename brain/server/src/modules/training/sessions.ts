@@ -20,6 +20,8 @@ export interface SessionGroup {
   sessionId: string;
   from: number; to: number;
   count: number;
+  /** how many of these turns are already in the dataset being built. */
+  taken: number;
   /** distinct normalised utterances — low against `count` means repetition. */
   distinct: number;
   tags: string[];
@@ -42,8 +44,8 @@ function judgeTest(count: number, distinct: number, spanMin: number): { is: bool
   return { is: false, why: null };
 }
 
-export function listSessions(f: CandidateFilter): SessionGroup[] {
-  const { rows } = listCandidates({ ...f, limit: 1e9, hideDuplicates: false });
+export function listSessions(f: CandidateFilter, datasetId?: string): SessionGroup[] {
+  const { rows } = listCandidates({ ...f, limit: 1e9, hideDuplicates: false }, datasetId);
   const by = new Map<string, Candidate[]>();
   for (const c of rows) {
     const arr = by.get(c.sessionId) ?? [];
@@ -58,6 +60,7 @@ export function listSessions(f: CandidateFilter): SessionGroup[] {
     const verdict = judgeTest(cs.length, distinct, spanMin);
     out.push({
       sessionId, from, to, count: cs.length, distinct,
+      taken: cs.filter((c) => c.inDataset).length,
       tags: [...new Set(cs.map((c) => c.tag))].slice(0, 6),
       repeatRatio: cs.length ? 1 - distinct / cs.length : 0,
       looksLikeTest: verdict.is, why: verdict.why,

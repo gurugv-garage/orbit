@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/station';
 
 export interface SessionGroup {
-  sessionId: string; from: number; to: number; count: number; distinct: number;
+  sessionId: string; from: number; to: number; count: number; taken: number; distinct: number;
   tags: string[]; repeatRatio: number; looksLikeTest: boolean; why: string | null; sample: string[];
 }
 
@@ -48,6 +48,7 @@ export function Sessions({ query, onTake, busySession, selected, onToggle }: {
       </div>
       {shown.map((s) => {
         const adding = busySession === s.sessionId;
+        const allIn = s.taken >= s.count;
         return (
           <div key={s.sessionId} className={`ss-row ${s.looksLikeTest ? 'test' : ''}`}>
             <div className="ss-line">
@@ -56,14 +57,19 @@ export function Sessions({ query, onTake, busySession, selected, onToggle }: {
                 <span className="ss-when">{when(s.from)}</span>
                 <b>{s.count}</b><span className="tr-dim"> turns · {s.distinct} distinct</span>
                 {s.looksLikeTest && <span className="ss-flag" title={s.why ?? ''}>looks like testing</span>}
+                {s.taken > 0 && !allIn && <span className="ss-taken">{s.taken} of {s.count} in</span>}
                 <span className="ss-tags">{s.tags.join(' · ')}</span>
               </span>
-              <button className="tr-add sm" disabled={adding} onClick={() => onTake(s.sessionId, 'eval')}>
-                {adding ? 'adding…' : '→ test cases'}
-              </button>
-              <button className="tr-btn sm" disabled={adding} onClick={() => onTake(s.sessionId, 'train')}>
-                {adding ? '…' : '→ examples'}
-              </button>
+              {allIn ? <span className="ss-allin">✓ in your set</span> : (
+                <>
+                  <button className="tr-add sm" disabled={adding} onClick={() => onTake(s.sessionId, 'eval')}>
+                    {adding ? 'adding…' : '→ test cases'}
+                  </button>
+                  <button className="tr-btn sm" disabled={adding} onClick={() => onTake(s.sessionId, 'train')}>
+                    {adding ? '…' : '→ examples'}
+                  </button>
+                </>
+              )}
             </div>
             {s.why && <div className="ss-why">{s.why}</div>}
             {open === s.sessionId && <ul className="ss-sample">{s.sample.map((p, i) => <li key={i}>{p}</li>)}</ul>}

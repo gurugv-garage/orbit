@@ -85,7 +85,7 @@ export function trainingModule(): StationModule {
           outcome: q.get('outcome') ?? undefined,
           search: q.get('search') ?? undefined,
           minWords: num(q.get('minWords')),
-        }));
+        }, q.get('dataset') ?? undefined));
         return true;
       }
 

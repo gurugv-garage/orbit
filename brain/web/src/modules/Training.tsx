@@ -47,6 +47,8 @@ export function Training() {
   const [selSess, setSelSess] = useState<Set<string>>(new Set());
   const [busySess, setBusySess] = useState<string | null>(null);
   const [status, setStatus] = useState('');
+  const [version, setVersion] = useState(0);
+  const [showAll, setShowAll] = useState(false);
 
   const [trigger, setTrigger] = useState('user');
   const [tool, setTool] = useState('');
@@ -108,10 +110,13 @@ export function Training() {
     const r = await api.post<{ added: number; skippedDuplicate: number; skippedPresent: number }>(
       `/training/datasets/${dsId}/items`, { ids, split, tag: tool || undefined })
       .catch(() => ({ added: 0, skippedDuplicate: 0, skippedPresent: 0 }));
-    setStatus(`✓ added ${r.added} as ${splitName(split)}`
-      + (r.skippedDuplicate ? ` · ${r.skippedDuplicate} duplicates skipped` : '')
-      + (r.skippedPresent ? ` · ${r.skippedPresent} already in` : ''));
+    setStatus(r.added > 0
+      ? `✓ added ${r.added} as ${splitName(split)}`
+        + (r.skippedDuplicate ? ` · ${r.skippedDuplicate} duplicates skipped` : '')
+        + (r.skippedPresent ? ` · ${r.skippedPresent} already in` : '')
+      : `nothing new — ${r.skippedPresent ? `all ${r.skippedPresent} already in this set` : 'only duplicates of what you have'}`);
     setSel(new Set());
+    setVersion((v) => v + 1);   // sessions re-fetch and show their taken state
     await Promise.all([loadState(dsId), loadCands()]);
     setTimeout(() => setStatus(''), 7000);
   };
@@ -161,6 +166,7 @@ export function Training() {
                   {sets.map((s) => <option key={s.id} value={s.id}>{s.name}{s.frozen ? ' 🔒' : ''}</option>)}
                 </select>
                 {ds && <> · {stats.evalTotal} test case(s), {stats.labelled} labelled</>}
+                <span className="tw-dot">·</span>
                 <button className="be-link" onClick={() => setStep(1)}>manage sets</button>
               </>
             ) : 'no set yet'}
@@ -250,7 +256,7 @@ export function Training() {
                 </span>
               </div>
               {bySession
-                ? <Sessions query={filterQuery} onTake={takeSession} busySession={busySess}
+                ? <Sessions query={`${filterQuery}&dataset=${dsId}&v=${version}`} onTake={takeSession} busySession={busySess}
                     selected={selSess} onToggle={(id) => setSelSess((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; })} />
                 : (
                   <>
@@ -273,7 +279,11 @@ export function Training() {
 
             <aside className="tw-got">
               <h4>what you have</h4>
-              <div className="tw-big"><b>{stats.evalTotal}</b> test cases · <b>{cov?.have.train ?? 0}</b> examples</div>
+              <div className="tw-big">
+                <b>{stats.evalTotal}</b> test case{stats.evalTotal === 1 ? '' : 's'} · <b>{cov?.have.train ?? 0}</b> example{(cov?.have.train ?? 0) === 1 ? '' : 's'}
+              </div>
+              {(stats.evalTotal + (cov?.have.train ?? 0)) > 0 &&
+                <button className="be-link tw-seeall" onClick={() => setShowAll(true)}>see everything in this set →</button>}
               {recent.length > 0 && (
                 <ul className="tw-recent">
                   {recent.map((i) => (
@@ -306,11 +316,18 @@ export function Training() {
         )}
       </div>
 
-      {step === 2 && dsId && (
-        <details className="tw-inspect">
-          <summary>inspect everything in this set</summary>
-          <Dataset datasetId={dsId} frozen={!!ds?.frozen} onChanged={() => { void loadState(dsId); void loadCands(); }} />
-        </details>
+      {showAll && dsId && (
+        <div className="tw-overlay" onClick={(e) => { if (e.target === e.currentTarget) setShowAll(false); }}>
+          <div className="tw-overlay-box">
+            <div className="tw-overlay-head">
+              <b>everything in {ds?.name}</b>
+              <div className="tw-spacer" />
+              <button className="tr-btn" onClick={() => setShowAll(false)}>close</button>
+            </div>
+            <Dataset datasetId={dsId} frozen={!!ds?.frozen}
+              onChanged={() => { void loadState(dsId); void loadCands(); setVersion((v) => v + 1); }} />
+          </div>
+        </div>
       )}
 
       <div className="tw-foot">
