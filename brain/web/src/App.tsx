@@ -78,7 +78,7 @@ const VIEWS: ViewDef[] = [
   { id: 'feedback', label: 'Feedback', ico: '💬', el: <Feedback /> },
   { id: 'ota', label: 'Updates', ico: '⬆', el: <Ota /> },
   { id: 'bench', label: 'Benchmarks', ico: '📊', el: <Bench /> },
-  { id: 'training', label: 'Harvest', ico: '🧺', el: <Training /> },
+  { id: 'training', label: 'Cases', ico: '🧪', el: <Training /> },
 ];
 
 function currentHash(): string {

@@ -8,6 +8,10 @@ emit a frozen dataset. One of the three workflows in
 already built. Measurements below come from the model evaluation of 2026-08-17
 (`bench/results/`, commit `ce3f97a`).
 
+**The UI for this module is governed by [training-ux.md](training-ux.md)** —
+the design contract written after three reactive redesigns; screen changes
+conform to it or change it first.
+
 **Its output is one artifact:** a dataset — items, a train/eval split, coverage
 against a target distribution, and per-item provenance — freezable and hashed.
 

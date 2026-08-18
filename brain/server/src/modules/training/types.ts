@@ -79,6 +79,8 @@ export interface Dataset {
   sha: string | null;
   /** quota targets by tag, as fractions. Defaults measured from production. */
   targets: Record<string, number>;
+  /** the DataSetType this set is built against (dataset-types.ts), if any. */
+  typeId: string | null;
   notes?: string;
 }
 

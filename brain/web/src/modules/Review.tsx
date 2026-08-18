@@ -22,6 +22,24 @@ interface Item {
   expect: Record<string, unknown> | null;
 }
 interface Proposal { expect: Record<string, unknown>; because: string[] }
+
+/** Expectations as sentences — JSON is an escape hatch, never the surface. */
+function english(e: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(e)) {
+    if (k === 'tool') out.push(v === 'any' ? 'must call some tool' : `must call ${String(v)}`);
+    else if (k === 'noTool' && v) out.push('must not call any tool');
+    else if (k === 'silent' && v) out.push('must stay silent');
+    else if (k === 'maxSpeechChars') out.push(`reply under ${String(v)} characters`);
+    else if (k === 'minSpeechChars') out.push(`reply at least ${String(v)} characters`);
+    else if (k === 'moodTag' && v) out.push('opens with a [face:] mood tag');
+    else if (k === 'keywords') out.push(`mentions ${(v as string[]).join(' or ')}`);
+    else if (k === 'forbidKeywords') out.push(`never says ${(v as string[]).join(', ')}`);
+    else if (k === 'noMove' && v) out.push('must not move');
+    else out.push(`${k}: ${JSON.stringify(v)}`);
+  }
+  return out;
+}
 interface Stats { total: number; reviewed: number; pending: number; humanEdited: number; acceptedUnedited: number }
 interface ExportResult { name: string; cases: number; skippedUnreviewed: number }
 
@@ -34,6 +52,7 @@ export function Review({ datasetId, frozen, onDecided }: { datasetId: string; fr
   const [err, setErr] = useState('');
   /** 'verdict' = was the bot right?  'correcting' = it was wrong, say what it should have done. */
   const [phase, setPhase] = useState<'verdict' | 'correcting'>('verdict');
+  const [raw, setRaw] = useState(false);
   const [exported, setExported] = useState('');
 
   const load = useCallback(async () => {
@@ -47,7 +66,7 @@ export function Review({ datasetId, frozen, onDecided }: { datasetId: string; fr
 
   const cur = queue[i];
   useEffect(() => {
-    if (cur) { setDraft(JSON.stringify(cur.proposal.expect, null, 2)); setEditing(false); setErr(''); setPhase('verdict'); }
+    if (cur) { setDraft(JSON.stringify(cur.proposal.expect, null, 2)); setEditing(false); setErr(''); setPhase('verdict'); setRaw(false); }
   }, [cur]);
 
   /** Corrections: the recorded behaviour was WRONG, so the proposal — which is
@@ -87,7 +106,7 @@ export function Review({ datasetId, frozen, onDecided }: { datasetId: string; fr
       else if (e.key === 'w') setPhase('correcting');
       else if (e.key === 'r') void decide('reject');
       else if (e.key === 's') setI((n) => Math.min(n + 1, queue.length - 1));
-      else if (e.key === 'e') { setPhase('correcting'); setEditing(true); setTimeout(() => document.querySelector<HTMLTextAreaElement>('.rv-edit')?.focus(), 0); }
+      else if (e.key === 'e') { setPhase('correcting'); setRaw(true); setEditing(true); setTimeout(() => document.querySelector<HTMLTextAreaElement>('.rv-edit')?.focus(), 0); }
       else if (phase === 'correcting' && /^[1-4]$/.test(e.key)) {
         const c = corrections[Number(e.key) - 1];
         if (c) { setDraft(JSON.stringify(c.expect, null, 2)); setEditing(true); }
@@ -152,9 +171,17 @@ export function Review({ datasetId, frozen, onDecided }: { datasetId: string; fr
                   ))}
                 </div>
               )}
-              <textarea className="rv-edit" rows={8} value={draft}
-                onFocus={() => setEditing(true)}
-                onChange={(e) => { setDraft(e.target.value); setEditing(true); }} />
+              {!raw ? (
+                <ul className="rv-eng">
+                  {(() => { try { return english(JSON.parse(draft) as Record<string, unknown>); } catch { return ['(invalid — open edit raw)']; } })()
+                    .map((li, n) => <li key={n}>{li}</li>)}
+                </ul>
+              ) : (
+                <textarea className="rv-edit" rows={8} value={draft}
+                  onFocus={() => setEditing(true)}
+                  onChange={(e) => { setDraft(e.target.value); setEditing(true); }} />
+              )}
+              <button className="be-link rv-raw" onClick={() => setRaw(!raw)}>{raw ? 'show as sentences' : 'edit raw'}</button>
               {err && <div className="rv-err">{err}</div>}
               <ul className="rv-why">
                 {cur.proposal.because.map((b, n) => <li key={n}>{b}</li>)}

@@ -20,9 +20,15 @@ import { Tryout } from './Tryout';
 import { GOALS } from './goals';
 import './training.css';
 
-interface DatasetRow { id: string; name: string; createdAt: number; frozen: boolean; sha: string | null }
+interface DatasetRow { id: string; name: string; createdAt: number; frozen: boolean; sha: string | null; typeId: string | null }
+interface DsType { id: string; label: string; blurb: string; requirements: unknown[] }
+interface Need { id: string; label: string; split: 'train' | 'eval'; have: number; need: number;
+  find: { trigger?: string; outcome?: string; tool?: string; minWords?: number } }
 interface Coverage { have: { train: number; eval: number }; rows: unknown[]; unreachable: string[] }
-interface Candidate { id: string; prompt: string; tag: string; dupCount: number; inDataset: boolean }
+interface Candidate {
+  id: string; prompt: string; tag: string; dupCount: number; inDataset: boolean;
+  ts: number; sessionId: string; speech: string; calls: { name: string; args: unknown }[];
+}
 interface Item { id: string; split: 'train' | 'eval'; tag: string; addedAt: number; input: { prompt: string } }
 
 const STEPS = [
@@ -46,6 +52,10 @@ export function Training() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [selSess, setSelSess] = useState<Set<string>>(new Set());
   const [busySess, setBusySess] = useState<string | null>(null);
+  const [openTurn, setOpenTurn] = useState<string | null>(null);
+  const [types, setTypes] = useState<DsType[]>([]);
+  const [newType, setNewType] = useState('pipeline-smoke');
+  const [needs, setNeeds] = useState<Need[]>([]);
   const [status, setStatus] = useState('');
   const [version, setVersion] = useState(0);
   const [showAll, setShowAll] = useState(false);
@@ -72,6 +82,7 @@ export function Training() {
     setCov(c);
     setStats({ evalTotal: rv?.stats.total ?? 0, labelled: rv?.stats.reviewed ?? 0 });
     setRecent((full?.items ?? []).sort((a, b) => b.addedAt - a.addedAt).slice(0, 8));
+    setNeeds(await api.get<Need[]>(`/training/datasets/${id}/needs`).catch(() => []));
   }, []);
 
   const filterQuery = useMemo(() => new URLSearchParams({
@@ -85,14 +96,21 @@ export function Training() {
       .catch(() => ({ rows: [], total: 0 })));
   }, [filterQuery, dsId]);
 
-  useEffect(() => { void loadSets(); }, [loadSets]);
+  useEffect(() => { void loadSets(); void api.get<DsType[]>('/training/types').then(setTypes).catch(() => {}); }, [loadSets]);
   useEffect(() => { void loadState(dsId); }, [dsId, loadState]);
   useEffect(() => { if (step === 2) void loadCands(); }, [step, loadCands]);
 
   const create = async () => {
     const name = newName.trim() || `set-${new Date().toISOString().slice(0, 10)}`;
-    const d = await api.post<DatasetRow>('/training/datasets', { name }).catch(() => null);
+    const d = await api.post<DatasetRow>('/training/datasets', { name, typeId: newType || undefined }).catch(() => null);
     if (d) { setNewName(''); await loadSets(); setDsId(d.id); setStep(2); }
+  };
+
+  /** One click from "you still need N of X" to the turns that supply it. */
+  const findFor = (n: Need) => {
+    setGoal('');
+    setTrigger(n.find.trigger ?? ''); setOutcome(n.find.outcome ?? '');
+    setTool(n.find.tool ?? ''); setMinWords(n.find.minWords ?? 0);
   };
 
   const applyGoal = async (id: string) => {
@@ -138,6 +156,19 @@ export function Training() {
     }
     setSelSess(new Set());
     await addIds(all, split);
+  };
+
+  /** Remove everything this session contributed — the undo for take-all. */
+  const removeSession = async (sessionId: string) => {
+    const list = await api.get<{ rows: { id: string; inDataset: boolean }[] }>(
+      `/training/candidates?${filterQuery}&session=${encodeURIComponent(sessionId)}&dataset=${dsId}&limit=1000`).catch(() => ({ rows: [] }));
+    const ids = list.rows.filter((r) => r.inDataset).map((r) => r.id);
+    if (!ids.length) return;
+    await api.post(`/training/datasets/${dsId}/remove`, { ids }).catch(() => {});
+    setStatus(`✓ removed ${ids.length} from this set`);
+    setVersion((v) => v + 1);
+    await Promise.all([loadState(dsId), loadCands()]);
+    setTimeout(() => setStatus(''), 5000);
   };
 
   const removeItem = async (id: string) => {
@@ -211,6 +242,21 @@ export function Training() {
               <p className="tw-lead">Turn recorded conversations into test cases for your bot: pick turns that matter,
               say what it <i>should</i> have done, then run them and see what it gets wrong.</p>
             )}
+            <h4>what kind of set?</h4>
+            <ul className="tw-goals">
+              {types.map((t) => (
+                <li key={t.id}>
+                  <button className={`tw-goal ${newType === t.id ? 'on' : ''}`} onClick={() => setNewType(t.id)}>
+                    <b>{t.label}</b><span>{t.blurb}</span>
+                  </button>
+                </li>
+              ))}
+              <li>
+                <button className={`tw-goal ${newType === '' ? 'on' : ''}`} onClick={() => setNewType('')}>
+                  <b>blank</b><span>no declared composition — collect whatever you like</span>
+                </button>
+              </li>
+            </ul>
             <div className="tw-row">
               <input className="tr-name" autoFocus value={newName} placeholder="name it, e.g. tool-discipline"
                 onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void create(); }} />
@@ -256,20 +302,41 @@ export function Training() {
                 </span>
               </div>
               {bySession
-                ? <Sessions query={`${filterQuery}&dataset=${dsId}&v=${version}`} onTake={takeSession} busySession={busySess}
+                ? <Sessions query={`${filterQuery}&dataset=${dsId}&v=${version}`} onTake={takeSession} onRemove={removeSession} busySession={busySess}
                     selected={selSess} onToggle={(id) => setSelSess((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; })} />
                 : (
                   <>
                     {cands.rows.map((c) => (
                       <div key={c.id} className={`tw-turn ${c.inDataset ? 'in' : ''}`}>
-                        <input type="checkbox" disabled={c.inDataset} checked={sel.has(c.id)}
-                          onChange={() => setSel((s) => { const n = new Set(s); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
-                        <span className="tw-turntext">{c.prompt}</span>
-                        <span className="tr-tag">{tool || c.tag}</span>
-                        {c.dupCount > 1 && <span className="tr-dup">×{c.dupCount}</span>}
-                        {c.inDataset
-                          ? <span className="tr-in">already in</span>
-                          : <button className="tr-add sm" onClick={() => void addIds([c.id], 'eval')}>→ test case</button>}
+                        <div className="tw-turnline">
+                          <input type="checkbox" disabled={c.inDataset} checked={sel.has(c.id)}
+                            onChange={() => setSel((s) => { const n = new Set(s); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
+                          <span className="tw-turntext" title="click for full detail"
+                            onClick={() => setOpenTurn(openTurn === c.id ? null : c.id)}>
+                            {openTurn === c.id ? '▾ ' : '▸ '}{c.prompt}
+                          </span>
+                          <span className="tr-tag">{tool || c.tag}</span>
+                          {c.dupCount > 1 && <span className="tr-dup">×{c.dupCount}</span>}
+                          {c.inDataset ? (
+                            <>
+                              <span className="tr-in">in your set</span>
+                              <button className="tw-x" title="remove from set" onClick={() => void removeItem(c.id)}>✕</button>
+                            </>
+                          ) : (
+                            <>
+                              <button className="tr-add sm" onClick={() => void addIds([c.id], 'eval')}>→ test case</button>
+                              <button className="tr-btn sm" onClick={() => void addIds([c.id], 'train')}>→ example</button>
+                            </>
+                          )}
+                        </div>
+                        {openTurn === c.id && (
+                          <div className="tw-turnopen">
+                            <div className="tw-turnfull">“{c.prompt}”</div>
+                            <div><b>bot said:</b> {c.speech || <i>(nothing)</i>}</div>
+                            {c.calls.length > 0 && <div className="tr-dim">called: {c.calls.map((t) => t.name).join(', ')}</div>}
+                            <div className="tr-dim">{new Date(c.ts).toISOString().slice(0, 16).replace('T', ' ')} · session {c.sessionId}</div>
+                          </div>
+                        )}
                       </div>
                     ))}
                     {!cands.rows.length && <div className="empty">No turns match these filters.</div>}
@@ -278,7 +345,18 @@ export function Training() {
             </div>
 
             <aside className="tw-got">
-              <h4>what you have</h4>
+              <h4>{needs.length ? 'what this set still needs' : 'what you have'}</h4>
+              {needs.map((n) => {
+                const done = n.have >= n.need;
+                return (
+                  <div key={n.id} className={`tw-need ${done ? 'done' : ''}`}>
+                    <span className="tw-neednum">{n.have}/{n.need}</span>
+                    <span className="tw-needlbl">{n.label}</span>
+                    {!done && <button className="be-link" onClick={() => findFor(n)}>find →</button>}
+                    {done && <span className="tw-needok">✓</span>}
+                  </div>
+                );
+              })}
               <div className="tw-big">
                 <b>{stats.evalTotal}</b> test case{stats.evalTotal === 1 ? '' : 's'} · <b>{cov?.have.train ?? 0}</b> example{(cov?.have.train ?? 0) === 1 ? '' : 's'}
               </div>
@@ -289,7 +367,7 @@ export function Training() {
                   {recent.map((i) => (
                     <li key={i.id}>
                       <span className={`tw-chip ${i.split === 'eval' ? 'ev' : ''}`}>{i.split === 'eval' ? 'test' : 'ex'}</span>
-                      <span className="tw-rtext">{i.input.prompt}</span>
+                      <span className="tw-rtext" title={i.input.prompt} onClick={() => setShowAll(true)}>{i.input.prompt}</span>
                       {!ds?.frozen && <button className="tw-x" title="remove from set" onClick={() => void removeItem(i.id)}>✕</button>}
                     </li>
                   ))}
@@ -330,6 +408,7 @@ export function Training() {
         </div>
       )}
 
+      {(status || nextLabel || step === 4 || (step === 2 && (selSess.size > 0 || sel.size > 0))) && (
       <div className="tw-foot">
         <span className="tw-status">{status}</span>
         {step === 2 && bySession && selSess.size > 0 && (
@@ -356,6 +435,7 @@ export function Training() {
           <button className="tr-btn" onClick={() => setStep(2)}>collect more turns</button>
         )}
       </div>
+      )}
     </section>
   );
 }

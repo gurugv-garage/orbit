@@ -23,7 +23,7 @@ function db() {
     d.exec(`
       CREATE TABLE IF NOT EXISTS training_datasets (
         id TEXT PRIMARY KEY, name TEXT, created_at INTEGER,
-        frozen INTEGER DEFAULT 0, sha TEXT, targets TEXT, notes TEXT
+        frozen INTEGER DEFAULT 0, sha TEXT, targets TEXT, type_id TEXT, notes TEXT
       );
       CREATE TABLE IF NOT EXISTS training_items (
         dataset_id TEXT, id TEXT, split TEXT, tag TEXT, provenance TEXT,
@@ -38,6 +38,10 @@ function db() {
     if (!cols.some((c) => c.name === 'expect_source')) {
       d.exec('ALTER TABLE training_items ADD COLUMN expect_source TEXT');
     }
+    const dcols = d.prepare('pragma table_info(training_datasets)').all() as { name: string }[];
+    if (!dcols.some((c) => c.name === 'type_id')) {
+      d.exec('ALTER TABLE training_datasets ADD COLUMN type_id TEXT');
+    }
     ready = true;
   }
   return d;
@@ -47,6 +51,7 @@ const rowToDataset = (r: Record<string, unknown>): Dataset => ({
   id: String(r.id), name: String(r.name), createdAt: Number(r.created_at),
   frozen: !!r.frozen, sha: (r.sha as string) ?? null,
   targets: JSON.parse(String(r.targets ?? '{}')) as Record<string, number>,
+  typeId: (r.type_id as string) ?? null,
   notes: (r.notes as string) ?? undefined,
 });
 
@@ -60,10 +65,10 @@ export function getDataset(id: string): Dataset | null {
   return r ? rowToDataset(r) : null;
 }
 
-export function createDataset(name: string, targets: Record<string, number> = {}): Dataset {
+export function createDataset(name: string, targets: Record<string, number> = {}, typeId?: string): Dataset {
   const id = `ds-${Date.now().toString(36)}`;
-  db().prepare('insert into training_datasets (id,name,created_at,frozen,sha,targets) values (?,?,?,0,null,?)')
-    .run(id, name, Date.now(), JSON.stringify(targets));
+  db().prepare('insert into training_datasets (id,name,created_at,frozen,sha,targets,type_id) values (?,?,?,0,null,?,?)')
+    .run(id, name, Date.now(), JSON.stringify(targets), typeId ?? null);
   return getDataset(id)!;
 }
 

@@ -18,6 +18,8 @@
  *   POST /api/training/datasets/:id/export   reviewed eval split -> a bench case set
  *   POST /api/training/datasets/:id/tryout   run what is labelled, right now (no snapshot)
  *   GET  /api/training/models                models a try-out can run against
+ *   GET  /api/training/types                 the DataSetTypes (declared compositions)
+ *   GET  /api/training/datasets/:id/needs    have/need per requirement of the set's type
  *   POST /api/training/datasets/:id/freeze
  *
  * Read-only over obs: harvesting never mutates a recorded turn. Dataset items
@@ -35,6 +37,7 @@ import { orderForReview } from './priority.js';
 import { propose, differs } from './propose.js';
 import * as store from './store.js';
 import { exportCaseSet } from './export.js';
+import { DATASET_TYPES, needsFor } from './dataset-types.js';
 import { tryout, models as benchModels, runnableCases } from './tryout.js';
 import { FrozenError } from './store.js';
 import type { Provenance, Split } from './types.js';
@@ -89,6 +92,11 @@ export function trainingModule(): StationModule {
         return true;
       }
 
+      if (subPath === '/types' && req.method === 'GET') {
+        json(res, 200, DATASET_TYPES);
+        return true;
+      }
+
       if (subPath === '/models' && req.method === 'GET') {
         json(res, 200, benchModels().map((m) => ({ name: m.name, cost: m.cost, tier: m.tier })));
         return true;
@@ -108,7 +116,7 @@ export function trainingModule(): StationModule {
         const b = await body(ctx);
         const name = String(b.name ?? '').trim() || `dataset-${new Date().toISOString().slice(0, 10)}`;
         const targets = (b.targets as Record<string, number>) ?? defaultTargets();
-        json(res, 200, store.createDataset(name, targets));
+        json(res, 200, store.createDataset(name, targets, b.typeId ? String(b.typeId) : undefined));
         return true;
       }
 
@@ -239,6 +247,12 @@ export function trainingModule(): StationModule {
             json(res, 200, await tryout(id, b.model ? String(b.model) : undefined,
               typeof b.limit === 'number' ? b.limit : 25));
           } catch (err) { json(res, 400, { error: String(err instanceof Error ? err.message : err) }); }
+          return true;
+        }
+
+        if (action === '/needs' && req.method === 'GET') {
+          const ds = store.getDataset(id);
+          json(res, 200, ds?.typeId ? needsFor(ds.typeId, store.items(id)) : []);
           return true;
         }
 

@@ -16,9 +16,10 @@ export interface SessionGroup {
 
 const when = (ts: number) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
 
-export function Sessions({ query, onTake, busySession, selected, onToggle }: {
+export function Sessions({ query, onTake, onRemove, busySession, selected, onToggle }: {
   query: string;
   onTake: (sessionId: string, split: 'train' | 'eval') => void;
+  onRemove: (sessionId: string) => void;
   busySession: string | null;
   selected: Set<string>;
   onToggle: (sessionId: string) => void;
@@ -57,10 +58,21 @@ export function Sessions({ query, onTake, busySession, selected, onToggle }: {
                 <span className="ss-when">{when(s.from)}</span>
                 <b>{s.count}</b><span className="tr-dim"> turns · {s.distinct} distinct</span>
                 {s.looksLikeTest && <span className="ss-flag" title={s.why ?? ''}>looks like testing</span>}
-                {s.taken > 0 && !allIn && <span className="ss-taken">{s.taken} of {s.count} in</span>}
+                {s.taken > 0 && !allIn && (
+                  <>
+                    <span className="ss-taken">{s.taken} of {s.count} in</span>
+                    <button className="tw-x" title={`remove its ${s.taken} from the set`}
+                      onClick={(e) => { e.stopPropagation(); onRemove(s.sessionId); }}>✕</button>
+                  </>
+                )}
                 <span className="ss-tags">{s.tags.join(' · ')}</span>
               </span>
-              {allIn ? <span className="ss-allin">✓ in your set</span> : (
+              {allIn ? (
+                <>
+                  <span className="ss-allin">✓ in your set</span>
+                  <button className="tw-x" title="remove this conversation from the set" onClick={() => onRemove(s.sessionId)}>✕</button>
+                </>
+              ) : (
                 <>
                   <button className="tr-add sm" disabled={adding} onClick={() => onTake(s.sessionId, 'eval')}>
                     {adding ? 'adding…' : '→ test cases'}
