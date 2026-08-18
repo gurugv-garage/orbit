@@ -30,6 +30,8 @@ import { json } from '../../core/http.js';
 import type { RouteContext, StationModule } from '../../core/module.js';
 import { listCandidates, productionHistogram, dedupKey, tagOf } from './candidates.js';
 import { coverage, defaultTargets } from './coverage.js';
+import { listSessions } from './sessions.js';
+import { orderForReview } from './priority.js';
 import { propose, differs } from './propose.js';
 import * as store from './store.js';
 import { exportCaseSet } from './export.js';
@@ -72,6 +74,18 @@ export function trainingModule(): StationModule {
           limit: num(q.get('limit')) ?? 100,
           offset: num(q.get('offset')) ?? 0,
         }, datasetId));
+        return true;
+      }
+
+      if (subPath === '/sessions' && req.method === 'GET') {
+        json(res, 200, listSessions({
+          from: num(q.get('from')), to: num(q.get('to')),
+          triggerKind: q.get('trigger') ?? undefined,
+          tool: q.get('tool') ?? undefined,
+          outcome: q.get('outcome') ?? undefined,
+          search: q.get('search') ?? undefined,
+          minWords: num(q.get('minWords')),
+        }));
         return true;
       }
 
@@ -172,9 +186,15 @@ export function trainingModule(): StationModule {
 
         if (action === '/review' && req.method === 'GET') {
           const pending = store.items(id, 'eval').filter((i) => !i.reviewed);
+          // order so the FIRST twenty are worth the most — nobody finishes 300
+          const cov = coverage(id);
+          const gaps: Record<string, number> = {};
+          for (const r of cov.rows) gaps[r.tag] = Math.max(0, r.targetCount - r.total);
+          const ranked = orderForReview(pending, gaps);
           json(res, 200, {
             stats: store.reviewStats(id),
-            queue: pending.slice(0, num(q.get('limit')) ?? 25).map((i) => ({ item: i, proposal: propose(i) })),
+            queue: ranked.slice(0, num(q.get('limit')) ?? 25)
+              .map((r) => ({ item: r.item, proposal: propose(r.item), why: r.why })),
           });
           return true;
         }

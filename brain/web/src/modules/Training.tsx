@@ -13,6 +13,8 @@ import { api } from '../lib/station';
 import { Review } from './Review';
 import { Dataset } from './Dataset';
 import { Tryout } from './Tryout';
+import { Sessions } from './Sessions';
+import { GOALS } from './goals';
 import './training.css';
 
 interface Candidate {
@@ -39,6 +41,9 @@ export function Training() {
   const [open, setOpen] = useState<string | null>(null);
   const [bulkTag, setBulkTag] = useState('');
   const [mode, setMode] = useState<'harvest' | 'dataset' | 'review' | 'tryout'>('harvest');
+  const [goal, setGoal] = useState('tools');
+  const [bySession, setBySession] = useState(true);
+  const [newName, setNewName] = useState('');
 
   // filters
   const [trigger, setTrigger] = useState('user');
@@ -94,16 +99,52 @@ export function Training() {
   };
 
   const newDataset = async () => {
-    const name = prompt('dataset name', `orbit-${new Date().toISOString().slice(0, 10)}`);
-    if (!name) return;
+    const name = (newName.trim() || `orbit-${new Date().toISOString().slice(0, 10)}`);
     const d = await api.post<Dataset>('/training/datasets', { name }).catch(() => null);
-    if (d) { await loadDatasets(); setDsId(d.id); }
+    if (d) { setNewName(''); await loadDatasets(); setDsId(d.id); }
+  };
+
+  const deleteDataset = async () => {
+    if (!dsId || !confirm(`Delete "${ds?.name}" and everything in it?`)) return;
+    await api.del(`/training/datasets/${dsId}`).catch(() => {});
+    setDsId(''); await loadDatasets();
+  };
+
+  /** Take every turn in a session — you remember evenings, not rows.
+   *  Uses the SAME filters the session list was built from: "take all" must
+   *  mean all of what you are looking at, not every turn that ever shared the
+   *  session id (which pulls in self-thoughts and perception turns you filtered
+   *  out, and puts an internal monologue in the review queue). */
+  const takeSession = async (sessionId: string, s: 'train' | 'eval') => {
+    if (!dsId || ds?.frozen) { setBusy('pick an editable dataset first'); return; }
+    setBusy('adding session…');
+    const list = await api.get<{ rows: { id: string }[] }>(
+      `/training/candidates?${filterQuery}&session=${encodeURIComponent(sessionId)}&limit=1000`)
+      .catch(() => ({ rows: [] }));
+    const r = await api.post<{ added: number; skippedDuplicate: number }>(
+      `/training/datasets/${dsId}/items`, { ids: list.rows.map((x) => x.id), split: s })
+      .catch(() => ({ added: 0, skippedDuplicate: 0 }));
+    setBusy(`added ${r.added} from that session → ${s}${r.skippedDuplicate ? ` · ${r.skippedDuplicate} duplicates skipped` : ''}`);
+    await Promise.all([loadCands(), loadCoverage(dsId)]);
+    setTimeout(() => setBusy(''), 6000);
   };
 
   // Production-shaped targets are reachable by construction, so the coverage
   // warning can never fire under them. 'balanced' is what training actually
   // wants (production is ~86% plain chat) and is what exposes which tools real
   // traffic cannot supply.
+  /** A goal is a behaviour you want fixed; it picks the filters and the target
+   *  shape so you never translate that into a tool name yourself. */
+  const applyGoal = async (id: string) => {
+    const g = GOALS.find((x) => x.id === id); if (!g) return;
+    setGoal(id);
+    setTrigger(g.filters.trigger ?? '');
+    setOutcome(g.filters.outcome ?? '');
+    setTool(g.filters.tool ?? '');
+    setMinWords(g.filters.minWords ?? 0);
+    if (dsId && !ds?.frozen) await setPreset(g.preset);
+  };
+
   const setPreset = async (preset: string) => {
     if (!preset || !dsId) return;
     await api.post(`/training/datasets/${dsId}/targets`, { preset }).catch(() => {});
@@ -135,6 +176,12 @@ export function Training() {
   const selectAllShown = () => setSel((s) => (allShown.every((i) => s.has(i)) ? new Set() : new Set([...s, ...allShown])));
 
   const tools = useMemo(() => hist.map((h) => h.tag).filter((t) => t !== 'chat'), [hist]);
+
+  /** the active filter, shared by the session list and by take-all. */
+  const filterQuery = useMemo(() => new URLSearchParams({
+    ...(trigger ? { trigger } : {}), ...(tool ? { tool } : {}), ...(outcome ? { outcome } : {}),
+    ...(search ? { search } : {}), minWords: String(minWords),
+  }).toString(), [trigger, tool, outcome, search, minWords]);
   const gap = (r: CoverageRow) => r.targetCount - r.total;
 
   return (
@@ -153,7 +200,11 @@ export function Training() {
           {!datasets.length && <option value="">— none —</option>}
           {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}{d.frozen ? ' 🔒' : ''}</option>)}
         </select>
+        <input className="tr-name" value={newName} placeholder="new dataset name…"
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') void newDataset(); }} />
         <button className="tr-btn" onClick={newDataset}>+ new</button>
+        {ds && <button className="tr-btn" title="delete this dataset" onClick={deleteDataset}>🗑</button>}
         {ds && !ds.frozen && (
           <>
             <label>targets</label>
@@ -172,6 +223,14 @@ export function Training() {
       : mode === 'dataset' ? <Dataset datasetId={dsId} frozen={!!ds?.frozen} onChanged={() => { void loadCoverage(dsId); void loadCands(); }} />
       : mode === 'review' ? <Review datasetId={dsId} frozen={!!ds?.frozen} /> : (
       <>
+      <div className="tr-goals">
+        <span className="lbl">I want the bot to</span>
+        {GOALS.map((g) => (
+          <button key={g.id} className={`tr-goal ${goal === g.id ? 'on' : ''}`}
+            onClick={() => void applyGoal(g.id)}>{g.label}</button>
+        ))}
+      </div>
+      <div className="tr-goal-blurb">{GOALS.find((g) => g.id === goal)?.blurb}</div>
       <div className="tr-cols">
         <aside className="tr-filters">
           <h4>filters</h4>
@@ -202,12 +261,17 @@ export function Training() {
 
         <div className="tr-list">
           <div className="tr-list-head">
+            <button className={`tr-chip ${bySession ? 'on' : ''}`} onClick={() => setBySession(!bySession)}>
+              {bySession ? 'by session' : 'by turn'}
+            </button>
             <button className="tr-btn sm" onClick={selectAllShown}>
               {allShown.length && allShown.every((i) => sel.has(i)) ? 'clear' : `select ${allShown.length} shown`}
             </button>
             <span className="tr-dim">showing {cands.rows.length} of {cands.total.toLocaleString()}</span>
           </div>
-          {cands.rows.map((c) => (
+          {bySession ? (
+            <Sessions busy={!!busy} onTake={takeSession} query={filterQuery} />
+          ) : cands.rows.map((c) => (
             <div key={c.id} className={`tr-row ${c.inDataset ? 'in' : ''} ${sel.has(c.id) ? 'sel' : ''}`}>
               <label className="tr-pick">
                 <input type="checkbox" disabled={c.inDataset} checked={sel.has(c.id)} onChange={() => toggle(c.id)} />
@@ -237,7 +301,7 @@ export function Training() {
               </div>
             </div>
           ))}
-          {!cands.rows.length && <div className="empty">No candidates match these filters.</div>}
+          {!bySession && !cands.rows.length && <div className="empty">No candidates match these filters.</div>}
         </div>
 
         <aside className="tr-cov">
