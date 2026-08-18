@@ -1,10 +1,14 @@
 /**
- * Test cases from real conversations — a five-step flow, not a dashboard.
+ * Test cases from real conversations — four steps, one grammar.
  *
- * The previous version showed every control at once (mode chips, goal chips, a
- * dataset picker, targets, freeze) all shaped like filters, and left the order
- * to be inferred. There is exactly one path through this tool, so the screen
- * shows one step at a time and says what the step is for.
+ * Rules the last round of user feedback set, kept deliberately:
+ *  - Picking WHAT TO FIX is not a step; it is a preset row inside choosing
+ *    turns (it only sets filters).
+ *  - Rows look the same everywhere: checkbox for bulk + per-row quick actions.
+ *  - Adding never disables the rest of the list — only the row being added.
+ *  - Status and "next" live in ONE place, a footer that never moves.
+ *  - The set you are building is always visible and always removable-from
+ *    (live "what you have" rail with ✕), and switchable from the header.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -17,15 +21,15 @@ import { GOALS } from './goals';
 import './training.css';
 
 interface DatasetRow { id: string; name: string; createdAt: number; frozen: boolean; sha: string | null }
-interface Coverage { have: { train: number; eval: number }; rows: { tag: string; targetCount: number; total: number; harvested: number; synthesised: number; available: number }[]; unreachable: string[] }
-interface Candidate { id: string; prompt: string; tag: string; tools: string[]; dupCount: number; ts: number; triggerKind: string; inDataset: boolean }
+interface Coverage { have: { train: number; eval: number }; rows: unknown[]; unreachable: string[] }
+interface Candidate { id: string; prompt: string; tag: string; dupCount: number; inDataset: boolean }
+interface Item { id: string; split: 'train' | 'eval'; tag: string; addedAt: number; input: { prompt: string } }
 
 const STEPS = [
   { n: 1, title: 'Your set', blurb: 'Everything you collect lives in one named set.' },
-  { n: 2, title: 'What to fix', blurb: 'Pick the behaviour you want to test.' },
-  { n: 3, title: 'Choose turns', blurb: 'Real conversations to test the bot against.' },
-  { n: 4, title: 'Say what should have happened', blurb: 'Was the bot right, or wrong?' },
-  { n: 5, title: 'What your bot gets wrong', blurb: 'Run your cases and see the failures.' },
+  { n: 2, title: 'Choose turns', blurb: 'Real conversations to test the bot against. Pick a preset or filter by hand.' },
+  { n: 3, title: 'Say what should have happened', blurb: 'Was the bot right, or wrong?' },
+  { n: 4, title: 'What your bot gets wrong', blurb: 'Run your cases and see the failures.' },
 ];
 
 export function Training() {
@@ -33,36 +37,39 @@ export function Training() {
   const [sets, setSets] = useState<DatasetRow[]>([]);
   const [dsId, setDsId] = useState('');
   const [newName, setNewName] = useState('');
-  const [goal, setGoal] = useState('tools');
+  const [goal, setGoal] = useState('');
   const [cov, setCov] = useState<Coverage | null>(null);
-  const [stats, setStats] = useState({ evalTotal: 0, labelled: 0, runnable: 0 });
+  const [stats, setStats] = useState({ evalTotal: 0, labelled: 0 });
+  const [recent, setRecent] = useState<Item[]>([]);
   const [cands, setCands] = useState<{ rows: Candidate[]; total: number }>({ rows: [], total: 0 });
   const [bySession, setBySession] = useState(true);
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState('');
+  const [selSess, setSelSess] = useState<Set<string>>(new Set());
+  const [busySess, setBusySess] = useState<string | null>(null);
+  const [status, setStatus] = useState('');
 
   const [trigger, setTrigger] = useState('user');
   const [tool, setTool] = useState('');
-  const [outcome, setOutcome] = useState('tool');
+  const [outcome, setOutcome] = useState('');
   const [search, setSearch] = useState('');
-  const [minWords, setMinWords] = useState(4);
+  const [minWords, setMinWords] = useState(0);
 
   const ds = sets.find((d) => d.id === dsId) ?? null;
-  const g = GOALS.find((x) => x.id === goal)!;
 
   const loadSets = useCallback(async () => {
     setSets(await api.get<DatasetRow[]>('/training/datasets').catch(() => []));
   }, []);
 
   const loadState = useCallback(async (id: string) => {
-    if (!id) { setCov(null); setStats({ evalTotal: 0, labelled: 0, runnable: 0 }); return; }
-    const [c, rv, rd] = await Promise.all([
+    if (!id) { setCov(null); setStats({ evalTotal: 0, labelled: 0 }); setRecent([]); return; }
+    const [c, rv, full] = await Promise.all([
       api.get<Coverage>(`/training/datasets/${id}/coverage`).catch(() => null),
       api.get<{ stats: { total: number; reviewed: number } }>(`/training/datasets/${id}/review`).catch(() => null),
-      api.get<{ runnable: number }>(`/training/datasets/${id}/ready`).catch(() => null),
+      api.get<{ items: Item[] }>(`/training/datasets/${id}`).catch(() => null),
     ]);
     setCov(c);
-    setStats({ evalTotal: rv?.stats.total ?? 0, labelled: rv?.stats.reviewed ?? 0, runnable: rd?.runnable ?? 0 });
+    setStats({ evalTotal: rv?.stats.total ?? 0, labelled: rv?.stats.reviewed ?? 0 });
+    setRecent((full?.items ?? []).sort((a, b) => b.addedAt - a.addedAt).slice(0, 8));
   }, []);
 
   const filterQuery = useMemo(() => new URLSearchParams({
@@ -72,12 +79,13 @@ export function Training() {
 
   const loadCands = useCallback(async () => {
     setCands(await api.get<{ rows: Candidate[]; total: number }>(
-      `/training/candidates?${filterQuery}&limit=60${dsId ? `&dataset=${dsId}` : ''}`).catch(() => ({ rows: [], total: 0 })));
+      `/training/candidates?${filterQuery}&hideDuplicates=1&limit=60${dsId ? `&dataset=${dsId}` : ''}`)
+      .catch(() => ({ rows: [], total: 0 })));
   }, [filterQuery, dsId]);
 
   useEffect(() => { void loadSets(); }, [loadSets]);
   useEffect(() => { void loadState(dsId); }, [dsId, loadState]);
-  useEffect(() => { if (step === 3 && !bySession) void loadCands(); }, [step, bySession, loadCands]);
+  useEffect(() => { if (step === 2) void loadCands(); }, [step, loadCands]);
 
   const create = async () => {
     const name = newName.trim() || `set-${new Date().toISOString().slice(0, 10)}`;
@@ -86,31 +94,58 @@ export function Training() {
   };
 
   const applyGoal = async (id: string) => {
-    const gg = GOALS.find((x) => x.id === id); if (!gg) return;
+    const g = GOALS.find((x) => x.id === id); if (!g) return;
     setGoal(id);
-    setTrigger(gg.filters.trigger ?? ''); setOutcome(gg.filters.outcome ?? '');
-    setTool(gg.filters.tool ?? ''); setMinWords(gg.filters.minWords ?? 0);
-    if (dsId && !ds?.frozen) await api.post(`/training/datasets/${dsId}/targets`, { preset: gg.preset }).catch(() => {});
+    setTrigger(g.filters.trigger ?? ''); setOutcome(g.filters.outcome ?? '');
+    setTool(g.filters.tool ?? ''); setMinWords(g.filters.minWords ?? 0);
+    if (dsId && !ds?.frozen) await api.post(`/training/datasets/${dsId}/targets`, { preset: g.preset }).catch(() => {});
   };
+
+  const splitName = (s: 'train' | 'eval') => (s === 'eval' ? 'test cases' : 'examples');
 
   const addIds = async (ids: string[], split: 'train' | 'eval') => {
     if (!dsId || ds?.frozen || !ids.length) return;
-    const r = await api.post<{ added: number; skippedDuplicate: number }>(
-      `/training/datasets/${dsId}/items`, { ids, split, tag: tool || undefined }).catch(() => ({ added: 0, skippedDuplicate: 0 }));
-    setBusy(`added ${r.added} to ${split === 'eval' ? 'test cases' : 'examples'}${r.skippedDuplicate ? ` · ${r.skippedDuplicate} near-duplicates skipped` : ''}`);
+    const r = await api.post<{ added: number; skippedDuplicate: number; skippedPresent: number }>(
+      `/training/datasets/${dsId}/items`, { ids, split, tag: tool || undefined })
+      .catch(() => ({ added: 0, skippedDuplicate: 0, skippedPresent: 0 }));
+    setStatus(`✓ added ${r.added} as ${splitName(split)}`
+      + (r.skippedDuplicate ? ` · ${r.skippedDuplicate} duplicates skipped` : '')
+      + (r.skippedPresent ? ` · ${r.skippedPresent} already in` : ''));
     setSel(new Set());
     await Promise.all([loadState(dsId), loadCands()]);
-    setTimeout(() => setBusy(''), 6000);
+    setTimeout(() => setStatus(''), 7000);
   };
 
   const takeSession = async (sessionId: string, split: 'train' | 'eval') => {
-    setBusy('adding…');
+    setBusySess(sessionId);
     const list = await api.get<{ rows: { id: string }[] }>(
       `/training/candidates?${filterQuery}&session=${encodeURIComponent(sessionId)}&limit=1000`).catch(() => ({ rows: [] }));
     await addIds(list.rows.map((r) => r.id), split);
+    setBusySess(null);
   };
 
-  const canGo = (n: number) => (n <= 2 ? !!dsId || n === 1 : n === 3 ? !!dsId : n === 4 ? stats.evalTotal > 0 : stats.labelled > 0);
+  const takeSelectedSessions = async (split: 'train' | 'eval') => {
+    const all: string[] = [];
+    for (const sid of selSess) {
+      const list = await api.get<{ rows: { id: string }[] }>(
+        `/training/candidates?${filterQuery}&session=${encodeURIComponent(sid)}&limit=1000`).catch(() => ({ rows: [] }));
+      all.push(...list.rows.map((r) => r.id));
+    }
+    setSelSess(new Set());
+    await addIds(all, split);
+  };
+
+  const removeItem = async (id: string) => {
+    await api.post(`/training/datasets/${dsId}/remove`, { ids: [id] }).catch(() => {});
+    setStatus('✓ removed');
+    await Promise.all([loadState(dsId), loadCands()]);
+    setTimeout(() => setStatus(''), 4000);
+  };
+
+  const canGo = (n: number) => (n === 1 ? true : n === 2 ? !!dsId : n === 3 ? stats.evalTotal > 0 : stats.labelled > 0);
+  const nextLabel = step === 1 ? (dsId ? 'choose turns' : null)
+    : step === 2 ? 'say what should have happened'
+    : step === 3 ? 'what your bot gets wrong' : null;
 
   return (
     <section className="tw">
@@ -118,8 +153,17 @@ export function Training() {
         <div>
           <h2 className="title" style={{ margin: 0 }}>Test cases from real conversations</h2>
           <div className="tw-sub">
-            {ds ? <>set <b>{ds.name}</b>{ds.frozen && <span className="tr-frozen">frozen</span>} · {stats.evalTotal} test case(s), {stats.labelled} labelled</>
-                : 'no set yet'}
+            {sets.length > 0 ? (
+              <>
+                set
+                <select className="tw-setsel" value={dsId} onChange={(e) => setDsId(e.target.value)}>
+                  {!dsId && <option value="">— pick —</option>}
+                  {sets.map((s) => <option key={s.id} value={s.id}>{s.name}{s.frozen ? ' 🔒' : ''}</option>)}
+                </select>
+                {ds && <> · {stats.evalTotal} test case(s), {stats.labelled} labelled</>}
+                <button className="be-link" onClick={() => setStep(1)}>manage sets</button>
+              </>
+            ) : 'no set yet'}
           </div>
         </div>
         <div className="tw-spacer" />
@@ -140,9 +184,9 @@ export function Training() {
       <div className="tw-body">
         {step === 1 && (
           <div className="tw-pane">
-            {sets.length > 0 && (
+            {sets.length > 0 ? (
               <>
-                <h4>open an existing set</h4>
+                <h4>your sets</h4>
                 <ul className="tw-sets">
                   {sets.map((s) => (
                     <li key={s.id}>
@@ -157,8 +201,10 @@ export function Training() {
                 </ul>
                 <h4>or start a new one</h4>
               </>
+            ) : (
+              <p className="tw-lead">Turn recorded conversations into test cases for your bot: pick turns that matter,
+              say what it <i>should</i> have done, then run them and see what it gets wrong.</p>
             )}
-            {!sets.length && <p className="tw-lead">Turn recorded conversations into test cases for your bot: pick turns that matter, say what it <i>should</i> have done, then run them and see what it gets wrong.</p>}
             <div className="tw-row">
               <input className="tr-name" autoFocus value={newName} placeholder="name it, e.g. tool-discipline"
                 onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void create(); }} />
@@ -168,26 +214,16 @@ export function Training() {
         )}
 
         {step === 2 && (
-          <div className="tw-pane">
-            <h4>I want the bot to…</h4>
-            <ul className="tw-goals">
-              {GOALS.map((x) => (
-                <li key={x.id}>
-                  <button className={`tw-goal ${goal === x.id ? 'on' : ''}`} onClick={() => void applyGoal(x.id)}>
-                    <b>{x.label}</b><span>{x.blurb}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <button className="tr-add" onClick={() => setStep(3)}>next: choose turns</button>
-          </div>
-        )}
-
-        {step === 3 && (
           <div className="tw-three">
             <aside className="tw-filters">
+              <h4>what to fix</h4>
+              <div className="tw-presets">
+                {GOALS.map((x) => (
+                  <button key={x.id} className={`tw-preset ${goal === x.id ? 'on' : ''}`} title={x.blurb}
+                    onClick={() => void applyGoal(x.id)}>{x.label}</button>
+                ))}
+              </div>
               <h4>narrowing</h4>
-              <div className="tr-dim tw-fnote">set by “{g.label}”. Change if you want.</div>
               <label>who spoke</label>
               <select value={trigger} onChange={(e) => setTrigger(e.target.value)}>
                 <option value="">anyone</option><option value="user">a person</option><option value="self">the bot itself</option>
@@ -206,76 +242,103 @@ export function Training() {
 
             <div className="tw-list">
               <div className="tw-listhead">
-                <button className="tr-btn sm" onClick={() => setBySession(!bySession)}>{bySession ? 'grouped by conversation' : 'one turn at a time'}</button>
-                {busy && <span className="tr-busy">{busy}</span>}
+                <button className="tr-btn sm" onClick={() => setBySession(!bySession)}>
+                  {bySession ? 'grouped by conversation' : 'one turn at a time'}
+                </button>
+                <span className="tw-hint" title="test cases: you say what SHOULD have happened, then run the bot against them (step 3 → 4). examples: kept exactly as the bot did them, for training a model later — they are never judged.">
+                  test cases = judged · examples = learned from ⓘ
+                </span>
               </div>
               {bySession
-                ? <Sessions busy={!!busy} query={filterQuery} onTake={takeSession} />
+                ? <Sessions query={filterQuery} onTake={takeSession} busySession={busySess}
+                    selected={selSess} onToggle={(id) => setSelSess((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; })} />
                 : (
                   <>
                     {cands.rows.map((c) => (
-                      <label key={c.id} className={`tw-turn ${c.inDataset ? 'in' : ''}`}>
+                      <div key={c.id} className={`tw-turn ${c.inDataset ? 'in' : ''}`}>
                         <input type="checkbox" disabled={c.inDataset} checked={sel.has(c.id)}
                           onChange={() => setSel((s) => { const n = new Set(s); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
                         <span className="tw-turntext">{c.prompt}</span>
                         <span className="tr-tag">{tool || c.tag}</span>
                         {c.dupCount > 1 && <span className="tr-dup">×{c.dupCount}</span>}
-                        {c.inDataset && <span className="tr-in">already in</span>}
-                      </label>
+                        {c.inDataset
+                          ? <span className="tr-in">already in</span>
+                          : <button className="tr-add sm" onClick={() => void addIds([c.id], 'eval')}>→ test case</button>}
+                      </div>
                     ))}
-                    <div className="tw-addbar">
-                      <button className="tr-add" disabled={!sel.size} onClick={() => void addIds([...sel], 'eval')}>
-                        add {sel.size} as test cases
-                      </button>
-                      <button className="tr-btn" disabled={!sel.size} onClick={() => void addIds([...sel], 'train')}>
-                        add as examples to learn from
-                      </button>
-                    </div>
+                    {!cands.rows.length && <div className="empty">No turns match these filters.</div>}
                   </>
                 )}
             </div>
 
             <aside className="tw-got">
               <h4>what you have</h4>
-              <div className="tw-big"><b>{stats.evalTotal}</b> test cases</div>
-              <div className="tw-big"><b>{cov?.have.train ?? 0}</b> examples</div>
-              <button className="tr-add" disabled={!stats.evalTotal} onClick={() => setStep(4)}>next: say what should have happened</button>
+              <div className="tw-big"><b>{stats.evalTotal}</b> test cases · <b>{cov?.have.train ?? 0}</b> examples</div>
+              {recent.length > 0 && (
+                <ul className="tw-recent">
+                  {recent.map((i) => (
+                    <li key={i.id}>
+                      <span className={`tw-chip ${i.split === 'eval' ? 'ev' : ''}`}>{i.split === 'eval' ? 'test' : 'ex'}</span>
+                      <span className="tw-rtext">{i.input.prompt}</span>
+                      {!ds?.frozen && <button className="tw-x" title="remove from set" onClick={() => void removeItem(i.id)}>✕</button>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!recent.length && <div className="tr-dim">nothing yet — add turns from the list</div>}
               {!!cov?.unreachable.length && (
-                <div className="tr-unreach">{cov.unreachable.length} tools have too few real examples to cover — those would need made-up ones.</div>
+                <div className="tw-fnote">{cov.unreachable.length} tools have too few real examples to cover fully.</div>
               )}
             </aside>
           </div>
         )}
 
-        {step === 4 && (
+        {step === 3 && (
           <div className="tw-pane wide">
             <Review datasetId={dsId} frozen={!!ds?.frozen} onDecided={() => void loadState(dsId)} />
-            <div className="tw-row">
-              <button className="tr-add" disabled={!stats.labelled} onClick={() => { void loadState(dsId); setStep(5); }}>
-                next: see what your bot gets wrong
-              </button>
-              <button className="tr-btn" onClick={() => { void loadState(dsId); setStep(3); }}>back to choosing turns</button>
-            </div>
           </div>
         )}
 
-        {step === 5 && (
+        {step === 4 && (
           <div className="tw-pane wide">
             <Tryout datasetId={dsId} />
-            <div className="tw-row">
-              <button className="tr-btn" onClick={() => setStep(4)}>label more</button>
-              <button className="tr-btn" onClick={() => setStep(3)}>collect more turns</button>
-            </div>
           </div>
         )}
       </div>
 
-      {step > 1 && dsId && (
+      {step === 2 && dsId && (
         <details className="tw-inspect">
           <summary>inspect everything in this set</summary>
-          <Dataset datasetId={dsId} frozen={!!ds?.frozen} onChanged={() => void loadState(dsId)} />
+          <Dataset datasetId={dsId} frozen={!!ds?.frozen} onChanged={() => { void loadState(dsId); void loadCands(); }} />
         </details>
       )}
+
+      <div className="tw-foot">
+        <span className="tw-status">{status}</span>
+        {step === 2 && bySession && selSess.size > 0 && (
+          <span className="tw-bulk">
+            {selSess.size} conversation{selSess.size === 1 ? '' : 's'} selected →
+            <button className="tr-add sm" onClick={() => void takeSelectedSessions('eval')}>test cases</button>
+            <button className="tr-btn sm" onClick={() => void takeSelectedSessions('train')}>examples</button>
+          </span>
+        )}
+        {step === 2 && !bySession && sel.size > 0 && (
+          <span className="tw-bulk">
+            {sel.size} selected →
+            <button className="tr-add sm" onClick={() => void addIds([...sel], 'eval')}>test cases</button>
+            <button className="tr-btn sm" onClick={() => void addIds([...sel], 'train')}>examples</button>
+          </span>
+        )}
+        <div className="tw-spacer" />
+        {nextLabel && (
+          <button className="tr-add" disabled={!canGo(step + 1)} onClick={() => setStep(step + 1)}>
+            next: {nextLabel} {!canGo(step + 1) && step === 2 ? '(add a test case first)' : !canGo(step + 1) && step === 3 ? '(label one first)' : ''}
+          </button>
+        )}
+        {step === 4 && (
+          <button className="tr-btn" onClick={() => setStep(2)}>collect more turns</button>
+        )}
+      </div>
     </section>
   );
 }

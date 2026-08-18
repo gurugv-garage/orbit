@@ -1,8 +1,9 @@
 /**
- * Sessions — judge a whole evening at once.
+ * Sessions — judge a whole conversation at once.
  *
- * Test bursts are flagged with their reason rather than hidden: it is a
- * judgement about your own history, and you were there.
+ * Same row grammar as single turns: a checkbox for bulk, plus per-row quick
+ * actions. Adding disables ONLY the row being added (with "adding…" on it),
+ * never the rest of the list.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -15,8 +16,12 @@ export interface SessionGroup {
 
 const when = (ts: number) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
 
-export function Sessions({ query, onTake, busy }: {
-  query: string; onTake: (sessionId: string, split: 'train' | 'eval') => void; busy: boolean;
+export function Sessions({ query, onTake, busySession, selected, onToggle }: {
+  query: string;
+  onTake: (sessionId: string, split: 'train' | 'eval') => void;
+  busySession: string | null;
+  selected: Set<string>;
+  onToggle: (sessionId: string) => void;
 }) {
   const [rows, setRows] = useState<SessionGroup[]>([]);
   const [hideTests, setHideTests] = useState(false);
@@ -33,7 +38,7 @@ export function Sessions({ query, onTake, busy }: {
   return (
     <div className="ss">
       <div className="ss-head">
-        <b>{rows.length}</b> session{rows.length === 1 ? '' : 's'}
+        <b>{rows.length}</b> conversation{rows.length === 1 ? '' : 's'}
         {tests > 0 && (
           <label className="tr-check">
             <input type="checkbox" checked={hideTests} onChange={(e) => setHideTests(e.target.checked)} />
@@ -41,24 +46,31 @@ export function Sessions({ query, onTake, busy }: {
           </label>
         )}
       </div>
-      {shown.map((s) => (
-        <div key={s.sessionId} className={`ss-row ${s.looksLikeTest ? 'test' : ''}`}>
-          <div className="ss-line" onClick={() => setOpen(open === s.sessionId ? null : s.sessionId)}>
-            <span className="ss-when">{when(s.from)}</span>
-            <b>{s.count}</b><span className="tr-dim">turns · {s.distinct} distinct</span>
-            {s.looksLikeTest && <span className="ss-flag" title={s.why ?? ''}>looks like testing</span>}
-            <span className="ss-tags">{s.tags.join(' · ')}</span>
-            <div className="tr-spacer" />
-            <button className="tr-btn sm" disabled={busy} onClick={(e) => { e.stopPropagation(); onTake(s.sessionId, 'train'); }}>take all → train</button>
-            <button className="tr-btn sm" disabled={busy} onClick={(e) => { e.stopPropagation(); onTake(s.sessionId, 'eval'); }}>→ eval</button>
+      {shown.map((s) => {
+        const adding = busySession === s.sessionId;
+        return (
+          <div key={s.sessionId} className={`ss-row ${s.looksLikeTest ? 'test' : ''}`}>
+            <div className="ss-line">
+              <input type="checkbox" checked={selected.has(s.sessionId)} onChange={() => onToggle(s.sessionId)} />
+              <span className="ss-click" onClick={() => setOpen(open === s.sessionId ? null : s.sessionId)}>
+                <span className="ss-when">{when(s.from)}</span>
+                <b>{s.count}</b><span className="tr-dim"> turns · {s.distinct} distinct</span>
+                {s.looksLikeTest && <span className="ss-flag" title={s.why ?? ''}>looks like testing</span>}
+                <span className="ss-tags">{s.tags.join(' · ')}</span>
+              </span>
+              <button className="tr-add sm" disabled={adding} onClick={() => onTake(s.sessionId, 'eval')}>
+                {adding ? 'adding…' : '→ test cases'}
+              </button>
+              <button className="tr-btn sm" disabled={adding} onClick={() => onTake(s.sessionId, 'train')}>
+                {adding ? '…' : '→ examples'}
+              </button>
+            </div>
+            {s.why && <div className="ss-why">{s.why}</div>}
+            {open === s.sessionId && <ul className="ss-sample">{s.sample.map((p, i) => <li key={i}>{p}</li>)}</ul>}
           </div>
-          {s.why && <div className="ss-why">{s.why}</div>}
-          {open === s.sessionId && (
-            <ul className="ss-sample">{s.sample.map((p, i) => <li key={i}>{p}</li>)}</ul>
-          )}
-        </div>
-      ))}
-      {!shown.length && <div className="empty">No sessions match.</div>}
+        );
+      })}
+      {!shown.length && <div className="empty">No conversations match.</div>}
     </div>
   );
 }
