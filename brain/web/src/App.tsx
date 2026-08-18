@@ -46,6 +46,7 @@ import { Skills } from './modules/Skills';
 import { Config } from './modules/Config';
 import { BodyLink } from './modules/BodyLink';
 import { Bench } from './modules/Bench';
+import { Training } from './modules/Training';
 import { Ota } from './modules/Ota';
 import { Perception } from './modules/Perception';
 import { Ego } from './modules/Ego';
@@ -77,6 +78,7 @@ const VIEWS: ViewDef[] = [
   { id: 'feedback', label: 'Feedback', ico: '💬', el: <Feedback /> },
   { id: 'ota', label: 'Updates', ico: '⬆', el: <Ota /> },
   { id: 'bench', label: 'Benchmarks', ico: '📊', el: <Bench /> },
+  { id: 'training', label: 'Harvest', ico: '🧺', el: <Training /> },
 ];
 
 function currentHash(): string {
