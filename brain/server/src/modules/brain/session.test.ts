@@ -742,3 +742,101 @@ test('store.delete: removes a closed session, refuses the open one', () => {
   assert.equal(store.sessions('del-bot').length, 0);
   assert.equal(store.delete('del-bot', 'sess-nope'), 'gone');
 });
+
+// ── voice overlay: silent tool-first turns get a canned line (tool-overlay.ts) ──
+import { OVERLAY_LINES } from './tool-overlay.js';
+
+/** Script: a bare tool call (no prose), then a prose reply after the result. */
+const toolFirstScripts = (name: string, args: Record<string, unknown> = {}): Script[] => [
+  (s) => {
+    const m = assistant('');
+    m.content.push({ type: 'toolCall', id: 'call-1', name, arguments: args });
+    m.stopReason = 'toolUse';
+    s.push({ type: 'toolcall_end', contentIndex: 0, toolCall: m.content[0] as never, partial: m });
+    s.push({ type: 'done', reason: 'toolUse', message: m });
+    s.end(m);
+  },
+  (s) => {
+    const done = assistant('All done. ');
+    s.push({ type: 'start', partial: assistant('') });
+    s.push({ type: 'text_delta', contentIndex: 0, delta: 'All done. ', partial: done });
+    s.push({ type: 'done', reason: 'stop', message: done });
+    s.end(done);
+  },
+];
+
+test('voice overlay: a silent tool-first user turn speaks a canned line for the tool', async () => {
+  // web_search = a COMMITTED tool (probe tools like get_date_time never overlay:
+  // a probe may end in a deliberate no-reply, and "Let me check…" with nothing
+  // behind it is a promise the model never made).
+  const { session, frames, ctxs } = makeSession(toolFirstScripts('web_search'));
+  await session.handleTurnRequest({ turnId: 't1', trigger: { kind: 'user', text: 'find it' } });
+  const spoken = speakFrames(frames);
+  assert.ok(OVERLAY_LINES.web_search!.includes(spoken[0]!),
+    `first speak is a web_search overlay line, got "${spoken[0]}"`);
+  assert.equal(spoken.at(-1), 'All done.');
+  // OVERLAY HONESTY: the spoken line joins the transcript as the assistant's
+  // OWN text on the tool-call message (models don't re-say their own words; a
+  // mere fact-note on the tool result was ignored live 2026-08-19).
+  const msgs = (ctxs.at(-1)?.messages ?? []) as Array<{ role?: string; content?: unknown }>;
+  const assistant = msgs.filter((m) => m.role === 'assistant')
+    .find((m) => Array.isArray(m.content)
+      && (m.content as Array<{ type?: string }>).some((c) => c.type === 'toolCall'));
+  const textPart = (assistant?.content as Array<{ type?: string; text?: string }>)
+    ?.find((c) => c.type === 'text');
+  assert.ok(textPart && OVERLAY_LINES.web_search!.includes(textPart.text!),
+    'the overlay line rides the tool-call message as assistant text');
+});
+
+test('voice overlay: tools with their own feedback (absent from the map) stay silent', async () => {
+  const { session, frames, bus } = makeSession(toolFirstScripts('set_face', { expression: 'happy' }));
+  bus.on('agent', (m) => {   // phone acks the rpc tool-call
+    if (m.kind !== 'tool-call' || m.source !== 'station') return;
+    const p = m.payload as { reqId: string; toolCallId: string };
+    queueMicrotask(() => bus.publish({
+      topic: 'agent', kind: 'tool-result', source: 'phone-hw-1',
+      payload: { reqId: p.reqId, toolCallId: p.toolCallId, content: 'face set', isError: false },
+    }));
+  });
+  await session.handleTurnRequest({ turnId: 't1', trigger: { kind: 'user', text: 'smile' } });
+  assert.deepEqual(speakFrames(frames), ['All done.'], 'no overlay for a self-announcing tool');
+});
+
+test('voice overlay: never fires once the model has spoken, and never on non-user turns', async () => {
+  // prose BEFORE the tool call → the head is covered, no overlay
+  const { session, frames } = makeSession([
+    (s) => {
+      const m = assistant('Checking now. ');
+      m.content.push({ type: 'toolCall', id: 'call-1', name: 'get_date_time', arguments: {} });
+      m.stopReason = 'toolUse';
+      s.push({ type: 'start', partial: assistant('') });
+      s.push({ type: 'text_delta', contentIndex: 0, delta: 'Checking now. ', partial: m });
+      s.push({ type: 'toolcall_end', contentIndex: 0, toolCall: m.content[0] as never, partial: m });
+      s.push({ type: 'done', reason: 'toolUse', message: m });
+      s.end(m);
+    },
+    toolFirstScripts('get_date_time')[1]!,
+  ]);
+  await session.handleTurnRequest({ turnId: 't1', trigger: { kind: 'user', text: 'time?' } });
+  assert.deepEqual(speakFrames(frames), ['Checking now.', 'All done.']);
+
+  // task-triggered turn → no overlay even on a silent tool-first head
+  const b = makeSession(toolFirstScripts('get_date_time'));
+  await b.session.handleTurnRequest({ turnId: 't2', trigger: { kind: 'task', text: 'tick' } });
+  assert.deepEqual(speakFrames(b.frames), ['All done.']);
+});
+
+test('voice overlay on overheard turns: probe tools stay silent, committed tools speak', async () => {
+  // followup-window + PROBE tool (recall_memory): the model may be deciding
+  // whether the chatter concerns it — the overlay must not speak first
+  const a = makeSession(toolFirstScripts('recall_memory'));
+  await a.session.handleTurnRequest({ turnId: 't1', trigger: { kind: 'user', text: 'hm', via: 'followup-window' } });
+  assert.deepEqual(speakFrames(a.frames), ['All done.'], 'probe tool silent on overheard');
+
+  // followup-window + COMMITTED tool (web_search): the model decided to act —
+  // overlay covers the head (the 15.5s-silent-followup case)
+  const b = makeSession(toolFirstScripts('web_search'));
+  await b.session.handleTurnRequest({ turnId: 't2', trigger: { kind: 'user', text: 'find it', via: 'followup-window' } });
+  const spoken = speakFrames(b.frames);
+  assert.ok(OVERLAY_LINES.web_search!.includes(spoken[0]!), `committed tool overlays, got "${spoken[0]}"`);
+});

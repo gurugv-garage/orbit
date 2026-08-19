@@ -100,6 +100,9 @@ export class ObsStore {
         if (step && typeof ev.data?.rawText === 'string') step.rawText = ev.data.rawText;
         break;
       }
+      case 'SpeakSent':
+        if (turn.firstSpeakSentAt == null) turn.firstSpeakSentAt = ev.ts;
+        break;
       case 'SpeakStart': {
         const list = (turn.speech ??= []);
         // a new utterance implies any prior open window ended (defensive: some

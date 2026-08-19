@@ -28,6 +28,7 @@
  */
 
 import type { RtpPacket } from 'werift';
+import { WebSocket as EouWebSocket } from 'ws';
 import type { MediaKind } from '../../media/tap.js';
 import type { StreamContext, StreamProcessor } from '../processor.js';
 import { makeSnapshot, isoIst, type SnapshotStore } from '../snapshots.js';
@@ -139,6 +140,11 @@ export interface VadThresholds {
 }
 
 const SIDECAR_URL = process.env.PERCEPTION_SIDECAR_URL ?? 'http://127.0.0.1:8078';
+/** POC-1 (EOU, docs/poc-plans/stt-poc.md): stream PCM to the semantic end-of-
+ *  utterance sidecar (models/eou-poc/sidecar_eou.py) and endpoint on its verdict.
+ *  Default OFF — the POC flag. */
+const EOU_ENABLED = process.env.STT_EOU === '1';
+const EOU_URL = process.env.STT_EOU_URL ?? 'ws://127.0.0.1:8077';
 
 // ADDRESSED CLASSIFIER (observe-only shadow tap — docs/findings/should-respond-gate).
 // A tiny frozen-LM + linear-head sidecar scores each utterance for "was this spoken
@@ -541,6 +547,8 @@ interface StreamState {
   /** VAD force-close poller (see the VAD FORCE-CLOSE block below, and where the
    *  interval is created in onStreamStart) — cleared on stream end. */
   vadCloseTimer?: ReturnType<typeof setInterval>;
+  /** POC-1: close the EOU sidecar link on stream end. */
+  closeEou?: () => void;
 }
 
 // ── VAD FORCE-CLOSE ────────────────────────────────────────────────────────────
@@ -611,9 +619,12 @@ export interface FinalTranscriptEvent {
   /** correlation id minted at segmentation (`<botId>:<audioStartMs>`) — follows
    *  this audio segment through snapshot → admit trace → turn trigger → obs. */
   utteranceId?: string;
-  /** wall-clock the transcript COMMITTED (vs endedAt = when the sound stopped) —
+  /** wall-clock the transcript COMMITTED (vs endedAt = the endpoint decision) —
    *  the STT lag every downstream decision lived with. */
   sttFinalAt?: number;
+  /** when the voice actually STOPPED (endedAt minus the trailing-silence run) —
+   *  the felt mouth-stop moment; absent on flush/vad-close commits. */
+  speechEndAt?: number;
   lowConfidence: boolean;
   confTier?: ConfTier;
   /** The engine's own confidence metrics, carried through so observability shows WHY a
@@ -767,8 +778,20 @@ export function speechWatchProcessor(
       console.log(`[speech-watch] onStreamStart: bot=${ctx.botId} streamId=${ctx.streamId} — speech detector attached`);
       // Each completed (or force-flushed) utterance → one transcription → snapshot.
       // Returns a Promise so flushNow() can await the commit before summarizing.
+      // POC-1 (EOU) link state — declared ahead of `commit` (which fires the reset).
+      // `eouGen` guards against the STALE-HINT race: the sidecar's decode loop is
+      // serial, so a reset queued behind a slow decode of utterance N is processed
+      // AFTER N's verdict was already sent — without identity on the wire that
+      // verdict would land while N+1 is in speech and arm the 350ms endpoint on
+      // N+1's first thinking pause. Every reset bumps the generation; the sidecar
+      // echoes the generation of the audio it judged; a mismatch is dropped.
+      let eouWs: EouWebSocket | null = null;
+      let eouGen = 0;
+      const eouReset = () => { try { if (eouWs && eouWs.readyState === 1) { eouGen++; eouWs.send(JSON.stringify({ type: 'reset', gen: eouGen })); } } catch { /* soft */ } };
       const commit = async (pcm: Int16Array, startedAt: Date, endedAt: Date,
-                            endReason: EndReason = 'endpoint'): Promise<void> => {
+                            endReason: EndReason = 'endpoint',
+                            trailingSilenceMs?: number): Promise<void> => {
+        eouReset(); // the sidecar's buffer must not bleed into the next utterance
         // Voice fingerprint: piggyback on the same sidecar call. Sub-VOICE_MIN_S
         // utterances skip it — embeddings on <0.8s far-field slivers are noise
         // (trial-measured), and the enroll ring shouldn't collect them either.
@@ -777,6 +800,12 @@ export function speechWatchProcessor(
         // conv event, admit decision, turn trigger) carries it, so an utterance can
         // be followed end-to-end. The startedAtMs half doubles as the clip WAV key.
         const utteranceId = `${ctx.botId}:${startedAt.getTime()}`;
+        // When the voice actually STOPPED (endedAt = the endpoint DECISION, which
+        // lands trailingSilenceMs later — 1300ms by default). This is the felt
+        // mouth-stop moment the turn trigger carries so obs can report the full
+        // "you stopped talking → bot made sound" latency. Absent on flush/vad-close
+        // commits (there the RMS silence run is not the person's speech end).
+        const speechEndAt = trailingSilenceMs != null ? endedAt.getTime() - trailingSilenceMs : undefined;
         // VOICED-FRACTION GATE (measured 2026-07-23): a mostly-silent clip is
         // near-certainly parakeet hallucinating on AEC-residual — it has no
         // no-speech probability to decline. Drop it BEFORE the sidecar call (saves
@@ -994,15 +1023,45 @@ export function speechWatchProcessor(
           onFinal?.({
             botId: ctx.botId, streamId: ctx.streamId, text: tr.text,
             startedAt: startedAt.getTime(), endedAt: endedAt.getTime(), lowConfidence, confTier: tier,
-            utteranceId, sttFinalAt: sttDoneAt,
+            utteranceId, sttFinalAt: sttDoneAt, speechEndAt,
             avgLogprob: tr.avgLogprob, noSpeechProb: tr.noSpeechProb, compressionRatio: tr.compressionRatio,
             voice, // who the voice sounded like (fingerprint) — the brain's hearing-identity
             who,   // authoritative "by whom" (voice+face fused) — for the obs turn tag
           });
         }
       };
-      const detector = new UtteranceDetector((pcm, startedAt, endedAt, endReason) => { void commit(pcm, startedAt, endedAt, endReason); });
+      const detector = new UtteranceDetector((pcm, startedAt, endedAt, endReason, trailingSilenceMs) => { void commit(pcm, startedAt, endedAt, endReason, trailingSilenceMs); });
       detector.commit = commit; // flushNow awaits this; the live path stays fire-and-forget
+      // ── POC-1 (EOU, STT_EOU=1): stream this detector's decoded PCM to the semantic
+      // endpointer sidecar; its {type:'eou'} shortens the endpoint via hintEndpoint().
+      // Failure-soft everywhere: no sidecar / ws error ⇒ the silence timeout alone
+      // (today's behavior). Reset is sent on every commit + utterance onset so the
+      // sidecar's buffer tracks the current utterance.
+      if (EOU_ENABLED) {
+        try {
+          const ws = new EouWebSocket(EOU_URL);
+          eouWs = ws;
+          ws.on('open', () => console.log(`[speech-watch] EOU link open for ${ctx.streamId}`));
+          ws.on('message', (data: unknown) => {
+            try {
+              const j = JSON.parse(String(data)) as { type?: string; gen?: number };
+              if (j.type === 'eou' && (j.gen ?? 0) === eouGen) detector.hintEndpoint();
+            } catch { /* non-JSON — ignore */ }
+          });
+          ws.on('error', (e: Error) => { console.warn(`[speech-watch] EOU link error (${ctx.streamId}): ${e.message} — silence timeout only`); eouWs = null; });
+          ws.on('close', () => { eouWs = null; });
+          detector.onPcm = (pcm) => {
+            // Backpressure: a stalled sidecar must not grow an unbounded socket
+            // buffer of STALE audio (its verdict would be gen-dropped anyway) —
+            // past ~2s of queued audio, drop; the silence timeout is the
+            // documented fallback.
+            if (eouWs && eouWs.readyState === 1 /* OPEN */ && eouWs.bufferedAmount < 64_000) {
+              eouWs.send(Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+            }
+          };
+          detector.onUtteranceStart = eouReset; // buffer = this utterance, not room ambience
+        } catch (e) { console.warn(`[speech-watch] EOU link init failed: ${String(e)}`); eouWs = null; }
+      }
       // Per-source endpointing for the rover's raw PDM mic (decoded /sense
       // ingest, ids "sense-<mac>"): no Android NS/AGC upstream, so the
       // dock-tuned defaults starve the endpointer — measured 2026-07-25
@@ -1290,7 +1349,8 @@ export function speechWatchProcessor(
           } finally { checking = false; }
         })();
       }, VAD_CLOSE_POLL_MS) : undefined;
-      streams.set(ctx.streamId, { ctx, detector, muted: false, unregisterEnrichPaths, vadCloseTimer });
+      streams.set(ctx.streamId, { ctx, detector, muted: false, unregisterEnrichPaths, vadCloseTimer,
+        closeEou: () => { try { eouWs?.close(); } catch { /* */ } eouWs = null; } });
     },
 
     onRtp(streamId: string, _kind: MediaKind, rtp: RtpPacket) {
@@ -1345,6 +1405,7 @@ export function speechWatchProcessor(
       const st = streams.get(streamId);
       st?.detector.stop();
       st?.unregisterEnrichPaths?.();
+      st?.closeEou?.();
       if (st?.vadCloseTimer) clearInterval(st.vadCloseTimer); // else the poller leaks per stream
       streams.delete(streamId);
     },

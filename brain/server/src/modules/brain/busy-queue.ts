@@ -29,8 +29,10 @@ export interface HeardUtterance {
   /** segmentation-minted correlation id (`<botId>:<audioStartMs>`) — threads the
    *  audio segment through the addressed trace + turn trigger + obs. */
   utteranceId?: string;
-  /** wall-clock the transcript landed (vs endedAt = when the sound stopped). */
+  /** wall-clock the transcript landed (vs endedAt = the endpoint decision). */
   sttFinalAt?: number;
+  /** when the voice actually stopped (endedAt minus the endpoint-silence wait). */
+  speechEndAt?: number;
   confTier?: string;
   avgLogprob?: number | null;
   noSpeechProb?: number | null;
@@ -39,6 +41,18 @@ export interface HeardUtterance {
   voice?: { name: string; score?: number; match?: boolean };
   /** authoritative provenance — voice+face fused (who.ts): name+confidence+via. */
   who?: { name: string | null; confidence: number; via: string[] };
+}
+
+/** The mouth-stop timing trio every turn trigger must carry (health.ts
+ *  mouthToTurnMs / mouthToSoundMs). One builder for ALL admit paths: a site
+ *  that hand-rolls these can silently fall out of the latency percentiles
+ *  (undefined fields are filtered, so the metric reads BETTER, not broken).
+ *  Note audioEndAt maps from `endedAt` — the rename is exactly why this is a
+ *  helper. */
+export function triggerTiming(t: HeardUtterance): {
+  speechEndAt?: number; audioEndAt?: number; sttFinalAt?: number;
+} {
+  return { speechEndAt: t.speechEndAt, audioEndAt: t.endedAt, sttFinalAt: t.sttFinalAt };
 }
 
 export class BusyQueue {

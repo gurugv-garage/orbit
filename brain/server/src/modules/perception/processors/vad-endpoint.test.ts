@@ -17,9 +17,9 @@ const frames = (ms: number) => Math.round(ms / 30);
 
 /** Captures what each commit was told about WHY the utterance ended. */
 function reasonDetector() {
-  const got: { ms: number; reason: EndReason }[] = [];
-  const d = new UtteranceDetector((pcm, _s, _e, endReason) => {
-    got.push({ ms: pcm.length / 16, reason: endReason });
+  const got: { ms: number; reason: EndReason; trailingSilenceMs?: number }[] = [];
+  const d = new UtteranceDetector((pcm, _s, _e, endReason, trailingSilenceMs) => {
+    got.push({ ms: pcm.length / 16, reason: endReason, trailingSilenceMs });
   });
   return { d, got };
 }
@@ -35,6 +35,11 @@ test('a normal silence-run close reports endReason "endpoint"', () => {
   d.feedPcm(quiet(frames(1600)));   // > ENDPOINT_MS (1300)
   assert.equal(got.length, 1, 'one utterance committed');
   assert.equal(got[0]?.reason, 'endpoint');
+  // The trailing-silence run at close: endedAt − this = when the voice actually
+  // stopped (the obs mouthToTurnMs anchor). The close fires the frame the run
+  // crosses ENDPOINT_MS, so it reports ~ENDPOINT_MS, not the fed 1600ms.
+  const trail = got[0]?.trailingSilenceMs ?? 0;
+  assert.ok(trail >= 1300 && trail <= 1400, `trailing silence ~ENDPOINT_MS, got ${trail}`);
 });
 
 test('the MAX_UTTERANCE_MS cap reports endReason "max-utterance"', () => {
@@ -44,6 +49,7 @@ test('the MAX_UTTERANCE_MS cap reports endReason "max-utterance"', () => {
   d.feedPcm(loud(frames(61_000)));
   assert.equal(got.length, 1, 'the cap force-flushed exactly one utterance');
   assert.equal(got[0]?.reason, 'max-utterance');
+  assert.equal(got[0]?.trailingSilenceMs, 0, 'still talking at the cap → speech end IS the close');
 });
 
 test('flushNow() defaults to "flush" and forwards an explicit reason', async () => {
@@ -56,6 +62,8 @@ test('flushNow() defaults to "flush" and forwards an explicit reason', async () 
   b.d.feedPcm(loud(frames(1000)));
   await b.d.flushNow('vad-close');
   assert.equal(b.got[0]?.reason, 'vad-close', 'VAD force-close is distinguishable');
+  assert.equal(b.got[0]?.trailingSilenceMs, undefined,
+    'force-close paths do not claim to know when the voice stopped');
 });
 
 test('flushNow() on no in-progress utterance is a no-op', async () => {
@@ -129,4 +137,62 @@ test('repeating above-floor noise never endpoints — the force-close is load-be
     'RMS alone cannot close this — no silence run ever reaches ENDPOINT_MS');
   assert.equal(d.inSpeech, true, 'still stuck open');
   assert.ok(d.tailPcm(3000), 'and the tail is available for the VAD to judge');
+});
+
+// ── POC-1: EOU hint shortens the endpoint (docs/poc-plans/stt-poc.md) ────────
+// The semantic endpointer's hintEndpoint() drops the required silence from
+// ENDPOINT_MS (1300) to EOU_RESIDUAL_MS (350); a voiced frame disarms it.
+
+test('hintEndpoint: hint during trailing silence commits at the residual, not ENDPOINT_MS', () => {
+  const { d, got } = reasonDetector();
+  d.feedPcm(loud(frames(1200)));   // speech
+  d.feedPcm(quiet(frames(120)));   // a little silence accumulates…
+  d.hintEndpoint();                // …then the EOU model declares done
+  d.feedPcm(quiet(frames(300)));   // residual (≥350ms total silence) elapses
+  assert.equal(got.length, 1, 'committed on the shortened endpoint');
+  assert.equal(got[0]?.reason, 'endpoint');
+  // the trailing-silence run is the REAL one (~420ms), so speechEndAt stays honest
+  const trail = got[0]?.trailingSilenceMs ?? 0;
+  assert.ok(trail >= 350 && trail < 600, `trailing silence is the actual run, got ${trail}`);
+});
+
+test('hintEndpoint: residual already met → the NEXT frame commits (frame path owns the rule)', () => {
+  const { d, got } = reasonDetector();
+  d.feedPcm(loud(frames(1200)));
+  d.feedPcm(quiet(frames(600)));   // 600ms silence — under 1300, over the 350 residual
+  assert.equal(got.length, 0, 'still waiting on the normal endpoint');
+  d.hintEndpoint();                // arms only — commit stays in the single frame-path rule
+  assert.equal(got.length, 0, 'the hint itself never commits');
+  d.feedPcm(quiet(frames(60)));    // a frame later…
+  assert.equal(got.length, 1, '…the frame path commits at the shortened endpoint');
+});
+
+test('hintEndpoint: resumed speech disarms the hint (premature EOU)', () => {
+  const { d, got } = reasonDetector();
+  d.feedPcm(loud(frames(1200)));
+  d.feedPcm(quiet(frames(120)));
+  d.hintEndpoint();                // premature — the speaker was mid-thought
+  d.feedPcm(loud(frames(600)));    // …speech resumes → disarm
+  d.feedPcm(quiet(frames(600)));   // 600ms silence: below ENDPOINT_MS, above residual
+  assert.equal(got.length, 0, 'disarmed hint does NOT shorten the endpoint');
+  d.feedPcm(quiet(frames(800)));   // full 1300ms elapses
+  assert.equal(got.length, 1, 'normal endpoint still commits');
+});
+
+test('hintEndpoint: no-op when not in speech', () => {
+  const { d, got } = reasonDetector();
+  d.hintEndpoint();
+  d.feedPcm(quiet(frames(2000)));
+  assert.equal(got.length, 0);
+});
+
+test('hintEndpoint: onUtteranceStart fires at speech onset (the EOU buffer pin)', () => {
+  const { d } = reasonDetector();
+  let starts = 0;
+  d.onUtteranceStart = () => { starts++; };
+  d.feedPcm(loud(frames(500)));
+  assert.equal(starts, 1, 'onset fired once');
+  d.feedPcm(quiet(frames(1600)));  // endpoint
+  d.feedPcm(loud(frames(500)));    // next utterance
+  assert.equal(starts, 2, 'fires per utterance');
 });

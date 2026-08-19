@@ -18,6 +18,7 @@
   - [2026-07-14 — POC-B B0 bench: cloud fixers on the shaky band (n=50)](#2026-07-14--poc-b-b0-bench-cloud-fixers-on-the-shaky-band-n50)
   - [2026-07-14 — POC-1 A1 built + first live numbers (branch poc/stt_poc_jul14)](#2026-07-14--poc-1-a1-built--first-live-numbers-branch-pocstt_poc_jul14)
   - [2026-07-14 — POC-1 verdict: PARKED (user call)](#2026-07-14--poc-1-verdict-parked-user-call)
+  - [2026-08-18 — POC-1 REVIVED onto main (unmute.sh prompted the re-look)](#2026-08-18--poc-1-revived-onto-main-unmutesh-prompted-the-re-look)
 - [Watch-list (not POCs yet)](#watch-list-not-pocs-yet)
 <!-- /TOC -->
 
@@ -206,6 +207,38 @@ mechanism complete and green on branch `poc/stt_poc_jul14` (38d12cd).
 `STT_EOU=1`. The A2 real-voice gate protocol + tuning knobs are in the A1 entry
 above. POC-2 (cloud fixer) is likewise on hold — B0 showed the shaky band is
 audio-limited (engines abstain); ear-check page: scrap-review-fixer/.
+
+### 2026-08-18 — POC-1 REVIVED onto main (unmute.sh prompted the re-look)
+
+Trying kyutai's Unmute made reply-start latency a FELT complaint — the exact
+premise the park rested on. Decomposed the felt budget from live obs first
+(533 spoken user turns): mouth-stop → sound ≈ endpoint 1300ms + STT ~200ms +
+dispatch ~4ms + gemini-2.5-flash TTFT p50 2.6-3.2s (thinking only ~550ms of it;
+cache-hit vs miss TTFT near-identical, so caching is a cost lever, not latency)
++ first-token→sound ~1.0s. The brain's own pre-LLM code is ~4ms — the head is
+the endpoint timer and the provider TTFT, nothing else. 13% of turns emit a
+pure tool-call step before any prose (firstSpeech p50 5.2s, p90 23s on those).
+
+Ported 38d12cd onto main (the branch predates the orbit-station→brain rename —
+hand-port, not cherry-pick): `hintEndpoint()` + `EOU_RESIDUAL_MS` in
+vad-endpoint.ts (an `eou-hint` VAD mark lands on the turn-audio timeline), the
+EOU WS link in speech-watch.ts (`STT_EOU=1`, failure-soft, per-stream, closed on
+stream end; the POC's onSpeechStart hook is now `onUtteranceStart` — plain
+speech-on, distinct from the barge onset hook), sidecar restored at
+models/eou-poc/. New alongside: the turn trigger now carries
+`speechEndAt/audioEndAt/sttFinalAt` (endedAt minus the detector's REAL
+trailing-silence run — honest under floor changes, 0 at the max-utterance cap,
+absent on flush/vad-close), so `/api/observability/health` reports
+**mouthToTurnMs** and **mouthToSoundMs** percentiles continuously — the 1.5s
+head is no longer a one-off measurement, and an EOU-shortened endpoint shows up
+in it directly. Sidecar re-verified end-to-end (July venv intact): speech
+fixture over the WS → `{"type":"eou"}` ~300ms into trailing silence.
+
+**A2 gate still open — unchanged.** Protocol: ~10 natural spoken lines with
+deliberate mid-sentence thinking pauses, count splits vs saves (knobs in the A1
+entry). Run: `cd models/eou-poc && ./venv/bin/python sidecar_eou.py`, brain
+with `STT_EOU=1`, speak; saves print `[vad] EOU-hinted endpoint: committed at
+…ms silence (saved ~…ms)` and mouthToTurnMs falls out of /health.
 
 ## Watch-list (not POCs yet)
 

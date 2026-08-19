@@ -71,6 +71,12 @@ const ENRICH_RING_MS = Number(process.env.PERCEPTION_ENRICH_RING_MS ?? 10_000);
  *  mid-sentence pauses ("What time is the … meeting?") don't split a thought; the
  *  cost is ~0.6 s longer to commit after you actually stop. */
 export const ENDPOINT_MS = Number(process.env.STT_ENDPOINT_MS ?? 1300);
+/** POC-1 (EOU, docs/poc-plans/stt-poc.md): when the semantic end-of-utterance model
+ *  has declared the speaker DONE (hintEndpoint()), only this much residual silence
+ *  is required to commit — the 1300ms patience exists for maybe-mid-thought pauses,
+ *  which an EOU hint says this isn't. A voiced frame after the hint disarms it
+ *  (the model was premature; full patience resumes). */
+export const EOU_RESIDUAL_MS = Number(process.env.STT_EOU_RESIDUAL_MS ?? 350);
 /** Ignore "utterances" shorter than this (clicks, stray noise). 180ms (was 350)
  *  so short real words — "hi", "yes", "no", "ok" — register as turns; 350 dropped
  *  a bare "hi" as noise. The engine's own confidence (no_speech_prob, Whisper only)
@@ -162,6 +168,8 @@ export type VadMarkKind =
   | 'endpoint-arm'   // the silence countdown started (first sub-floor frame of a run)
   | 'blip'           // a voiced transient TOLERATED inside a silence run (endpointBlipMs)
   | 'endpoint'       // the countdown completed → utterance committed. v = voiced ms
+  | 'eou-hint'       // POC-1: the semantic endpointer declared the speaker done
+                     // (residual endpoint armed). v = silence ms already accumulated
   | 'max-utterance'  // MAX_UTTERANCE_MS cap force-flushed a monologue. v = utterance ms
   | 'flush'          // flushNow() force-committed (Summarize flush), not a real endpoint
   | 'vad-close'      // a real VAD said the tail has no speech → force-closed. v = utterance ms
@@ -281,9 +289,18 @@ export class UtteranceDetector {
   #utter: Int16Array[] = [];   // frames of the in-progress utterance
   #inSpeech = false;
   #silenceMs = 0;
+  /** ms since the last VOICED frame (blips included — unlike #silenceMs, which
+   *  deliberately counts through tolerated blips). This is the honest
+   *  trailing-silence run for speechEndAt: endedAt − this = the last moment
+   *  anyone actually spoke. */
+  #sinceVoiceMs = 0;
+  // POC-1 (EOU): the semantic endpointer said the speaker is done — shortens the
+  // required silence to EOU_RESIDUAL_MS. Cleared by any real voiced frame
+  // (premature hint) and at utterance end.
+  #eouHinted = false;
   #blipMs = 0;      // run-length of the current voiced blip inside a silence span
   #utterMs = 0;
-  #onUtterance: (pcm: Int16Array, startedAt: Date, endedAt: Date, endReason: EndReason) => void | Promise<void>;
+  #onUtterance: (pcm: Int16Array, startedAt: Date, endedAt: Date, endReason: EndReason, trailingSilenceMs?: number) => void | Promise<void>;
   #startedAt: Date | null = null;
   // INTERIM streaming state. #lastInterimMs = utterance-ms at the last interim tick;
   // #interimInFlight guards against piling up re-transcriptions if one is slow (the
@@ -351,7 +368,7 @@ export class UtteranceDetector {
 
   // Same as onUtterance but awaitable — used by flushNow so the caller knows the
   // transcript is persisted. Set alongside the constructor callback.
-  commit?: (pcm: Int16Array, startedAt: Date, endedAt: Date, endReason: EndReason) => Promise<void>;
+  commit?: (pcm: Int16Array, startedAt: Date, endedAt: Date, endReason: EndReason, trailingSilenceMs?: number) => Promise<void>;
   // SPEECH-ONSET hook (barge-in "polite pause"): fired ONCE per utterance, as soon
   // as ONSET_SUSTAIN_MS of voiced audio has accumulated — long before the endpoint
   // or any transcription. The consumer (brain) uses it to hold the bot's TTS the
@@ -435,7 +452,7 @@ export class UtteranceDetector {
   // lead-up included. Speech endpoints stay on the onUtterance path. Opt-in.
   onAcousticTrigger?: (kind: 'impulse' | 'sustained', windowPcm: Int16Array, at: Date) => void;
 
-  constructor(onUtterance: (pcm: Int16Array, startedAt: Date, endedAt: Date, endReason: EndReason) => void | Promise<void>) {
+  constructor(onUtterance: (pcm: Int16Array, startedAt: Date, endedAt: Date, endReason: EndReason, trailingSilenceMs?: number) => void | Promise<void>) {
     this.#onUtterance = onUtterance;
   }
 
@@ -479,6 +496,28 @@ export class UtteranceDetector {
    *  the production path runs, so local tests reflect real cut-off behavior. */
   feedPcm(pcm: Int16Array): void { this.#process(pcm); }
 
+  /** POC-1 (EOU): raw 16 kHz PCM tap — every decoded sample, voiced or not, in
+   *  arrival order. The EOU link streams this to the semantic endpointer sidecar.
+   *  Optional; nothing else observes it. */
+  onPcm?: (pcm: Int16Array) => void;
+  /** POC-1 (EOU): utterance onset (the speech-on transition, NOT the barge
+   *  onSpeechStart which waits for a sustained-loud run) — the EOU link resets the
+   *  sidecar's buffer here so the semantic judge sees THIS utterance, not
+   *  accumulated room ambience. */
+  onUtteranceStart?: () => void;
+
+  /** POC-1 (EOU): the external semantic endpointer declared the speaker DONE.
+   *  ONLY arms the shortened endpoint — the in-speech frame path owns the
+   *  actual commit (one rule, one log line; it also honours per-source
+   *  endpointMs overrides via effectiveEndpointMs, which an immediate commit
+   *  here would bypass). Costs at most one 30ms frame of latency. A later
+   *  voiced frame disarms — the hint was premature, full patience resumes. */
+  hintEndpoint(): void {
+    if (!this.#inSpeech || this.#eouHinted) return;
+    this.#eouHinted = true;
+    this.#mark('eou-hint', this.#silenceMs);
+  }
+
   /** Append decoded PCM, slice into 30 ms frames, run VAD per frame.
    *
    *  Each frame is stamped with the wall time of its own audio. A burst that arrives
@@ -501,6 +540,14 @@ export class UtteranceDetector {
     }
     if (nFrames > 0) this.#clockMs = atMs;
     this.#carry = buf.slice(off);
+    // EOU tap — AFTER the frame loop, and only while in-speech: the loop may
+    // have fired onUtteranceStart/commit (each sends the sidecar a reset), so
+    // tapping here guarantees the reset reaches the wire BEFORE the chunk that
+    // spans the boundary — else the sidecar drops the utterance's opening
+    // syllables and judges a headless sentence (spurious early EOU). Gating on
+    // in-speech also stops the 24/7 ambience stream (the sidecar's buffer is
+    // reset at onset anyway, so pre-onset audio was never used).
+    if (this.#inSpeech) this.onPcm?.(add);
   }
 
   /** Record an endpointer state edge on the audio clock. Cheap and edge-triggered —
@@ -617,12 +664,14 @@ export class UtteranceDetector {
         // Mark the tolerated case on its FIRST frame only: "voice came back but the
         // countdown kept running" is the edge worth seeing, and it is invisible in
         // the voiced bitmap alone (which shows a voiced frame and no reset).
-        if (this.#blipMs > (this.endpointBlipMs ?? 0)) this.#silenceMs = 0;
+        this.#sinceVoiceMs = 0; // any voiced frame — even a tolerated blip — moves the real mouth-stop
+        if (this.#blipMs > (this.endpointBlipMs ?? 0)) { this.#silenceMs = 0; this.#eouHinted = false; } // speech resumed → a prior EOU hint was premature
         else if (this.#blipMs === FRAME_MS && this.#silenceMs > 0) this.#mark('blip');
       } else {
         this.#blipMs = 0;
         if (this.#silenceMs === 0) this.#mark('endpoint-arm'); // the countdown starts here
         this.#silenceMs += FRAME_MS;
+        this.#sinceVoiceMs += FRAME_MS;
       }
       // CONTIGUOUS-LOUD onset (clap reject + small-noise reject): only an UNBROKEN
       // run of audio above the HIGHER onset floor (ONSET_RMS, not the low
@@ -657,8 +706,16 @@ export class UtteranceDetector {
         this.#mark('sustained', this.#loudMs);
         this.onSpeechSustained?.(this.#startedAt ?? new Date(), this.#loudMs);
       }
-      if (this.#silenceMs >= (this.endpointMs ?? ENDPOINT_MS) || this.#utterMs >= MAX_UTTERANCE_MS) {
+      // POC-1 (EOU): a semantic end-of-utterance hint shortens the endpoint wait to
+      // EOU_RESIDUAL_MS — full patience only applies when the EOU model hasn't
+      // declared the speaker done. Fallback unchanged when no hint (or no sidecar).
+      const epMs = this.endpointMs ?? ENDPOINT_MS;
+      const effectiveEndpointMs = this.#eouHinted ? Math.min(EOU_RESIDUAL_MS, epMs) : epMs;
+      if (this.#silenceMs >= effectiveEndpointMs || this.#utterMs >= MAX_UTTERANCE_MS) {
         const capped = this.#utterMs >= MAX_UTTERANCE_MS;
+        if (!capped && this.#eouHinted && this.#silenceMs < epMs) {
+          console.log(`[vad] EOU-hinted endpoint: committed at ${this.#silenceMs}ms silence (saved ~${epMs - this.#silenceMs}ms)`);
+        }
         if (capped) this.#mark('max-utterance', this.#utterMs);
         this.#endUtterance(capped); return;
       }
@@ -667,7 +724,7 @@ export class UtteranceDetector {
       // speech onset — start an utterance, prepend the preroll.
       this.#mark('speech-on');
       this.#inSpeech = true;
-      this.#silenceMs = 0; this.#utterMs = 0;
+      this.#silenceMs = 0; this.#sinceVoiceMs = 0; this.#utterMs = 0;
       // Seed the barge-onset run only if this first frame is LOUD (>= ONSET_RMS),
       // not merely voiced (>= SILENCE_RMS) — a quiet-start utterance must build the
       // onset run from its first genuinely loud frame, not get a free 30ms.
@@ -677,6 +734,8 @@ export class UtteranceDetector {
       this.#startedAt = new Date();
       this.#utter = [...this.#preroll, frame];
       this.#preroll = [];
+      this.#eouHinted = false; // each utterance earns its own hint
+      this.onUtteranceStart?.(); // POC-1: pin the EOU sidecar's buffer to this utterance
     } else {
       // keep a short trailing preroll of silence frames.
       this.#preroll.push(frame);
@@ -787,8 +846,18 @@ export class UtteranceDetector {
   #endUtterance(cappedByMax = false): void {
     const frames = this.#utter;
     const ms = this.#utterMs - this.#silenceMs; // voiced span
+    // endedAt minus this = when the voice actually STOPPED (the felt mouth-stop
+    // moment; obs mouthToTurnMs seam) — the exact silence run the state machine
+    // counted, in audio time. endedAt itself is wall-clock (same provenance as
+    // startedAt), so a delivery stall inside the trailing run shifts the derived
+    // mouth-stop by the stall — bounded by jitter in live RTP, and the stall is
+    // visible as a sliceWav gap. A max-utterance cap means they were still
+    // talking at the cut → 0.
+    const endedAtWall = new Date();
+    const trailingSilenceMs = cappedByMax ? 0 : Math.min(this.#silenceMs, this.#sinceVoiceMs);
     const startedAtMs = this.#startedAt?.getTime() ?? Date.now();
     this.#inSpeech = false; this.#utter = []; this.#silenceMs = 0; this.#utterMs = 0;
+    this.#eouHinted = false;
     this.#lastInterimMs = 0;
     if (ms < MIN_UTTERANCE_MS) {           // too short → noise (a clipped/quiet onset
       this.#mark('min-utterance', ms);
@@ -805,8 +874,8 @@ export class UtteranceDetector {
     this.#mark('endpoint', ms);
     // The cap and the natural close share this path; the mark above already
     // distinguished them, and the commit callback gets the same distinction.
-    this.#onUtterance(concatFrames(frames), this.#startedAt ?? new Date(), new Date(),
-      cappedByMax ? 'max-utterance' : 'endpoint');
+    this.#onUtterance(concatFrames(frames), this.#startedAt ?? new Date(), endedAtWall,
+      cappedByMax ? 'max-utterance' : 'endpoint', trailingSilenceMs);
     this.#startedAt = null;
   }
 
@@ -867,6 +936,7 @@ export class UtteranceDetector {
     const frames = this.#utter;
     const ms = this.#utterMs - this.#silenceMs;
     this.#inSpeech = false; this.#utter = []; this.#silenceMs = 0; this.#utterMs = 0;
+    this.#eouHinted = false;
     if (ms < MIN_UTTERANCE_MS) {
       this.#mark('min-utterance', ms);
       this.onDrop?.({ reason: 'min-utterance', voicedMs: ms, startedAt: this.#startedAt?.getTime() ?? Date.now() });

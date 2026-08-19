@@ -114,6 +114,7 @@ export const VAD_MARK_EXPLAIN: Record<string, string> = {
   onset: 'The barge-in onset gate fired: the loud bar was held unbroken for the full onset window. If the bot was mid-reply this is where its volume DUCKS (a taper — playback keeps moving under it), long before any transcript exists.',
   sustained: 'The barge CONFIRM: cumulative loud voice over the ducked reply reached the sustain bar (v = ms). The duck became a real interruption — the reply was CUT outright and listening opened. Acoustic only: no transcript existed yet; the words (if any survive the gates) run as a normal turn later.',
   'endpoint-arm': 'Audio fell below the floor — the endpoint countdown starts here. If it survives ENDPOINT_MS the utterance commits.',
+  'eou-hint': 'The semantic EOU sidecar declared the speaker done (value = silence ms at the hint). The endpoint wait shortens to the residual; a later voiced frame disarms it.',
   blip: 'A voiced transient was TOLERATED inside the silence run: the countdown kept running instead of resetting. Invisible in the voiced bitmap alone (it shows a voiced frame and no reset), which is why it is marked.',
   endpoint: 'The countdown completed — the utterance committed and went to STT. v = voiced ms.',
   'max-utterance': 'The 60 s runaway cap force-flushed a monologue. Not a normal endpoint.',
@@ -813,6 +814,7 @@ const KEY_MARKS: Array<[string, string, string]> = [
   ['⚡', 'barge-in onset fired', 'onset'],
   ['✂', 'barge confirmed → cut', 'sustained'],
   ['⏳', 'silence countdown armed', 'endpoint-arm'],
+  ['✔', 'EOU hint (semantic done)', 'eou-hint'],
   ['■', 'utterance committed → STT', 'endpoint'],
   ['✕', 'clip dropped before STT', 'stt:drop'],
   ['🚦', 'addressed verdict', 'addr'],
@@ -821,7 +823,7 @@ const KEY_MARKS: Array<[string, string, string]> = [
 ];
 
 const MARK_ICON: Record<string, string> = {
-  'speech-on': '▶', onset: '⚡', sustained: '✂', 'endpoint-arm': '⏳', blip: '·',
+  'speech-on': '▶', onset: '⚡', sustained: '✂', 'endpoint-arm': '⏳', blip: '·', 'eou-hint': '✔',
   endpoint: '■', 'max-utterance': '⧉', flush: '⇥', 'min-utterance': '✕',
 };
 const RULE_ICON: Record<string, string> = {

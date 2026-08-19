@@ -4,6 +4,9 @@
  * (no extra ingest state), served at GET /api/observability/health.
  *
  * What it watches (each maps to a live-observed failure mode):
+ *  - mouthToTurnMs / mouthToSoundMs percentiles → the PRE-turn wait (endpoint
+ *    silence + STT + admit + busy-hold) and the full felt latency (voice stops →
+ *    bot makes sound); only on turns whose trigger carries speechEndAt
  *  - firstTokenMs / firstSpeechMs / settleMs percentiles → snappiness drifting
  *  - errorSteps → spoken "couldn't reach my model" failures (stopReason ERROR)
  *  - toolErrors → tool results carrying exceptions (e.g. the TurnLog CME)
@@ -20,10 +23,19 @@ import type { TurnRecord } from './types.js';
 export interface TurnHealth {
   turnId: string;
   startedAt: number;
+  /** speechEnd (the voice actually stopped) → TurnStart: the wait BEFORE the
+   *  turn existed — endpoint silence + STT + admit + any busy-queue hold. */
+  mouthToTurnMs?: number;
+  /** speechEnd → first TTS audio: the FULL felt latency (you stop talking →
+   *  the bot makes sound). The one number that matches the user's experience. */
+  mouthToSoundMs?: number;
   /** TurnStart → first stream delta of step 1 (time-to-first-token). */
   firstTokenMs?: number;
   /** TurnStart → first TTS audio (the user hears something). */
   firstSpeechMs?: number;
+  /** first speak frame sent → phone tts-start: transit + TTS engine spin-up
+   *  (the "text on screen but silent" gap). */
+  speakToSoundMs?: number;
   /** TurnStart → TurnSettled (TTS tail done — the full UX turn). */
   settleMs?: number;
   /** TurnStart → TurnEnd (the LLM loop only). */
@@ -41,7 +53,14 @@ export interface TurnHealth {
 
 export function turnHealth(t: TurnRecord): TurnHealth {
   const firstStream = t.steps.map((s) => s.streamStartedAt).find((x) => x != null);
-  const firstSpeech = t.speech?.[0]?.startedAt;
+  // A SpeakStart that lands long after TurnEnd is not this turn's voice — the
+  // session's obs turn id outlives the turn (the TTS run-out tail is legit), so
+  // a later canned ack (wake "did you call me?") can stamp a stale window onto
+  // a turn that never spoke, injecting a huge phantom mouthToSound outlier.
+  // 15s covers any real post-loop TTS start; beyond it, disown the window.
+  const ownSpeech = (t.speech ?? []).filter((w) =>
+    t.endedAt == null || w.startedAt <= t.endedAt + 15_000);
+  const firstSpeech = ownSpeech[0]?.startedAt;
   let drops = 0;
   const speech = t.speech ?? [];
   for (let i = 1; i < speech.length; i++) {
@@ -53,11 +72,16 @@ export function turnHealth(t: TurnRecord): TurnHealth {
     if (prev.endedAt != null && cur.startedAt > prev.endedAt
       && (t.endedAt == null || cur.startedAt <= t.endedAt)) drops++;
   }
+  const speechEndAt = t.trigger?.speechEndAt;
   return {
     turnId: t.turnId,
     startedAt: t.startedAt,
+    mouthToTurnMs: speechEndAt != null ? t.startedAt - speechEndAt : undefined,
+    mouthToSoundMs: speechEndAt != null && firstSpeech != null ? firstSpeech - speechEndAt : undefined,
     firstTokenMs: firstStream != null ? firstStream - t.startedAt : undefined,
     firstSpeechMs: firstSpeech != null ? firstSpeech - t.startedAt : undefined,
+    speakToSoundMs: t.firstSpeakSentAt != null && firstSpeech != null && firstSpeech >= t.firstSpeakSentAt
+      ? firstSpeech - t.firstSpeakSentAt : undefined,
     settleMs: t.settledAt != null ? t.settledAt - t.startedAt : undefined,
     durationMs: t.endedAt != null ? t.endedAt - t.startedAt : undefined,
     steps: t.steps.length,
@@ -79,7 +103,10 @@ export function percentiles(values: number[]): Percentiles {
 
 export interface HealthSummary {
   window: number;                       // turns considered
+  mouthToTurnMs: Percentiles;
+  mouthToSoundMs: Percentiles;
   firstTokenMs: Percentiles;
+  speakToSoundMs: Percentiles;
   firstSpeechMs: Percentiles;
   settleMs: Percentiles;
   durationMs: Percentiles;
@@ -103,7 +130,10 @@ export function healthSummary(turns: TurnRecord[]): HealthSummary {
     t.steps.map((s) => s.usage?.inputTokens).filter((x): x is number => x != null && x > 0));
   return {
     window: turns.length,
+    mouthToTurnMs: percentiles(nums((h) => h.mouthToTurnMs)),
+    mouthToSoundMs: percentiles(nums((h) => h.mouthToSoundMs)),
     firstTokenMs: percentiles(nums((h) => h.firstTokenMs)),
+    speakToSoundMs: percentiles(nums((h) => h.speakToSoundMs)),
     firstSpeechMs: percentiles(nums((h) => h.firstSpeechMs)),
     settleMs: percentiles(nums((h) => h.settleMs)),
     durationMs: percentiles(nums((h) => h.durationMs)),

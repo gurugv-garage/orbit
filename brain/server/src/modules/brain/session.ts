@@ -27,6 +27,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { overlayLineFor, PROBE_TOOLS } from './tool-overlay.js';
 import {
   Agent,
   type AgentEvent,
@@ -118,7 +119,11 @@ export interface TurnRequest {
   trigger: { kind: string; text: string; via?: string; window?: AdmitTrace;
     /** segmentation-minted id of the admitting utterance (`<botId>:<audioStartMs>`)
      *  — joins this turn to its conv_events/perception rows on the timeline. */
-    utteranceId?: string };
+    utteranceId?: string;
+    /** heard turns: when the voice actually STOPPED / the endpointer COMMITTED /
+     *  the transcript LANDED (epoch ms) — the pre-turn latency spine, carried
+     *  into the obs Trigger so health can report mouthToTurnMs/mouthToSoundMs. */
+    speechEndAt?: number; audioEndAt?: number; sttFinalAt?: number };
   context?: { state?: string; battery?: number };
   imageBase64?: string;
   imageMime?: string;
@@ -291,6 +296,9 @@ export class BotBrainSession {
   #triggerWindow: AdmitTrace | undefined; // the admit verdict for addressed user turns — obs only
   #triggerUtterance: string | undefined; // the admitting utterance's correlation id — obs only
   #triggerStt: TurnRequest['stt'] | undefined; // STT evidence for the admitting utterance — obs only
+  // heard turns: voice-stop / endpoint-commit / transcript-landed (epoch ms) — obs only,
+  // the pre-turn latency spine behind health mouthToTurnMs/mouthToSoundMs.
+  #triggerTiming: { speechEndAt?: number; audioEndAt?: number; sttFinalAt?: number } | undefined;
   #turnImage: string | undefined; // ref of the saved input frame this turn's model saw — obs only
   #mergeCount = 0; // merge-supersedes carried by the CURRENT turn (Addendum 10)
   // A1.2: a station-originated user turn (an addressed always-on-mic utterance) —
@@ -1264,6 +1272,9 @@ export class BotBrainSession {
     this.#triggerWindow = req.trigger.window;
     this.#triggerUtterance = req.trigger.utteranceId;
     this.#triggerStt = req.stt;
+    const { speechEndAt, audioEndAt, sttFinalAt } = req.trigger;
+    this.#triggerTiming = speechEndAt != null || audioEndAt != null || sttFinalAt != null
+      ? { speechEndAt, audioEndAt, sttFinalAt } : undefined;
     this.#turnImage = undefined;
     this.#mergeCount = req.merges ?? 0;
     this.#stationOriginated = req.stationOriginated === true;
@@ -1831,7 +1842,8 @@ export class BotBrainSession {
           trigger: { kind: this.#triggerKind, text: this.#triggerText,
             ...(this.#triggerVia ? { via: this.#triggerVia } : {}),
             ...(this.#triggerWindow ? { window: this.#triggerWindow } : {}),
-            ...(this.#triggerUtterance ? { utteranceId: this.#triggerUtterance } : {}) },
+            ...(this.#triggerUtterance ? { utteranceId: this.#triggerUtterance } : {}),
+            ...(this.#triggerTiming ?? {}) },
           ...(this.#turnImage ? { image: this.#turnImage } : {}),
           ...(this.#triggerStt ? { stt: this.#triggerStt } : {}),
         });
@@ -1921,6 +1933,42 @@ export class BotBrainSession {
       }
       case 'tool_execution_start':
         this.#toolStarts.set(event.toolCallId, Date.now());
+        // VOICE OVERLAY (tool-overlay.ts): a user turn opening with a silent tool
+        // call says a short canned line so the head isn't dead air — once per
+        // turn, only before any real sentence, only for tools with no feedback
+        // of their own (absent from the map ⇒ silence). #speak keeps the seq /
+        // speech-gate / tts-spoken accounting consistent with LLM prose.
+        // PROBE tools (called while the model is still DECIDING — recall,
+        // identify, list_*) never overlay: on an overheard turn the right
+        // outcome may be silence, and even on an addressed turn a probe can
+        // end in a deliberate no-reply — a spoken "Let me think back…" with
+        // nothing behind it is a promise the model never made. Committed tools
+        // (web_search, remind, send_to_*…) mean the model decided to act, so
+        // covering the head is safe on every turn kind (the 15.5s-silent
+        // followup web_search, 2026-08-19).
+        if (this.#triggerKind === 'user' && this.#speakSeq === 0
+            && !PROBE_TOOLS.has(event.toolName)) {
+          const line = overlayLineFor(event.toolName);
+          if (line) {
+            this.#d.log?.(`[brain] ${this.bot}: tool overlay for ${event.toolName}: "${line}"`);
+            this.#speak(line);
+            // OVERLAY HONESTY: the line was spoken in the assistant's voice —
+            // write it into the assistant's OWN tool-call message right now, so
+            // every later request and the persisted transcript carry it (a mere
+            // fact-note on the tool result was ignored live: the model
+            // re-announced "On it!" straight after the overlay's "On it.",
+            // 2026-08-19). pi pushes the assistant message on message_end
+            // BEFORE tool_execution_start, so it is the last message here; a
+            // blank or mood-tag-only text part still counts as unspoken.
+            const msgs = this.#agent?.state.messages as Array<{ role?: string; content?: unknown }> | undefined;
+            const lastMsg = msgs?.[msgs.length - 1];
+            const content = lastMsg?.role === 'assistant' ? lastMsg.content : undefined;
+            if (Array.isArray(content)
+              && content.some((c) => (c as { type?: string }).type === 'toolCall')) {
+              content.unshift({ type: 'text', text: line });
+            }
+          }
+        }
         this.#sendToVoice('turn-status', {
           turnId: this.#activeTurnId, state: 'acting', detail: event.toolName,
         });
@@ -2164,6 +2212,9 @@ export class BotBrainSession {
     this.#spokeThisTurn = true;
     this.#spokenSentences.push(text);
     const seq = this.#speakSeq++;
+    // First words of the turn leaving the station → obs (speakToSoundMs seam:
+    // phone tts-start minus this = transit + TTS engine spin-up).
+    if (seq === 0) this.#shipObsMarker('SpeakSent');
     this.#speechGate.noteSent(text.length);
     if (hasMoveAnchor) this.#speechGate.noteAnchor(seq);
     this.#sendToVoice('speak', {

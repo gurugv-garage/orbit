@@ -39,7 +39,7 @@ import { isRecording } from '../capture/index.js';
 import { recordConvEvent } from '../observability/conv-events.js';
 import type { VideoRecorderApi } from '../perception/record/recorder.js';
 import { RpcBroker } from './rpc.js';
-import { BusyQueue, splitByAge, type HeardUtterance } from './busy-queue.js';
+import { BusyQueue, splitByAge, triggerTiming, type HeardUtterance } from './busy-queue.js';
 import { classifyStopIntent } from './stop-intent.js';
 import { BotBrainSession, type TurnRequest, keyStatusFor } from './session.js';
 import { buildReplayScript } from './replay.js';
@@ -119,6 +119,16 @@ const WAKE_SOUNDALIKES: Record<string, string[]> = {
   ],
 };
 
+/** Soundalikes accepted ONLY inside the full wake phrase ("hey morgan …") —
+ *  never as a bare leading/trailing name. For renderings that are also common
+ *  human NAMES: "Morgan said she'd call" or "thanks, Morgan" addressed to a
+ *  person in the room must not wake the bot; "hey morgan" carries the wake
+ *  phrase's own evidence of address. Observed 2026-08-19 (laptop-TTS driver
+ *  test, Samantha voice, far-field): "Hey Morgan, …" ×2, "Hey Orban, …". */
+const WAKE_SOUNDALIKES_PHRASE_ONLY: Record<string, string[]> = {
+  orbit: ['morgan', 'orban', 'orden'],
+};
+
 /** The accepted renderings of a phrase's NAME (last word): the canonical name + its built-in
  *  soundalikes + any per-bot `extra` aliases from the wake config. All lower-cased, deduped.
  *  Multi-word aliases ("or bit") are matched as a phrase by the caller. */
@@ -146,11 +156,17 @@ export function matchesWake(text: string, phrase: string, aliases: string[] = []
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   const t = norm(text); const p = norm(phrase);
   if (!t || !p) return false;
-  // (1) FULL phrase near the start.
-  const idx = (' ' + t + ' ').indexOf(' ' + p + ' ');
-  if (idx >= 0) {
-    const before = t.slice(0, Math.max(0, idx - 1)).trim();
-    if (before.split(' ').filter(Boolean).length <= 2) return true;
+  // (1) FULL phrase near the start — the canonical phrase, plus variants with a
+  // PHRASE-ONLY soundalike swapped in for the name (common-human-name renderings
+  // that must not match bare, see WAKE_SOUNDALIKES_PHRASE_ONLY).
+  const pName = p.split(' ').filter(Boolean).pop() ?? '';
+  const phrases = [p, ...(WAKE_SOUNDALIKES_PHRASE_ONLY[pName] ?? []).map((n) => p.replace(new RegExp(`${pName}$`), n))];
+  for (const ph of phrases) {
+    const idx = (' ' + t + ' ').indexOf(' ' + ph + ' ');
+    if (idx >= 0) {
+      const before = t.slice(0, Math.max(0, idx - 1)).trim();
+      if (before.split(' ').filter(Boolean).length <= 2) return true;
+    }
   }
   // (2)/(3) NAME (or a soundalike) at the START or END. Names may be multi-word ("or bit") —
   // match the alias as a whole-word run. Longest aliases first so "or bit" beats a stray "or".
@@ -178,7 +194,14 @@ export function matchesWake(text: string, phrase: string, aliases: string[] = []
  *     the name is trimmed. Only call when matchesWake(text, phrase) is already true. */
 export function stripWake(text: string, phrase: string, aliases: string[] = []): string {
   // Name (alias) runs, longest first so we consume the whole "or bit" not a stray "or".
-  const names = nameAliases(phrase, aliases).map((n) => n.split(' ').filter(Boolean)).sort((a, b) => b.length - a.length);
+  // PHRASE-ONLY soundalikes join the STRIP set (this only runs after a match, so
+  // stripping "morgan" here is safe — it is matching bare "morgan" that is not):
+  // without them, "Hey Morgan, remind me…" matches via the phrase variant but the
+  // strip can't find a name to excise → the command is LOST and a bare-wake
+  // "did you call me?" plays instead (live 2026-08-19 14:36).
+  const pName = phrase.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean).pop() ?? '';
+  const strippable = [...nameAliases(phrase, aliases), ...(WAKE_SOUNDALIKES_PHRASE_ONLY[pName] ?? [])];
+  const names = strippable.map((n) => n.split(' ').filter(Boolean)).sort((a, b) => b.length - a.length);
   // Walk the raw tokens (keeping start+end offsets) so we can excise the name run without re-casing.
   const toks: { w: string; start: number; end: number }[] = [];
   const re = /[a-z0-9]+/gi;
@@ -828,7 +851,8 @@ export function brainModule(w: BrainWiring): StationModule {
           turnId: `addr-${randomUUID()}`,
           // via 'busy-drain': heard DURING the reply, not deliberately addressed
           // — same possibly-overheard framing as the followup window.
-          trigger: { kind: 'user', text: fresh.map((u) => u.text).join(' '), via: 'busy-drain', utteranceId: newest.utteranceId }, // in order, nothing lost
+          trigger: { kind: 'user', text: fresh.map((u) => u.text).join(' '), via: 'busy-drain', utteranceId: newest.utteranceId,
+            ...triggerTiming(newest) }, // in order, nothing lost
           stationOriginated: true,
           stt: { confTier: newest.confTier, avgLogprob: newest.avgLogprob,
             noSpeechProb: newest.noSpeechProb, compressionRatio: newest.compressionRatio,
@@ -926,7 +950,8 @@ export function brainModule(w: BrainWiring): StationModule {
               session(t.botId).tapOpen('wake'); // open the listening window (adopt), same as wake()
               void session(t.botId).handleTurnRequest({
                 turnId: `addr-${randomUUID()}`,
-                trigger: { kind: 'user', text: command, via: 'wake+command', utteranceId: t.utteranceId },
+                trigger: { kind: 'user', text: command, via: 'wake+command', utteranceId: t.utteranceId,
+                  ...triggerTiming(t) },
                 stationOriginated: true,
                 stt: { confTier: t.confTier, avgLogprob: t.avgLogprob, noSpeechProb: t.noSpeechProb,
                   compressionRatio: t.compressionRatio, voice: t.voice, who: t.who },
@@ -1032,6 +1057,7 @@ export function brainModule(w: BrainWiring): StationModule {
                 text: `${info.text}\n[While you were thinking, they also said: "${t.text}" — if it belongs to the request (a correction, addition, or a repeat of it), fold it in and answer ONCE; if it is unrelated room talk, ignore it.]`,
                 via: 'merge',
                 utteranceId: t.utteranceId,
+                ...triggerTiming(t),
               },
               stationOriginated: true,
               merges: info.merges + 1,
@@ -1107,6 +1133,7 @@ export function brainModule(w: BrainWiring): StationModule {
         void session(t.botId).handleTurnRequest({
           turnId: `addr-${randomUUID()}`,
           trigger: { kind: 'user', text: t.text, via, utteranceId: t.utteranceId,
+            ...triggerTiming(t),
             ...(admit ? { window: admit } : {}) },
           stationOriginated: true, // A1.2: the phone must ADOPT this (it didn't start it)
           // STT confidence → observability turn trace (why this heard utterance ran).

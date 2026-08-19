@@ -638,9 +638,12 @@ export interface FinalTranscript {
   /** correlation id minted at segmentation (`<botId>:<audioStartMs>`) — threads
    *  this audio segment through snapshot → admit trace → turn trigger → obs. */
   utteranceId?: string;
-  /** wall-clock the transcript committed (endedAt = when the SOUND stopped;
+  /** wall-clock the transcript committed (endedAt = the endpoint DECISION;
    *  the gap is the STT lag every downstream decision lived with). */
   sttFinalAt?: number;
+  /** when the voice actually STOPPED (endedAt minus the trailing-silence run) —
+   *  absent on flush/vad-close commits, where that run is unknowable. */
+  speechEndAt?: number;
   /** Whisper's own confidence flag (a gasp/low-conf word is tagged, not dropped). */
   lowConfidence: boolean;
   /** graded confidence: 'good' | 'shaky' | 'garbage'. A 'garbage' addressed utterance

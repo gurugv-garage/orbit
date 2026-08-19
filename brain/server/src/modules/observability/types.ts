@@ -23,6 +23,7 @@ export type AgentEventKind =
   | 'ToolExecutionUpdate'
   | 'ToolExecutionEnd'
   // synthetic markers the bot emits (not agent-core events):
+  | 'SpeakSent'
   | 'SpeakStart'
   | 'SpeakEnd'
   // the TTS tail drained after TurnEnd → the whole user-perceived turn is over.
@@ -154,7 +155,7 @@ export interface TurnAudio {
     /** effective silence floor, recorded only where it CHANGED. */
     floors: { atMs: number; v: number }[];
     /** state-machine edges: speech-on | onset | endpoint-arm | blip | endpoint |
-     *  max-utterance | flush | vad-close | min-utterance. `vad-close` is the odd one
+     *  eou-hint | max-utterance | flush | vad-close | min-utterance. `vad-close` is the odd one
      *  out: it is NOT an RMS decision, so the voiced bitmap around it still reads
      *  "in speech" — a real VAD closed the utterance because the tail held no
      *  speech (see the VAD FORCE-CLOSE note in speech-watch.ts). */
@@ -186,6 +187,16 @@ export interface Trigger {
   /** segmentation-minted id of the admitting utterance (`<botId>:<audioStartMs>`)
    *  — joins the turn to its conv_events / perception rows on the timeline. */
   utteranceId?: string;
+  /** epoch ms the person's voice actually STOPPED (endpoint close minus the
+   *  trailing-silence run) — the felt mouth-stop moment. turn.startedAt minus
+   *  this = everything the user waited BEFORE the turn even began (endpoint
+   *  wait + STT + admit + any busy-queue hold): health mouthToTurnMs. */
+  speechEndAt?: number;
+  /** epoch ms the endpointer COMMITTED the utterance (speechEndAt + the
+   *  endpoint-silence wait — 1300ms by default, longer under TTS overlap). */
+  audioEndAt?: number;
+  /** epoch ms the transcript landed (audioEndAt + the STT round-trip). */
+  sttFinalAt?: number;
 }
 
 export interface TurnRecord {
@@ -195,6 +206,10 @@ export interface TurnRecord {
   trigger?: Trigger;
   /** TTS speaking windows (the bot may speak in multiple chunks). */
   speech?: SpeechWindow[];
+  /** epoch ms the turn's FIRST speak frame was published to the voice component.
+   *  speech[0].startedAt − this = transit + phone TTS spin-up (speakToSoundMs) —
+   *  the "text visible but not yet audible" gap. Server clock both ends. */
+  firstSpeakSentAt?: number;
   startedAt: number;
   endedAt?: number;
   /** terminal state from TurnEnd ('done' | 'failed' | 'cancelled') — a merge-

@@ -28,13 +28,32 @@ test('latency metrics: first token / first speech / settle / duration', () => {
       { index: 1, startedAt: 2500, streamStartedAt: 3900, endedAt: 4000, tools: [] },
     ],
     speech: [{ startedAt: 3000, endedAt: 8800 }],
+    firstSpeakSentAt: 2600,
   }));
   assert.equal(h.firstTokenMs, 1400);   // first step's first delta
   assert.equal(h.firstSpeechMs, 2000);
+  assert.equal(h.speakToSoundMs, 400);  // frame sent 2600 → phone sound 3000
   assert.equal(h.settleMs, 8000);
   assert.equal(h.durationMs, 3000);
   assert.equal(h.steps, 2);
   assert.equal(h.unfinished, false);
+});
+
+test('mouth-stop metrics: trigger.speechEndAt anchors the felt latency', () => {
+  // The person stopped talking at 500; endpoint+STT+admit put turn start at 2200;
+  // first sound at 5300. mouthToTurnMs = the pre-turn wait, mouthToSoundMs = the
+  // full felt number. Both absent when the trigger has no speechEndAt (typed
+  // turns, replays, pre-instrumentation records).
+  const h = turnHealth(turn({
+    startedAt: 2200,
+    trigger: { kind: 'user', text: 'hi', speechEndAt: 500, audioEndAt: 1800, sttFinalAt: 2100 },
+    speech: [{ startedAt: 5300, endedAt: 8000 }],
+  }));
+  assert.equal(h.mouthToTurnMs, 1700);
+  assert.equal(h.mouthToSoundMs, 4800);
+  const bare = turnHealth(turn({ trigger: { kind: 'user', text: 'hi' } }));
+  assert.equal(bare.mouthToTurnMs, undefined);
+  assert.equal(bare.mouthToSoundMs, undefined);
 });
 
 test('mid-turn speech drop is counted; the post-turn TTS tail is not', () => {
