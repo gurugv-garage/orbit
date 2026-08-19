@@ -452,6 +452,13 @@ object WebRtcAudio {
     /** Feed a chunk of TTS PCM-16 mono @16 kHz to be rendered through WebRTC (so it
      *  becomes the AEC reference + plays out the speaker). Lazily stands up the
      *  loopback on first use. Safe to call repeatedly; chunks are queued + drained. */
+    /** How long the last lazy [TtsAecLoopback] stand-up took (0 = it was already
+     *  up). The loopback is a second PeerConnectionFactory + local SDP dance —
+     *  a multi-second cold cost that lands on the FIRST TTS after a capture
+     *  teardown; surfaced so tts-play-start can report where cold time went. */
+    @Volatile var lastLoopbackStandupMs: Long = 0L
+        private set
+
     @Synchronized
     fun renderTtsPcm(context: Context, pcm16: ByteArray) {
         val f = sharedFactory(context) ?: run {
@@ -459,10 +466,20 @@ object WebRtcAudio {
         }
         if (pcm16.isNotEmpty()) ttsChunks.add(pcm16)
         if (loopback == null) {
+            val t0 = System.currentTimeMillis()
             loopback = TtsAecLoopback(context, f) { dst, want -> drainTts(dst, want) }
                 .also { it.start() }
+            lastLoopbackStandupMs = System.currentTimeMillis() - t0
+            Timber.i("TtsAecLoopback stood up in ${lastLoopbackStandupMs}ms")
+        } else {
+            lastLoopbackStandupMs = 0 // honest contract: 0 = already up
         }
     }
+
+    /** Pre-warm: stand the TTS loopback up with NO audio queued, so the first
+     *  real sentence after an idle/capture-teardown doesn't pay its SDP dance.
+     *  Safe no-op when already up. */
+    fun warmTtsRender(context: Context) = renderTtsPcm(context, ByteArray(0))
 
     /** Fill `dst` with up to `want` bytes from the chunk queue; zero-pad on underrun.
      *  Bulk array copies, no per-byte boxing — smooth for the audio callback. */

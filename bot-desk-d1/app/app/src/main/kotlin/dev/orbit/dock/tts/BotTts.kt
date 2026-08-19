@@ -1,6 +1,8 @@
 package dev.orbit.dock.tts
 
 import android.content.Context
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.media.AudioAttributes
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -46,6 +48,18 @@ class BotTts(
     private val appCtx = context.applicationContext
 
     private val ready = AtomicBoolean(false)
+    // STREAMED synthesis (API 30+): ids whose PCM arrives via a pipe reader, so
+    // the progress listener's onDone must NOT feed them (the reader owns the
+    // lifecycle). Read fds tracked so stop() can kill in-flight readers.
+    private val streamedIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val streamFds = ConcurrentHashMap<String, ParcelFileDescriptor>()
+    /** Streamed ids that already burned their one batch retry (no-PCM readers). */
+    private val retriedStreams = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    /** Streamed id → sentence text, kept until playback is scheduled so the
+     *  no-PCM fallback can re-synthesize through the batch path. */
+    private val streamTexts = ConcurrentHashMap<String, String>()
+    private val streamExec = Executors.newSingleThreadExecutor { r -> Thread(r, "tts-stream") }
+    @Volatile private var lastSynthAt = 0L
     private val pending = mutableListOf<Triple<String, (() -> Unit)?, UtteranceMeta?>>()
     // The active per-face voice. Buffered until the engine is ready, then
     // (re-)applied whenever the face changes. setPitch/setSpeechRate affect
@@ -149,6 +163,9 @@ class BotTts(
             )
             ready.set(true)
             flushPending()
+            // Engine just came up: pre-heat it (async; the engine queue is
+            // serial, so any real sentences flushed above synthesize first).
+            warmupNow()
         } else {
             Timber.e("TTS init failed (status=$status)")
         }
@@ -162,15 +179,33 @@ class BotTts(
             }
 
             override fun onDone(utteranceId: String?) {
-                // Synthesis complete → the WAV is ready. Render it through WebRTC
-                // (plays out + AEC reference); playback timing drives the rest.
                 Timber.v("TTS synth done: $utteranceId")
-                utteranceId?.let { feedSynthesized(it) }
+                if (utteranceId == null) return
+                // Warm-up synth: engine+voice are hot now; the file is garbage.
+                if (utteranceId.startsWith(WARMUP_PREFIX)) {
+                    runCatching { synthFiles.remove(utteranceId)?.delete() }
+                    return
+                }
+                // Streamed id: the pipe reader feeds playback; nothing to do here.
+                if (streamedIds.contains(utteranceId)) return
+                // Batch (file) path: the WAV is ready → render it through WebRTC.
+                feedSynthesized(utteranceId)
             }
 
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                Timber.w("TTS error: $utteranceId")
+            // BOTH overloads route here: Android invokes the 2-arg form on
+            // API 21+, and overriding it WITHOUT delegation would leave the
+            // 1-arg cleanup dead — a failed streamed sentence would then never
+            // close its pipe, wedging the single tts-stream reader thread and
+            // silencing every later sentence (review finding, 2026-08-19).
+            private fun synthError(utteranceId: String?) {
+                if (utteranceId != null && utteranceId.startsWith(WARMUP_PREFIX)) {
+                    runCatching { synthFiles.remove(utteranceId)?.delete() }
+                    return
+                }
+                // A streamed utterance's reader is blocked on the pipe — close it
+                // so the reader sees EOF and unwinds (its empty-output path runs
+                // the same finishUtterance cleanup as below).
+                utteranceId?.let { streamFds.remove(it) }?.let { runCatching { it.close() } }
                 // Must run the same cleanup as onDone — otherwise a failed
                 // utterance leaves the face stuck in Speaking and the agent
                 // stuck in AgentState.Speaking, which keeps the wake-on-look
@@ -179,9 +214,15 @@ class BotTts(
                 finishUtterance(utteranceId)
             }
 
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                Timber.w("TTS error: $utteranceId")
+                synthError(utteranceId)
+            }
+
             override fun onError(utteranceId: String?, errorCode: Int) {
                 Timber.w("TTS error: $utteranceId code=$errorCode")
-                finishUtterance(utteranceId)
+                synthError(utteranceId)
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
@@ -258,6 +299,9 @@ class BotTts(
         // the race where a new turn begins inside the dip.
         WebRtcAudio.duckTts(false)
         gate.onTurnOpened()
+        // A turn is opening: the first speak frame is seconds away — re-heat a
+        // cold engine NOW so that sentence doesn't pay the spin-up.
+        warmup()
     }
 
     /** The turn's loop ended: once the queue drains (or if it already has),
@@ -311,6 +355,13 @@ class BotTts(
             // barge-in mid-synthesis doesn't leak files in cacheDir; reset the clock.
             synthFiles.values.forEach { runCatching { it.delete() } }
             synthFiles.clear()
+            // kill in-flight pipe readers: closing the read end unblocks them,
+            // and the active() guard stops them from scheduling anything.
+            streamFds.values.forEach { runCatching { it.close() } }
+            streamFds.clear()
+            streamedIds.clear()
+            streamTexts.clear()
+            retriedStreams.clear()
             synchronized(playbackLock) { playbackEndsAt = 0L }
         } catch (t: Throwable) {
             Timber.w(t, "TTS stop failed")
@@ -370,19 +421,176 @@ class BotTts(
     // timing (PCM duration), NOT synthesis completion (synthesizeToFile's onDone
     // fires when the file is written, well before playback ends).
     private fun speakNow(text: String, onPlaybackStart: (() -> Unit)? = null, meta: UtteranceMeta? = null) {
+        lastSynthAt = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
         synchronized(activeUtterances) { activeUtterances.add(id) }
         if (onPlaybackStart != null) startHooks[id] = onPlaybackStart
         if (meta != null) utterMeta[id] = meta
-        val file = File(appCtx.cacheDir, "tts-$id.wav")
-        synthFiles[id] = file
         val params = Bundle().apply {
             putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id)
         }
+        // STREAMED path: feed PCM to the render queue AS THE ENGINE PRODUCES IT
+        // — first audio after ~2 chunks, not after the full sentence + a file
+        // round-trip. API 30+ uses the synthesizeToFile(pfd) pipe; below that
+        // (the dock's Redmi 6 Pro is API 28) the engine writes a file
+        // progressively and TailFileInputStream chases its tail — same reader,
+        // different transport. The batch file path below stays as the fallback.
+        // Streaming is PIPE-ONLY (API 30+). A tail-the-growing-file transport
+        // for API<30 was tried (build 66) and produced total SILENCE live on
+        // the MIUI/API-28 dock (speak frames arrived, no tts-start ever came
+        // back — suspected temp-file/rename engine writes, 2026-08-19); it was
+        // deleted in review rather than left as dead lifecycle branches. Git
+        // history (build 66) has it if a future engine warrants a retry.
+        if (!paused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (speakStreaming(text, params, id)) return
+        }
+        val file = File(appCtx.cacheDir, "tts-$id.wav")
+        synthFiles[id] = file
         // onStart/onDone of synthesis are handled by the progress listener:
         //  - we tie the SPEAKING-ON edge + face.speak() to playback start (in
         //    feedSynthesized), not synth onStart;
         //  - synth onDone → read+resample+feed the loopback.
+        tts.synthesizeToFile(text, params, file, id)
+    }
+
+    /** Pipe-fd synthesis: engine writes WAV into the pipe, the reader thread
+     *  parses/resamples/feeds chunks. Playback-start edges fire on the FIRST
+     *  chunk (the moment sound becomes imminent — the render prebuffer is
+     *  120ms); the finish timer is scheduled at EOF when the true duration is
+     *  known. Serial-synthesis guarantee: the engine finishes utterance N's
+     *  pipe before starting N+1, so chunks can never interleave between
+     *  sentences in the shared render queue.
+     *
+     *  A pause CAN land mid-stream (barge hold): the render queue holds audio
+     *  sample-exact (pauseTtsRender) while chunks keep queueing, and
+     *  scheduleStart/scheduleFinish store un-armed timers that resume() shifts
+     *  — the same discipline the batch path's deferred feeds follow. A pause
+     *  already active at speak time takes the batch path instead (speakNow),
+     *  which defers the whole feed like it always has. */
+    private fun speakStreaming(text: String, params: Bundle, id: String): Boolean {
+        val synthT0 = System.currentTimeMillis()
+        val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: return false
+        val (readFd, writeFd) = pipe[0] to pipe[1]
+        streamedIds.add(id)
+        streamFds[id] = readFd
+        streamTexts[id] = text
+        tts.synthesizeToFile(text, params, writeFd, id)
+        // the engine holds its own dup of the write end (binder transfer): close
+        // ours or the reader never sees EOF.
+        runCatching { writeFd.close() }
+        streamReaderTask(id, ParcelFileDescriptor.AutoCloseInputStream(readFd), synthT0, "pipe") {
+            streamFds.remove(id)?.let { runCatching { it.close() } }
+        }
+        return true
+    }
+
+
+    /** The shared streamed-synthesis reader: parse/resample/feed chunks, fire
+     *  playback edges on the first chunk, schedule the finish at EOF. Runs on
+     *  the single [streamExec] thread — the engine synthesizes utterances
+     *  serially, so utterance N is fully processed before N+1's task runs and
+     *  chunks can never interleave in the shared render queue. */
+    private fun streamReaderTask(id: String, input: java.io.InputStream, synthT0: Long, source: String, cleanup: () -> Unit) {
+        streamExec.execute {
+            var fedFirst = false
+            var holding = false
+            val heldChunks = mutableListOf<ByteArray>()
+            val active = { synchronized(activeUtterances) { activeUtterances.contains(id) } }
+            val total = runCatching {
+                WavPcmStreamReader(input) { chunk ->
+                    if (!active()) return@WavPcmStreamReader
+                    // A pause that lands BEFORE any audio was fed: hold the whole
+                    // utterance (the batch path's deferral contract) — buffer
+                    // chunks and hand the assembled PCM to pausedFeeds at EOF.
+                    if (holding || (!fedFirst && paused)) {
+                        holding = true; heldChunks.add(chunk); return@WavPcmStreamReader
+                    }
+                    if (!fedFirst) {
+                        fedFirst = true
+                        beginPlayback(id, mapOf(
+                            "path" to source,
+                            "synthFirstChunkMs" to (System.currentTimeMillis() - synthT0),
+                            "loopbackStandupMs" to WebRtcAudio.lastLoopbackStandupMs,
+                        ))
+                    }
+                    WebRtcAudio.renderTtsPcm(appCtx, chunk)
+                    // RESERVE the playback clock per chunk, not at EOF: a concurrent
+                    // batch feed reads playbackEndsAt for its own base, and a
+                    // pause/resume shifts it — an EOF-time write would clobber the
+                    // shift and let another utterance schedule over in-flight audio.
+                    // max(now, endsAt) also absorbs a slower-than-realtime engine:
+                    // a late chunk re-anchors to now instead of underestimating.
+                    val chunkMs = chunk.size.toLong() / 2 * 1000 / 16_000
+                    synchronized(playbackLock) {
+                        playbackEndsAt = maxOf(playbackEndsAt, System.currentTimeMillis()) + chunkMs
+                    }
+                }.readAll()
+            }.getOrDefault(0L)
+            cleanup()
+            streamedIds.remove(id)
+            if (!active()) return@execute // stop() already ran the edges + cleanup
+            if (holding) {
+                // Held under a pause: write the PCM as a 16k WAV and join the
+                // batch path's deferred-feed contract (resume() re-feeds it).
+                // The synthFiles/pausedFeeds writes stay INSIDE pauseLock with an
+                // active() re-check: a stop() racing this EOF must not see a
+                // cancelled utterance resurrected into the next turn's audio.
+                val held = ByteArray(heldChunks.sumOf { it.size })
+                var off = 0
+                for (c in heldChunks) { c.copyInto(held, off); off += c.size }
+                if (held.isEmpty()) { finishUtterance(id); return@execute }
+                val file = File(appCtx.cacheDir, "tts-$id.wav")
+                if (runCatching { file.writeBytes(wav16kHeader(held.size) + held) }.isFailure) {
+                    finishUtterance(id); return@execute
+                }
+                val deferred = synchronized(pauseLock) {
+                    if (!active()) { runCatching { file.delete() }; return@execute }
+                    synthFiles[id] = file
+                    if (paused) { pausedFeeds.add(id); true } else false
+                }
+                if (!deferred) feedSynthesized(id) // resumed while we were assembling
+                return@execute
+            }
+            if (total == 0L || !fedFirst) {
+                // The reader produced nothing (unsupported WAV shape, engine
+                // error): retry ONCE through the proven batch file path rather
+                // than dropping the sentence silently — the failure class that
+                // silenced the dock on build 66.
+                if (total == 0L && !fedFirst && retriedStreams.add(id)) {
+                    Timber.w("streamed synth produced no audio for $id — batch retry")
+                    val text = streamTexts.remove(id)
+                    if (text != null) { speakFileFallback(text, id); return@execute }
+                }
+                finishUtterance(id); return@execute
+            }
+            streamTexts.remove(id)
+            // Finish rides the accumulated playback clock (already pause-shifted
+            // by doResume, already stall-corrected per chunk) — never base+playMs.
+            val endsAt = synchronized(playbackLock) { playbackEndsAt }
+            scheduleFinish(id, endsAt + 150) // + small tail (as the batch path)
+        }
+    }
+
+    /** The playback-start edge, ONE copy for the streamed and batch paths (they
+     *  drifted once — a gate fix must not land in only one): face, speaking
+     *  edge, forensic client-evt, and the start-hook scheduled on the shared
+     *  playback clock. */
+    private fun beginPlayback(id: String, detail: Map<String, Any?>) {
+        face.speak()
+        if (gate.onUtteranceStarted()) {
+            speakingRose()
+            onClientEvt("tts-play-start", detail)
+        }
+        val base = synchronized(playbackLock) { maxOf(System.currentTimeMillis(), playbackEndsAt) }
+        startHooks.remove(id)?.let { scheduleStart(id, base, it) }
+    }
+
+    /** Batch-path retry for a streamed synthesis that yielded no PCM: same id
+     *  (activeUtterances/meta/hooks all still registered), same params shape. */
+    private fun speakFileFallback(text: String, id: String) {
+        val params = Bundle().apply { putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id) }
+        val file = File(appCtx.cacheDir, "tts-$id.wav")
+        synthFiles[id] = file
         tts.synthesizeToFile(text, params, file, id)
     }
 
@@ -399,11 +607,10 @@ class BotTts(
         runCatching { file.delete() }
         if (pcm16 == null || pcm16.isEmpty()) { finishUtterance(id); return }
         // playback-start edge (the real "now speaking").
-        face.speak()
-        if (gate.onUtteranceStarted()) {
-            speakingRose()
-            onClientEvt("tts-play-start", emptyMap())
-        }
+        beginPlayback(id, mapOf(
+            "path" to "file",
+            "loopbackStandupMs" to WebRtcAudio.lastLoopbackStandupMs,
+        ))
         WebRtcAudio.renderTtsPcm(appCtx, pcm16)
         // Schedule this utterance's end. Sentences synthesize near-simultaneously but
         // play SEQUENTIALLY from the shared render queue, so each finish must wait for
@@ -415,9 +622,8 @@ class BotTts(
             playbackEndsAt = base + playMs
             base
         }
-        // Fix 5: this utterance's playback-start hook (its inline mood) fires
-        // when ITS audio reaches the speaker — the same clock the finish rides.
-        startHooks.remove(id)?.let { scheduleStart(id, startAt, it) }
+        // (Fix 5's playback-start hook was already scheduled by beginPlayback,
+        // on the same clock this finish rides.)
         scheduleFinish(id, startAt + playMs + 150) // + small tail
     }
 
@@ -571,6 +777,47 @@ class BotTts(
         return out.array()
     }
 
+    /** Pre-heat the engine + active voice with a throwaway synthesis so the
+     *  turn's first REAL sentence doesn't pay cold-engine cost (measured:
+     *  speakToSound p90 ~4s cold vs ~550ms warm). Idle-gated: no-op when
+     *  anything was synthesized in the last WARM_IDLE_MS. */
+    fun warmup() {
+        if (!ready.get()) return
+        if (System.currentTimeMillis() - lastSynthAt < WARM_IDLE_MS) return
+        warmupNow()
+    }
+
+    private fun warmupNow() {
+        lastSynthAt = System.currentTimeMillis()
+        // OFF the calling thread: this runs from TTS init (main thread) and
+        // turn-open, and the loopback stand-up below is a synchronous
+        // PeerConnectionFactory + SDP dance — an ANR on a cold device if run
+        // inline. streamExec serialization is fine here (warm-ups are rare).
+        streamExec.execute {
+            // the OTHER cold path: the WebRTC TTS loopback (second factory + SDP
+            // dance) — stand it up now, not under the first real sentence.
+            runCatching { WebRtcAudio.warmTtsRender(appCtx) }
+            val id = "$WARMUP_PREFIX${UUID.randomUUID()}"
+            val params = Bundle().apply { putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id) }
+            // File, not pipe: nothing reads it. Registered in synthFiles so a
+            // stop() sweep (or the onDone/onError branches) always deletes it —
+            // an untracked WAV leaked per barged warm-up before.
+            val f = File(appCtx.cacheDir, "$id.wav")
+            synthFiles[id] = f
+            tts.synthesizeToFile("hm", params, f, id)
+        }
+    }
+
+    /** Minimal 44-byte WAV header for 16 kHz mono PCM-16 (the held-stream file
+     *  hand-off — feedSynthesized reads rate from offset 24 and passes 16k through). */
+    private fun wav16kHeader(dataLen: Int): ByteArray {
+        val b = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray()).putInt(36 + dataLen).put("WAVEfmt ".toByteArray())
+        b.putInt(16).putShort(1).putShort(1).putInt(16_000).putInt(16_000 * 2).putShort(2).putShort(16)
+        b.put("data".toByteArray()).putInt(dataLen)
+        return b.array()
+    }
+
     private companion object {
         // Re-assert speech-status while speaking. Must stay under the station's
         // echo-gate window (SPEAK_ON_WINDOW_MS=6s) and well under its SPEAKING
@@ -580,5 +827,9 @@ class BotTts(
         // Must exceed the station's BARGE_MAX_HOLD_MS (6s) so the station's
         // timeout normally wins and this only catches a LOST release.
         const val HOLD_MAX_MS = 8_000L
+        // Warm-up: re-heat the engine when idle longer than this (engine +
+        // voice unload/cold-start is the speakToSound p90 tail).
+        const val WARM_IDLE_MS = 120_000L
+        const val WARMUP_PREFIX = "warmup-"
     }
 }
