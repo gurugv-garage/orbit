@@ -149,3 +149,34 @@ test('per-bot aliases extend the accepted names', () => {
   assert.equal(matchesWake('hey zorb do this', P, ['zorb']), true); // added via config
   assert.equal(stripWake('hey zorb do this', P, ['zorb']), 'do this');
 });
+
+// ── phrase-only soundalikes (2026-08-19): renderings that are also common human
+// names (morgan/orban/orden) wake ONLY with leading address evidence — the full
+// phrase or a filler+name opening — and every observed live rendering from the
+// 2026-08-19 driver battery must both MATCH and STRIP to the command. ──
+test('every live-observed wake rendering matches and strips to its command', () => {
+  const cases: Array<[string, string]> = [
+    ['Hey Orbit, what time is it right now?', 'what time is it right now?'],
+    ['Hey Morgan, remind me to check the oven in thirty minutes.', 'remind me to check the oven in thirty minutes.'],
+    ['Hey Orban, remind me to check the oven in thirty minutes.', 'remind me to check the oven in thirty minutes.'],
+    ['Hey Orden, search for the latest cricket news.', 'search for the latest cricket news.'],
+    ['Okay orbit. What is the time right now?', 'What is the time right now?'],
+    ['Okay Morgan, what is the time right now?', 'what is the time right now?'],
+    ['Okay, Morgan. What is the time right now?', 'What is the time right now?'],
+  ];
+  for (const [heard, want] of cases) {
+    assert.equal(matchesWake(heard, P), true, `matches: "${heard}"`);
+    assert.equal(stripWake(heard, P), want, `strips: "${heard}"`);
+  }
+});
+
+test('common-name soundalikes NEVER wake bare, trailing, or mid-sentence', () => {
+  for (const t of [
+    'Morgan said she would call back tonight.',
+    'I will ask Morgan.',
+    'thanks, Morgan',
+    'Morgan, can you pass that?',
+    'we met orban at the market',
+    'orden is a strange word',
+  ]) assert.equal(matchesWake(t, P), false, `must not wake: "${t}"`);
+});

@@ -103,7 +103,8 @@ export function getBrainAccess(): BrainAccess | undefined {
 /** Short filler tokens STT commonly emits in place of (or mangling) the wake-phrase lead-in
  *  — "hey" gets rendered as "okay"/"k"/"hi"/etc. The NAME ("orbit") is the high-signal token;
  *  the lead-in is throwaway. We accept the name preceded by at most one of these (or nothing). */
-const WAKE_FILLER = new Set(['hey', 'hay', 'hi', 'ok', 'okay', 'k', 'kay', 'yo', 'a', 'ay', 'eh', 'um', 'uh', 'hello', 'hej', 'he']);
+const WAKE_FILLER = new Set(['hey', 'hay', 'hi', 'ok', 'okay', 'k', 'kay', 'yo', 'a', 'ay', 'eh', 'um', 'uh', 'hello', 'hej', 'he',
+  'gay']); // 'gay' = observed STT render of "hey" (2026-08-19 rate test) — only ever consulted directly before the name
 
 /** SOUNDALIKES of the wake NAME that STT/diarization routinely mis-render. "orbit" is two stressed
  *  syllables ("OR-bit") that ASR maps onto lots of real words — we accept these as the name so a
@@ -128,7 +129,7 @@ const WAKE_SOUNDALIKES: Record<string, string[]> = {
  *  bare, so this tier is strictly narrower). Observed 2026-08-19: "Hey
  *  Morgan" ×2, "Hey Orban", "Hey Orden", "Okay, Morgan" (live Samantha). */
 const WAKE_SOUNDALIKES_PHRASE_ONLY: Record<string, string[]> = {
-  orbit: ['morgan', 'orban', 'orden'],
+  orbit: ['morgan', 'orban', 'orden', 'organ'],
 };
 
 /** The accepted renderings of a phrase's NAME (last word): the canonical name + its built-in
