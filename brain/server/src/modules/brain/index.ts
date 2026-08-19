@@ -119,12 +119,14 @@ const WAKE_SOUNDALIKES: Record<string, string[]> = {
   ],
 };
 
-/** Soundalikes accepted ONLY inside the full wake phrase ("hey morgan …") —
- *  never as a bare leading/trailing name. For renderings that are also common
- *  human NAMES: "Morgan said she'd call" or "thanks, Morgan" addressed to a
- *  person in the room must not wake the bot; "hey morgan" carries the wake
- *  phrase's own evidence of address. Observed 2026-08-19 (laptop-TTS driver
- *  test, Samantha voice, far-field): "Hey Morgan, …" ×2, "Hey Orban, …". */
+/** Soundalikes accepted only with LEADING address evidence — the full wake
+ *  phrase ("hey morgan …") or a filler + name opening ("okay morgan …") —
+ *  never as a bare or trailing name. For renderings that are also common human
+ *  NAMES: "Morgan said she'd call" / "thanks, Morgan" spoken to a person in
+ *  the room must not wake the bot; a filler+name opening is the same evidence
+ *  level the legacy 'robert'/'albert' aliases already accept (they match even
+ *  bare, so this tier is strictly narrower). Observed 2026-08-19: "Hey
+ *  Morgan" ×2, "Hey Orban", "Hey Orden", "Okay, Morgan" (live Samantha). */
 const WAKE_SOUNDALIKES_PHRASE_ONLY: Record<string, string[]> = {
   orbit: ['morgan', 'orban', 'orden'],
 };
@@ -171,6 +173,9 @@ export function matchesWake(text: string, phrase: string, aliases: string[] = []
   // (2)/(3) NAME (or a soundalike) at the START or END. Names may be multi-word ("or bit") —
   // match the alias as a whole-word run. Longest aliases first so "or bit" beats a stray "or".
   const names = nameAliases(p, aliases).sort((a, b) => b.length - a.length);
+  // Phrase-only names additionally match rule (2)'s FILLER+NAME form ("okay
+  // morgan …") — leading address evidence — but never bare-start or trailing.
+  const phraseOnly = (WAKE_SOUNDALIKES_PHRASE_ONLY[pName] ?? []);
   const words = t.split(' ').filter(Boolean);
   const runAt = (nmWords: string[], at: number) => at >= 0 && nmWords.every((w, i) => words[at + i] === w);
   for (const nm of names) {
@@ -181,6 +186,11 @@ export function matchesWake(text: string, phrase: string, aliases: string[] = []
     if (words.length > nmWords.length && WAKE_FILLER.has(words[0]!) && runAt(nmWords, 1)) return true; // "okay orbit …"
     // (3) ENDS with the name — a trailing term of address ("good job, orbit").
     if (runAt(nmWords, words.length - nmWords.length)) return true;         // "… orbit"
+  }
+  for (const nm of phraseOnly) {
+    const nmWords = nm.split(' ').filter(Boolean);
+    // filler + phrase-only name at the start ("okay morgan …") — never bare/trailing.
+    if (words.length > nmWords.length && WAKE_FILLER.has(words[0]!) && runAt(nmWords, 1)) return true;
   }
   return false;
 }
