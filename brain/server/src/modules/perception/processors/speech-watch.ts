@@ -1042,10 +1042,18 @@ export function speechWatchProcessor(
           const ws = new EouWebSocket(EOU_URL);
           eouWs = ws;
           ws.on('open', () => console.log(`[speech-watch] EOU link open for ${ctx.streamId}`));
+          let eouStreak = 0; // consecutive EOU verdicts this generation
           ws.on('message', (data: unknown) => {
             try {
               const j = JSON.parse(String(data)) as { type?: string; gen?: number };
-              if (j.type === 'eou' && (j.gen ?? 0) === eouGen) detector.hintEndpoint();
+              if ((j.gen ?? 0) !== eouGen) return; // stale generation
+              // TWO-CONSECUTIVE-EOU confirm (2026-08-20): one verdict at a
+              // mid-thought pause was cutting real speakers off (decodes run
+              // every ~480ms, so this demands ~1s of sustained "done" — a real
+              // sentence end keeps emitting EOU and stays fast; a thinking
+              // pause usually flips back to partial and disarms).
+              if (j.type === 'eou') { if (++eouStreak >= 2) detector.hintEndpoint(); }
+              else if (j.type === 'partial') eouStreak = 0;
             } catch { /* non-JSON — ignore */ }
           });
           ws.on('error', (e: Error) => { console.warn(`[speech-watch] EOU link error (${ctx.streamId}): ${e.message} — silence timeout only`); eouWs = null; });
