@@ -855,7 +855,7 @@ export function brainModule(w: BrainWiring): StationModule {
         for (const u of fresh) {
           pushAddrTrace(u, 'drain:ran', mode);
           // queued speech that runs WAS addressed — stamp it for the recall record.
-          markSpeechAddressed(bot, u.endedAt, true);
+          markSpeechAddressed(bot, u.endedAt, true, 'drain:ran');
         }
         const newest = fresh[fresh.length - 1]!;
         void s.handleTurnRequest({
@@ -910,9 +910,13 @@ export function brainModule(w: BrainWiring): StationModule {
           // (garbage/no-words/recording/busy-queue) are left unstamped — not a clean signal.
           if (decision === 'RAN-TURN' || decision === 'wake' || decision === 'wake+command'
               || decision === 'stop:cancel') {
-            markSpeechAddressed(t.botId, t.endedAt, true);
+            markSpeechAddressed(t.botId, t.endedAt, true, decision);
           } else if (decision === 'skip:not-addressed') {
-            markSpeechAddressed(t.botId, t.endedAt, false);
+            markSpeechAddressed(t.botId, t.endedAt, false, decision);
+          } else {
+            // Ambiguous for the addressed bit (barge/queue/merge/garbage) — but the
+            // Studio row still shows WHAT the conversation did with the utterance.
+            markSpeechAddressed(t.botId, t.endedAt, undefined, decision);
           }
         };
         // RECORDING MODE: while this bot is being recorded for the capture harness,

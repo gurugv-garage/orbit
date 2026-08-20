@@ -590,9 +590,12 @@ export function getBgAddressedApi() {
 /** The brain stamps its authoritative addressed-vs-overheard decision onto the speech snapshot
  *  (docs/TODO.md §3.0). Set when the perception module inits; the brain calls it from every branch
  *  of onAddressedFinal (ran-a-turn / wake → addressed=true; not-addressed → addressed=false). */
-let markAddressedHandler: ((botId: string, endedAtMs: number, addressed: boolean) => void) | undefined;
-export function markSpeechAddressed(botId: string, endedAtMs: number, addressed: boolean): void {
-  markAddressedHandler?.(botId, endedAtMs, addressed);
+let markAddressedHandler: ((botId: string, endedAtMs: number, addressed: boolean | undefined, verdict?: string) => void) | undefined;
+/** `verdict` = the conv outcome the utterance produced (wake+command / barge:confirmed /
+ *  RAN-TURN / merge / queue:busy / skip:*) — shown as a badge on the Studio row so a
+ *  speech record says what the conversation DID with it, not just that it was heard. */
+export function markSpeechAddressed(botId: string, endedAtMs: number, addressed: boolean | undefined, verdict?: string): void {
+  markAddressedHandler?.(botId, endedAtMs, addressed, verdict);
 }
 
 /** The brain calls this the moment it WAKES the robot from an enricher-addressed utterance, so the
@@ -755,7 +758,7 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
   // "said TO the bot" from room chatter — instead of treating all speech identically (which made
   // the ego think overheard workout instructions were addressed to it). Finds the speech record by
   // its utterance end time (± a small tolerance) and patches payload.addressed. Best-effort.
-  markAddressedHandler = (botId, endedAtMs, addressed) => {
+  markAddressedHandler = (botId, endedAtMs, addressed, verdict) => {
     try {
       const to = isoIst(new Date(endedAtMs));
       const win = 4000; // ± tolerance: match the utterance whose end is near endedAtMs
@@ -768,7 +771,10 @@ export function perceptionModule(getHub: () => PerceptionProcessingHub): Station
         const d = Math.abs(Date.parse(r.interval.to) - Date.parse(to));
         if (d <= bestDist) { best = r; bestDist = d; }
       }
-      if (best) snapshots.update(best, { addressed });
+      if (best) snapshots.update(best, {
+        ...(addressed !== undefined ? { addressed } : {}),
+        ...(verdict ? { convVerdict: verdict } : {}),
+      });
     } catch { /* best-effort — never break the turn path */ }
   };
   // WOKE THE ROBOT: stamp the enriched addressed record that triggered a wake (so the row shows 🤖).

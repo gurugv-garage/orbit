@@ -15,11 +15,22 @@ export class SentenceStreamer {
   #emittedChars = 0;  // how much of the cumulative text we've already spoken
   #lastText = '';     // last cumulative text seen (for flush)
   #flushed = false;   // flush() ran → no more output
+  #emittedAny = false; // has ANY unit been emitted yet (first-clause fast-path)
 
   /**
    * Feed the cumulative prose seen so far; returns sentences completed since
    * the last call (terminal punctuation followed by whitespace). Empty until
    * the first sentence boundary is reached.
+   *
+   * FIRST-CLAUSE FAST-PATH: the turn's FIRST spoken unit may be emitted at a
+   * CLAUSE boundary (comma/colon/dash + space) before any full sentence
+   * exists. The first WAV the phone synthesizes is then a few words instead
+   * of a whole sentence — on the API-28 batch TTS path, first audio lands
+   * proportionally sooner (text→sound gap ≈ first-unit synthesis time,
+   * measured p50 681ms / p90 8.7s on full sentences). Only the FIRST unit:
+   * later sentences synthesize while earlier ones play, so they are never on
+   * the critical path. Clause must be ≥ MIN_FIRST_CLAUSE chars so we don't
+   * ship a lone "Oh," (a fragment that short gains nothing and reads oddly).
    */
   push(textSoFar: string): string[] {
     if (this.#flushed) return [];
@@ -32,7 +43,15 @@ export class SentenceStreamer {
       if (sentence.length > 0) out.push(sentence);
       consumed = boundary;
     }
+    if (out.length === 0 && !this.#emittedAny) {
+      const clauseEnd = firstClauseBoundary(unseen);
+      if (clauseEnd != null) {
+        const clause = unseen.substring(0, clauseEnd).trim();
+        if (clause.length > 0) { out.push(clause); consumed = clauseEnd; }
+      }
+    }
     this.#emittedChars += consumed;
+    if (out.length > 0) this.#emittedAny = true;
     return out;
   }
 
@@ -54,6 +73,22 @@ export class SentenceStreamer {
 }
 
 const TERMINAL = new Set(['.', '!', '?', '…']);
+
+/** Minimum chars for the first-clause fast-path — long enough to be worth a
+ *  separate synthesis, short enough to still beat the full sentence. */
+const MIN_FIRST_CLAUSE = 12;
+const CLAUSE_MARKS = new Set([',', ':', ';', '—', '–']);
+
+/** End offset (exclusive, incl. the mark) of the first CLAUSE ≥ MIN_FIRST_CLAUSE
+ *  chars — a clause mark followed by whitespace — or null. Em-dash/colon/comma
+ *  keep near-natural prosody when spoken as their own unit; a period-less run
+ *  has no boundary and waits for the sentence (or flush) as before. */
+function firstClauseBoundary(text: string): number | null {
+  for (let i = MIN_FIRST_CLAUSE; i < text.length - 1; i++) {
+    if (CLAUSE_MARKS.has(text[i]!) && /\s/.test(text[i + 1]!)) return i + 1;
+  }
+  return null;
+}
 
 /**
  * End offsets (exclusive) of complete sentences in `text`. A boundary is a

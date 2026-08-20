@@ -106,6 +106,10 @@ interface Snapshot {
     voicedPct?: number; sttWindow?: string;
     // stamped by the brain when THIS addressed utterance actually WOKE the robot (a turn fired).
     wokeRobot?: boolean;
+    // the brain's authoritative addressed decision + the conversation outcome this
+    // utterance produced (wake+command / RAN-TURN / barge:confirmed / merge /
+    // queue:busy / skip:*) — stamped after the fact via markSpeechAddressed.
+    addressed?: boolean; convVerdict?: string;
     // voice fingerprint (observe-only trial): the BEST enrolled candidate for this
     // utterance ('unknown' only on an empty gallery). match=true means the score
     // cleared VOICE_MATCH; below the bar the pill renders "name? score" (a near-miss).
@@ -2188,6 +2192,18 @@ export function PerceptionStudio() {
                         <div style={{ fontSize: 10.5, color: '#7a8ca8', marginTop: 2, lineHeight: 1.5 }}>{bits.join('  ·  ')}</div>
                       ) : null;
                     })()}
+                    {/* CONV OUTCOME — what the conversation DID with this utterance
+                        (brain stamp, arrives moments after the row): green = it became
+                        a turn / wake / barge; grey = explicitly not addressed; amber =
+                        queued/merged/other. Absent until the brain has judged it. */}
+                    {viewKind === 'stt' && p.convVerdict && (
+                      <div style={{ fontSize: 10, marginTop: 2, fontFamily: 'var(--mono)',
+                        color: /^(RAN-TURN|wake|drain|stop:cancel|barge:confirmed)/.test(p.convVerdict) ? '#7ee0a0'
+                          : p.convVerdict === 'skip:not-addressed' ? '#5f728c' : '#d9b06a' }}
+                        title="the brain's conversation outcome for this utterance (addr trace verdict)">
+                        {/^(RAN-TURN|wake|drain|stop:cancel)/.test(p.convVerdict) ? '🤖' : p.convVerdict.startsWith('barge') ? '✂' : p.convVerdict.startsWith('skip') ? '∅' : '⏳'} {p.convVerdict}
+                      </div>
+                    )}
                     {/* summary pulse: collapsible EXACT lineage — the stitched input the
                         summarizer digested (how this coherence line was built). */}
                     {viewKind === 'summary' && p.inputs && (
