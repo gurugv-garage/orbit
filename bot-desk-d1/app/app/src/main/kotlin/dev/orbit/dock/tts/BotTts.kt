@@ -53,6 +53,19 @@ class BotTts(
     // lifecycle). Read fds tracked so stop() can kill in-flight readers.
     private val streamedIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val streamFds = ConcurrentHashMap<String, ParcelFileDescriptor>()
+    // LIVE ENGINE STREAMING (API 24+, works on the API-28 dock): the engine
+    // pushes PCM via onAudioAvailable DURING synthesizeToFile — first audio
+    // ~200ms after synthesis starts instead of after the whole sentence. If an
+    // engine never calls it, the file still lands and onDone's batch path
+    // plays it — automatic fallback, no silence risk.
+    private class LiveFeed(val srcRate: Int) {
+        var fed = 0L; var fedFirst = false; var dead = false
+        var pos = 0.0; var prev = 0 // resampler carry across chunks
+    }
+    private val liveFeeds = ConcurrentHashMap<String, LiveFeed>()
+    /** enqueue wall time per utterance — sinceEnqueueMs on tts-play-start splits
+     *  cold-engine/queue wait (restart lag) from synthesis time. */
+    private val enqueuedAt = ConcurrentHashMap<String, Long>()
     /** Streamed ids that already burned their one batch retry (no-PCM readers). */
     private val retriedStreams = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     /** Streamed id → sentence text, kept until playback is scheduled so the
@@ -178,6 +191,37 @@ class BotTts(
                 Timber.v("TTS synth start: $utteranceId")
             }
 
+            override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
+                if (utteranceId == null || utteranceId.startsWith(WARMUP_PREFIX)) return
+                if (streamedIds.contains(utteranceId)) return // pipe path owns it (API 30+)
+                if (audioFormat == android.media.AudioFormat.ENCODING_PCM_16BIT && channelCount == 1 && sampleRateInHz > 0) {
+                    liveFeeds[utteranceId] = LiveFeed(sampleRateInHz)
+                }
+            }
+
+            override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
+                val id = utteranceId ?: return
+                val feed = liveFeeds[id] ?: return
+                if (feed.dead || audio == null || audio.isEmpty()) return
+                // a pause before any audio fed → let the batch deferral own it
+                if (!feed.fedFirst && paused) { feed.dead = true; return }
+                if (!synchronized(activeUtterances) { activeUtterances.contains(id) }) { feed.dead = true; return }
+                val out = resampleLive(feed, audio)
+                if (out.isEmpty()) return
+                if (!feed.fedFirst) {
+                    feed.fedFirst = true
+                    beginPlayback(id, mapOf("path" to "live",
+                        "sinceEnqueueMs" to (System.currentTimeMillis() - (enqueuedAt.remove(id) ?: 0L)),
+                        "loopbackStandupMs" to WebRtcAudio.lastLoopbackStandupMs))
+                }
+                WebRtcAudio.renderTtsPcm(appCtx, out)
+                feed.fed += out.size
+                val chunkMs = out.size.toLong() / 2 * 1000 / 16_000
+                synchronized(playbackLock) {
+                    playbackEndsAt = maxOf(playbackEndsAt, System.currentTimeMillis()) + chunkMs
+                }
+            }
+
             override fun onDone(utteranceId: String?) {
                 Timber.v("TTS synth done: $utteranceId")
                 if (utteranceId == null) return
@@ -188,6 +232,15 @@ class BotTts(
                 }
                 // Streamed id: the pipe reader feeds playback; nothing to do here.
                 if (streamedIds.contains(utteranceId)) return
+                // LIVE-fed: audio already played as it synthesized — schedule the
+                // finish off the accumulated playback clock and drop the file.
+                val live = liveFeeds.remove(utteranceId)
+                if (live != null && live.fedFirst && !live.dead) {
+                    runCatching { synthFiles.remove(utteranceId)?.delete() }
+                    val endsAt = synchronized(playbackLock) { playbackEndsAt }
+                    scheduleFinish(utteranceId, endsAt + 150)
+                    return
+                }
                 // Batch (file) path: the WAV is ready → render it through WebRTC.
                 feedSynthesized(utteranceId)
             }
@@ -360,6 +413,7 @@ class BotTts(
             streamFds.values.forEach { runCatching { it.close() } }
             streamFds.clear()
             streamedIds.clear()
+            liveFeeds.clear()
             streamTexts.clear()
             retriedStreams.clear()
             synchronized(playbackLock) { playbackEndsAt = 0L }
@@ -423,6 +477,7 @@ class BotTts(
     private fun speakNow(text: String, onPlaybackStart: (() -> Unit)? = null, meta: UtteranceMeta? = null) {
         lastSynthAt = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
+        enqueuedAt[id] = lastSynthAt
         synchronized(activeUtterances) { activeUtterances.add(id) }
         if (onPlaybackStart != null) startHooks[id] = onPlaybackStart
         if (meta != null) utterMeta[id] = meta
@@ -806,6 +861,33 @@ class BotTts(
             synthFiles[id] = f
             tts.synthesizeToFile("hm", params, f, id)
         }
+    }
+
+    /** Incremental linear resample of a live PCM-16 chunk to 16k, carrying the
+     *  fractional position + last sample across chunks (no boundary ticks). */
+    private fun resampleLive(f: LiveFeed, bytes: ByteArray): ByteArray {
+        val n = bytes.size / 2
+        if (n == 0) return ByteArray(0)
+        if (f.srcRate == 16_000) return bytes.copyOf(n * 2)
+        val step = f.srcRate.toDouble() / 16_000.0
+        val out = java.io.ByteArrayOutputStream(((n / step).toInt() + 2) * 2)
+        var i = f.pos
+        var prev = f.prev
+        var idx = 0
+        fun sample(k: Int): Int =
+            if (k < 0) prev else ((bytes[2 * k + 1].toInt() shl 8) or (bytes[2 * k].toInt() and 0xff))
+        while (i < n) {
+            val k = kotlin.math.floor(i).toInt()
+            val frac = i - k
+            val a = sample(k)
+            val b = if (k + 1 < n) sample(k + 1) else sample(k)
+            val v = (a + (b - a) * frac).toInt()
+            out.write(v and 0xff); out.write((v shr 8) and 0xff)
+            i += step; idx++
+        }
+        f.pos = i - n
+        f.prev = sample(n - 1)
+        return out.toByteArray()
     }
 
     /** Minimal 44-byte WAV header for 16 kHz mono PCM-16 (the held-stream file
