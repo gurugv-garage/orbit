@@ -660,7 +660,12 @@ class RemoteBrain(
         }
         trace("+${System.currentTimeMillis() - turnStartMs}ms SPEAK \"$text\"")
         replyAcc = if (replyAcc.isEmpty()) text else "$replyAcc $text"
-        tools.onLiveText(replyAcc)
+        // SUBTITLE SYNCS TO PLAYBACK, not frame arrival: on the batch TTS path a
+        // sentence's audio starts a full synthesis AFTER its text arrives, so
+        // rendering at arrival made text lead sound by seconds — the felt
+        // "laggy" gap (2026-08-20). Each sentence reveals its text the moment
+        // ITS audio starts, on the same playback clock the moods ride.
+        val shownAtPlayback = replyAcc
         // Fix 5: the sentence's inline mood rides its speak frame; it goes LIVE
         // when THIS utterance's audio starts (BotTts playback clock), and the
         // station is told so it can play the paired gesture + trace it.
@@ -675,11 +680,12 @@ class RemoteBrain(
         val frameMeta = (p["seq"] as? JsonPrimitive)?.content?.toIntOrNull()
             ?.let { dev.orbit.dock.tts.UtteranceMeta(p.str("turnId"), it) }
         if (mood.isEmpty() && !wantsAck) {
-            tools.speakSentence(text, null, frameMeta)
+            tools.speakSentence(text, { tools.onLiveText(shownAtPlayback) }, frameMeta)
         } else {
             val turnId = p.str("turnId")
             val seq = (p["seq"] as? JsonPrimitive)?.content?.toIntOrNull()
             val onStart: () -> Unit = {
+                tools.onLiveText(shownAtPlayback)
                 if (mood.isNotEmpty()) {
                     tools.moodLive(mood)
                     link.publish("agent", "mood-active", buildJsonObject {

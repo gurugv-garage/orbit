@@ -48,6 +48,15 @@ class RemoteBrainTest {
         val spoken = CopyOnWriteArrayList<String>()
         var stopped = 0
         override fun enqueueSentence(text: String) { spoken.add(text) }
+        // Playback is instant in the fake: the hook fires as the sentence is
+        // enqueued — the subtitle (which now syncs to PLAYBACK, not frame
+        // arrival) therefore updates immediately in tests.
+        override fun enqueueSentence(text: String, onPlaybackStart: (() -> Unit)?) {
+            enqueueSentence(text); onPlaybackStart?.invoke()
+        }
+        override fun enqueueSentence(text: String, onPlaybackStart: (() -> Unit)?, meta: dev.orbit.dock.tts.UtteranceMeta?) {
+            enqueueSentence(text, onPlaybackStart)
+        }
         override fun stop() { stopped++ }
     }
 
