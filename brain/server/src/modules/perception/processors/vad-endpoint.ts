@@ -76,7 +76,7 @@ export const ENDPOINT_MS = Number(process.env.STT_ENDPOINT_MS ?? 1300);
  *  is required to commit — the 1300ms patience exists for maybe-mid-thought pauses,
  *  which an EOU hint says this isn't. A voiced frame after the hint disarms it
  *  (the model was premature; full patience resumes). */
-export const EOU_RESIDUAL_MS = Number(process.env.STT_EOU_RESIDUAL_MS ?? 350);
+export const EOU_RESIDUAL_MS = Number(process.env.STT_EOU_RESIDUAL_MS ?? 500); // 350→500 2026-08-20: real-voice mid-sentence pauses were being cut (the A2 split risk, live)
 /** Ignore "utterances" shorter than this (clicks, stray noise). 180ms (was 350)
  *  so short real words — "hi", "yes", "no", "ok" — register as turns; 350 dropped
  *  a bare "hi" as noise. The engine's own confidence (no_speech_prob, Whisper only)

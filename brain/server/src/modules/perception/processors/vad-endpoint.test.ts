@@ -148,12 +148,12 @@ test('hintEndpoint: hint during trailing silence commits at the residual, not EN
   d.feedPcm(loud(frames(1200)));   // speech
   d.feedPcm(quiet(frames(120)));   // a little silence accumulates…
   d.hintEndpoint();                // …then the EOU model declares done
-  d.feedPcm(quiet(frames(300)));   // residual (≥350ms total silence) elapses
+  d.feedPcm(quiet(frames(450)));   // residual (≥350ms total silence) elapses
   assert.equal(got.length, 1, 'committed on the shortened endpoint');
   assert.equal(got[0]?.reason, 'endpoint');
   // the trailing-silence run is the REAL one (~420ms), so speechEndAt stays honest
   const trail = got[0]?.trailingSilenceMs ?? 0;
-  assert.ok(trail >= 350 && trail < 600, `trailing silence is the actual run, got ${trail}`);
+  assert.ok(trail >= 350 && trail < 700, `trailing silence is the actual run, got ${trail}`);
 });
 
 test('hintEndpoint: residual already met → the NEXT frame commits (frame path owns the rule)', () => {
