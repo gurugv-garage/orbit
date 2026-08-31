@@ -48,3 +48,7 @@ its own actions. A closed loop.
 
 1. [`docs/PLAN.md`](docs/PLAN.md) — overall architecture and design
 2. [`docs/TODO.md`](docs/TODO.md) — what's done and what's next
+
+---
+
+Part of [seek:null](https://seeknull.com) — things built to scratch an itch.
